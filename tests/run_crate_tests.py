@@ -23,7 +23,12 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 from crate_checks import (DES, cut_list_boards, error_cells, fmt_boards, num, panel_nest,  # noqa: E402
                           placement_geometry, purchase_boards, read_placement, total)
-from xl_safe import excel_app, run_macro  # noqa: E402
+from pack4_checks import hardware_checks, lam_checks, lumber_lines, sheathing_checks, splice_checks  # noqa: E402
+from xl_safe import excel_app, export_modules, run_macro  # noqa: E402
+
+sys.path.insert(0, str(HERE / "build"))
+import rev_scan  # noqa: E402
+import sync_vba  # noqa: E402
 
 DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevS.xlsm"
 FIXTURES = HERE / "fixtures"
@@ -58,8 +63,38 @@ def g(v) -> str:
 
 
 def load_cases() -> list[dict]:
+    """Rows of cases.csv; rows whose case starts with '#' are comments (hand calculations)."""
     with open(HERE / "cases.csv", newline="", encoding="utf-8-sig") as fh:
-        return [r for r in csv.DictReader(fh) if (r.get("case") or "").strip()]
+        return [r for r in csv.DictReader(fh) if (r.get("case") or "").strip() and not r["case"].lstrip().startswith("#")]
+
+
+def parse_overrides(spec: str) -> dict:
+    out = {}
+    for part in (spec or "").split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = num(v.strip()) if num(v.strip()) is not None else v.strip()
+    return out
+
+
+def parse_pairs(spec: str) -> dict:
+    """'side 52.5x43.5; end 43x43.5' -> {'side': '52.5x43.5', 'end': '43x43.5'}"""
+    out = {}
+    for part in (spec or "").split(";"):
+        part = part.strip()
+        if part:
+            k, _, v = part.partition(" ")
+            out[k.strip().lower()] = v.strip()
+    return out
+
+
+def dims(text: str) -> tuple:
+    return tuple(float(x) for x in text.lower().split("x"))
+
+
+SHOP_CELLS = {"GroundClear": "$AH$14", "BaseNailSpacing": "$AH$15", "ScabLenFactor": "$AH$16", "GussetThick": "$AH$17",
+              "SpliceFastPerSide": "$AH$18", "SpliceFastType": "$AH$19", "SpliceKeepOut": "$AH$20",
+              "SpliceStagger": "$AH$21", "LiftPoints": "$AH$22", "LamLayerProf": "$AH$23"}
 
 
 def case_inputs(row: dict) -> dict:
@@ -116,8 +151,19 @@ def generate_case(xl, wb, csv_path: Path, row: dict) -> Case:
     c = Case(row["case"])
     ws = wb.Worksheets(DES)
     vals = case_inputs(row)
+    gap = vals["M3"] or 0
     expect = {e.strip() for e in (row.get("expect") or "").split(";") if e.strip()}
+    ov_spec = (row.get("overrides") or "").strip()
+    ov = parse_overrides(ov_spec)
     set_inputs(xl, ws, vals)
+    run_macro(xl, "SetTestInputOverrides", ov_spec)
+    try:
+        return _generate_case(xl, wb, ws, csv_path, row, c, vals, expect, {**ov, "_gap": gap})
+    finally:
+        run_macro(xl, "SetTestInputOverrides", "")
+
+
+def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, expect: set, ov: dict) -> Case:
 
     if "input_error" in expect:
         before = designer_bom(ws)
@@ -172,6 +218,22 @@ def generate_case(xl, wb, csv_path: Path, row: dict) -> Case:
     has_splice = "needs a splice" in t10
     c.check("Splice warning" if "splice" in expect else "No false splice warning",
             has_splice == ("splice" in expect), re.search(r"[^|]*needs a splice", t10).group(0).strip() if has_splice else "")
+
+    if "pallet" not in expect:
+        sheathing_checks(c, rows, ws, ov, parse_pairs(row.get("exp_walls")))
+    hardware_checks(c, ws, parse_pairs(row.get("exp_hw")))
+    exp_n = num(row.get("exp_splices"))
+    if exp_n is not None:
+        splice_checks(c, rows, ws, geo, {**ov, "_gap": gap}, exp_n, parse_pairs(row.get("exp_joints")))
+    if exp_n is not None or "longer_stock" in expect:
+        want = "longer_stock" in expect
+        lines = [r[0] for r in lumber_lines(ws) if "[needs longer stock]" in str(r[0])]
+        c.check("'Needs longer stock' flagged" if want else "No 'needs longer stock' line",
+                (bool(lines) and "needs longer stock" in t10) if want else not lines,
+                f"{len(lines)} line(s): {', '.join(lines)[:120]}" if lines else "")
+    if "laminated" in expect:
+        c.check("Laminated skid chosen (no skid splice)", "laminated skid" in t10.lower(), re.search(r"[^|]*laminated skid[^|]*", t10, re.I).group(0)[:140] if "laminated skid" in t10.lower() else t10[:120])
+        lam_checks(c, rows, ov, (row.get("exp_lam") or "").strip())
 
     board_checks(c, wb, ws)
     panel_checks(c, wb, ws)
@@ -235,6 +297,124 @@ def job_roundtrip_case(xl, wb, tmpdir: Path) -> Case:
     return c
 
 
+def job_edited_bom_case(xl, wb, tmpdir: Path) -> Case:
+    """Generate, hand-edit the BOM (events on, like a user), save the job, clear, load: the edited BOM comes back."""
+    c = Case("Job save / load keeps a hand-edited BOM")
+    ws = wb.Worksheets(DES)
+    set_inputs(xl, ws, BASE)
+    run_macro(xl, "GenerateCrate", True)
+    ws.Unprotect("")
+    xl.EnableEvents = True
+    r = 13 + len(designer_bom(ws))
+    ws.Range("E14").Value = 9
+    ws.Range(f"B{r}:F{r}").Value = ("Manual brace", "2x4", 30.25, 2, "hand added")
+    xl.Calculate()
+    c.check("Hand edit sets BOM source 'edited'", run_macro(xl, "GetNameText", "BomSource") == "edited",
+            str(run_macro(xl, "GetNameText", "BomSource")))
+    lum = ws.Range("B13:F42").Value
+    pan = ws.Range("O13:T42").Value
+    path = tmpdir / "job_edited.json"
+    run_macro(xl, "SaveJobToFile", str(path))
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    c.check("Job file stores the BOM and its source", '"bom_source": "edited"' in text and '"L14_qty": 9' in text
+            and f'"L{r}_desc": "Manual brace"' in text, f"{len(text)} bytes")
+    run_macro(xl, "ClearDesignerBOMSilent")
+    c.check("BOM cleared before load", not designer_bom(ws), "")
+    run_macro(xl, "LoadJobFromFile", str(path))
+    xl.Calculate()
+    c.check("Loaded lumber BOM = saved (edited) BOM", ws.Range("B13:F42").Value == lum,
+            f"E14={ws.Range('E14').Value}, row {r}: {ws.Range(f'B{r}:F{r}').Value[0]}")
+    c.check("Hand-edited values restored (E14 = 9, manual 2x4 30.25 x 2)",
+            num(ws.Range("E14").Value) == 9 and ws.Range(f"B{r}:E{r}").Value[0] == ("Manual brace", "2x4", 30.25, 2.0), "")
+    c.check("Loaded panel BOM = saved panel BOM", ws.Range("O13:T42").Value == pan, "")
+    reason = str(run_macro(xl, "ExportStaleReason") or "")
+    c.check("Loaded job: source 'edited', export marked stale", run_macro(xl, "GetNameText", "BomSource") == "edited" and "job loaded" in reason,
+            reason)
+    return c
+
+
+def stale_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("Hand edits mark Layout and SW export stale")
+    ws, lay = wb.Worksheets(DES), wb.Worksheets("Layout")
+    set_inputs(xl, ws, BASE)
+    run_macro(xl, "GenerateCrate", True)
+    b3 = str(lay.Range("B3").Value or "")
+    c.check("After Generate: not stale", not run_macro(xl, "ExportStaleReason") and not b3.startswith("STALE"), b3[:80])
+    ws.Unprotect("")
+    xl.EnableEvents = True
+    for addr, val, want in (("E13", 4, "lumber BOM edited by hand"), ("S13", 3, "panel BOM edited by hand"), ("D3", 0.25, "kerf changed")):
+        run_macro(xl, "GenerateCrate", True)
+        ws.Unprotect("")
+        ws.Range(addr).Value = val
+        reason = str(run_macro(xl, "ExportStaleReason") or "")
+        b3, p8 = str(lay.Range("B3").Value or ""), str(ws.Range("P8").Value or "")
+        c.check(f"Edit {addr} -> Layout and export STALE", want in reason and b3.startswith("STALE") and "STALE" in p8,
+                f"reason '{reason}', B3 '{b3[:60]}', P8 '{p8[:60]}'")
+    ws.Range("D3").Value = 0.125
+    run_macro(xl, "GenerateCrate", True)
+    b3 = str(lay.Range("B3").Value or "")
+    c.check("Generate clears the stale flag", not run_macro(xl, "ExportStaleReason") and not b3.startswith("STALE"), b3[:80])
+    return c
+
+
+def rev_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("One revision constant, no stale Rev text")
+    try:
+        ref = wb.Names("AppRev").RefersTo
+    except Exception:
+        ref = ""
+    c.check("AppRev name = \"Rev S\"", ref == '="Rev S"', ref)
+    hits = rev_scan.scan(wb)
+    stale = rev_scan.stale_hits(hits, "S")
+    c.check("No other Rev letter in cells, formulas, shapes, headers or VBA", not stale, "; ".join(stale)[:220] or f"{len(hits)} Rev S hit(s)")
+    xl.Calculate()
+    ws = wb.Worksheets(DES)
+    want = {(DES, "J8"): "Rev S: Generate, then Export to SolidWorks",
+            ("Cut List", "J1"): "Panel Cut List \u2014 Rev S (sheets)"}
+    for (sh, a), w in want.items():
+        v = str(wb.Worksheets(sh).Range(a).Value or "")
+        c.check(f"{sh}!{a} title", v == w, v)
+    c.check("Designer title built from AppRev", "AppRev" in str(ws.Range("A1").Formula) and "Rev S" in str(ws.Range("A1").Value), str(ws.Range("A1").Value)[:80])
+    a58 = str(ws.Range("A58").Value or "")
+    c.check("A58 no longer points to a missing Instructions sheet", "Instructions sheet" not in a58 and "README" in a58, a58[:100])
+    dv = []
+    for a in ("AE9", "AE10"):
+        try:
+            dv.append(f"{a} type {ws.Range(a).Validation.Type}")
+        except Exception:
+            pass
+    c.check("AE9 / AE10 dropdowns removed", not dv, "; ".join(dv))
+    docs = [ROOT / "README.md"] + sorted((ROOT / "docs").glob("*.md"))
+    bad = [f"{p.name}: {m.group(0)}" for p in docs if p.exists()
+           for m in re.finditer(r"\bRev\.?\s*[OM]\b", p.read_text(encoding="utf-8", errors="replace"))]
+    c.check("No 'Rev O' / 'Rev M' in README or docs", not bad, "; ".join(bad)[:200])
+    return c
+
+
+def shop_inputs_case(wb, when: str) -> Case:
+    """Shop-standard INPUT cells exist at their documented addresses and stay blank (tests never write them)."""
+    c = Case(f"Shop-standard INPUT cells blank ({when})")
+    for name, addr in SHOP_CELLS.items():
+        try:
+            rng = wb.Names(name).RefersToRange
+            got = f"'{rng.Worksheet.Name}'!{rng.Address}"
+            ok = rng.Worksheet.Name == DES and rng.Address == addr and rng.Value in (None, "")
+            detail = got + ("" if rng.Value in (None, "") else f" = {rng.Value!r}")
+        except Exception as e:
+            ok, detail = False, f"name missing ({type(e).__name__})"
+        c.check(f"{name} at {DES}!{addr} and blank", ok, detail)
+    return c
+
+
+def vba_master_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("Workbook VBA = vba/ master source")
+    out = tmpdir / "vba_export"
+    export_modules(wb, out)
+    bad = sync_vba.diff_against_master(out)
+    c.check("Every vba/ module matches the workbook", not bad, "; ".join(bad) or f"{len(list(out.iterdir()))} module(s)")
+    return c
+
+
 def import_clear_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("Import SW BOM, then Clear All")
     ws = wb.Worksheets(DES)
@@ -293,18 +473,25 @@ def manual_overlength_case(xl, wb, tmpdir: Path) -> Case:
 def print_setup_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("Print traveler page setup")
     run_macro(xl, "SetupTravelerPrint")
-    for name, rows, orient in (("Cut List", "$1:$5", 2), ("Purchase Summary", "$1:$2", 1), (DES, "", 2)):
+    for name, rows, orient in (("Cut List", "$1:$5", 2), ("Purchase Summary", "$1:$2", 1), (DES, "", 2), ("Layout", "", 2)):
         ps = wb.Worksheets(name).PageSetup
         ok = ps.FitToPagesWide == 1 and ps.Orientation == orient and (ps.PrintTitleRows or "") == rows and bool(ps.PrintArea)
         c.check(f"{name}: fit to 1 page wide, repeating header rows", ok,
                 f"area {ps.PrintArea}, titles {ps.PrintTitleRows or '-'}, wide {ps.FitToPagesWide}, orient {ps.Orientation}")
+    names = str(run_macro(xl, "TravelerSheetNames"))
+    c.check("Traveler prints Designer, Cut List, Purchase Summary, Layout",
+            names == "Designer Calculator|Cut List|Purchase Summary|Layout", names)
+    area = str(wb.Worksheets(DES).PageSetup.PrintArea)
+    m = re.fullmatch(r"\$A\$1:\$([A-Z]+)\$(\d+)", area)
+    c.check("Designer page includes the job header (AE) and the nest map", bool(m) and len(m.group(1)) == 2 and m.group(1) >= "AH"
+            and int(m.group(2)) >= 42, area)
     btn = [s.Name for s in wb.Worksheets(DES).Shapes if s.Name == "btnPrintTraveler"]
     c.check("Print traveler button present", bool(btn), "")
     return c
 
 
-def write_report(cases: list[Case], wb_path: Path, started: datetime) -> Path:
-    out_dir = HERE / "results"
+def write_report(cases: list[Case], wb_path: Path, started: datetime, partial: bool = False) -> Path:
+    out_dir = HERE / "results" / ("partial" if partial else "")
     out_dir.mkdir(exist_ok=True)
     npass = sum(1 for c in cases if c.ok)
     lines = [f"# Crate Designer test run {started:%Y-%m-%d %H:%M}", "",
@@ -326,35 +513,50 @@ def write_report(cases: list[Case], wb_path: Path, started: datetime) -> Path:
 
 
 def main() -> int:
-    wb_path = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else DEFAULT_WB
+    args = sys.argv[1:]
+    only = None
+    if "--only" in args:
+        i = args.index("--only")
+        only = re.compile(args[i + 1], re.I)
+        del args[i:i + 2]
+    wb_path = Path(args[0]).resolve() if args else DEFAULT_WB
     started = datetime.now()
     tmpdir = Path(tempfile.mkdtemp(prefix="crate_tests_"))
     tmp = tmpdir / wb_path.name
     shutil.copy2(wb_path, tmp)
     cases: list[Case] = []
-    with excel_app() as xl:
+    with excel_app(need_vbom=True) as xl:
         wb = xl.Workbooks.Open(str(tmp), UpdateLinks=0)
         try:
             xl.CalculateFull()
+            cases.append(shop_inputs_case(wb, "start"))
             cases.append(dropdown_case(wb))
             for row in load_cases():
+                if only and not only.search(row["case"]):
+                    continue
                 try:
                     cases.append(generate_case(xl, wb, tmpdir / "Exports" / "sw_placement.csv", row))
                 except Exception as e:  # keep going; record the crash as a FAIL
                     c = Case(row["case"])
                     c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                     cases.append(c)
-            for fn in (manual_overlength_case, print_setup_case, job_roundtrip_case, import_clear_case):
+            for fn in (manual_overlength_case, print_setup_case, stale_case, job_roundtrip_case, job_edited_bom_case,
+                       import_clear_case, rev_case, vba_master_case):
+                if only and not only.search(fn.__name__):
+                    continue
                 try:
                     cases.append(fn(xl, wb, tmpdir))
                 except Exception as e:
                     c = Case(fn.__name__)
                     c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                     cases.append(c)
+                finally:
+                    xl.EnableEvents = True
+            cases.append(shop_inputs_case(wb, "end of run"))
         finally:
             wb.Close(False)
     shutil.rmtree(tmpdir, ignore_errors=True)
-    path = write_report(cases, wb_path, started)
+    path = write_report(cases, wb_path, started, partial=only is not None)
     sys.stdout.reconfigure(encoding="utf-8")
     for c in cases:
         print(f"{'PASS' if c.ok else 'FAIL'}  {c.name}")
