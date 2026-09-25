@@ -12,7 +12,7 @@ from xl_safe import open_readonly  # noqa: E402
 
 
 def main() -> None:
-    path, snippet = sys.argv[1], Path(sys.argv[2]).read_text(encoding="utf-8")
+    path, snippet = sys.argv[1], Path(sys.argv[2]).read_text(encoding="utf-8-sig")
     out: list[str] = []
     with open_readonly(path, need_vbom=False) as (xl, wb):
         exec(snippet, {"xl": xl, "wb": wb, "out": out})

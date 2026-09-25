@@ -118,10 +118,117 @@ def error_cells(wb, limit: int = 20) -> list[str]:
         for i, row in enumerate(v):
             for j, x in enumerate(row):
                 if isinstance(x, int) and x in XL_ERRORS:
-                    found.append(f"{ws.Name}!{ws.Cells(r0 + i, c0 + j).Address(False, False)} {XL_ERRORS[x]}")
+                    found.append(f"{ws.Name}!{ws.Cells(r0 + i, c0 + j).GetAddress(False, False)} {XL_ERRORS[x]}")
                     if len(found) >= limit:
                         return found
     return found
+
+
+# ---------------------------------------------------------------- sw_placement.csv geometry
+BASE_GROUPS = {"stringer", "bottomdeck", "bottomend", "topdeck", "panelfloor"}
+LID_GROUPS = {"lidbrace", "panellid"}
+LEGACY_T = {"1x4": 0.75, "1x6": 0.75, "2x3": 1.5, "2x4": 1.5, "2x6": 1.5, "4x4": 3.5, "4x6": 3.5}
+LEGACY_F = {"1x4": 3.5, "1x6": 5.5, "2x3": 2.5, "2x4": 3.5, "2x6": 5.5, "4x4": 3.5, "4x6": 5.5}
+
+
+def read_placement(path) -> list[dict]:
+    import csv
+    rows = []
+    with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
+        for rec in csv.DictReader(fh):
+            if not rec.get("MemberID"):
+                continue
+            m = {k: rec.get(k, "") for k in rec}
+            for k in ("X1", "Y1", "Z1", "X2", "Y2", "Z2", "Length"):
+                m[k] = float(m[k] or 0)
+            m["group"] = (m.get("Group") or "").lower()
+            prof = (m.get("ProfileKey") or "").lower()
+            face, thick, axis = num(m.get("FaceIn")), num(m.get("ThickIn")), (m.get("ThickAxis") or "").upper()
+            m["legacy"] = face is None
+            if face is None:
+                face, thick = LEGACY_F.get(prof, 3.5), LEGACY_T.get(prof, 1.5)
+            m["face"], m["thick"], m["axis"] = face, thick, axis
+            m["box"] = member_box(m)
+            rows.append(m)
+    return rows
+
+
+def member_box(m) -> tuple:
+    p1 = (m["X1"], m["Y1"], m["Z1"])
+    p2 = (m["X2"], m["Y2"], m["Z2"])
+    ext = [abs(b - a) for a, b in zip(p1, p2)]
+    axis = m["axis"]
+    if not axis:
+        # legacy rows: guess the thin direction (2x4 frame treated as 1.5 thick toward the nearest wall)
+        axis = "Z" if m["group"] in BASE_GROUPS | LID_GROUPS else ("Y" if ext[0] > 0.01 else "X")
+    box = []
+    for i, ax in enumerate("XYZ"):
+        a, b = sorted((p1[i], p2[i]))
+        if ext[i] > 0.01:
+            box.append((a, b))
+        else:
+            h = (m["thick"] if ax == axis else m["face"]) / 2
+            box.append((a - h, a + h))
+    return tuple(box)
+
+
+def placement_geometry(rows: list[dict]) -> dict:
+    """Clear opening measured between frame faces, clear height, deck support and intrusions."""
+    if not rows:
+        return {"members": 0}
+    X0 = min(m["box"][0][0] for m in rows); X1 = max(m["box"][0][1] for m in rows)
+    Y0 = min(m["box"][1][0] for m in rows); Y1 = max(m["box"][1][1] for m in rows)
+    cx, cy = (X0 + X1) / 2, (Y0 + Y1) / 2
+    frame = [m for m in rows if m["group"] not in BASE_GROUPS | LID_GROUPS]
+    res = {"members": len(rows), "outside": (round(X1 - X0, 3), round(Y1 - Y0, 3),
+                                            round(max(m["box"][2][1] for m in rows) - min(m["box"][2][0] for m in rows), 3))}
+    def band(axis_i: int, ax: str, lo: float, hi: float):
+        out_lo, out_hi = [], []
+        for m in frame:
+            a, b = m["box"][axis_i]
+            thin = (b - a) < 4.0
+            ok_axis = (m["axis"] == ax) if m["axis"] else thin
+            if not (ok_axis and thin):
+                continue
+            if a - lo < 8.0:
+                out_lo.append(b)
+            elif hi - b < 8.0:
+                out_hi.append(a)
+        return out_lo, out_hi
+
+    lo_x, hi_x = band(0, "X", X0, X1)
+    lo_y, hi_y = band(1, "Y", Y0, Y1)
+    if lo_x and hi_x and lo_y and hi_y:
+        cx0, cx1, cy0, cy1 = max(lo_x), min(hi_x), max(lo_y), min(hi_y)
+        res["clear_L"], res["clear_W"] = round(cx1 - cx0, 3), round(cy1 - cy0, 3)
+        base = [m for m in rows if m["group"] in BASE_GROUPS]
+        lid = [m for m in rows if m["group"] in LID_GROUPS]
+        z0 = max(m["box"][2][1] for m in base) if base else 0.0
+        z1 = min(m["box"][2][0] for m in lid) if lid else max(m["box"][2][1] for m in frame)
+        res["clear_H"] = round(z1 - z0, 3)
+        eps = 1e-3
+        intr = []
+        for m in rows:
+            (a0, a1), (b0, b1), (c0, c1) = m["box"]
+            if a0 < cx1 - eps and a1 > cx0 + eps and b0 < cy1 - eps and b1 > cy0 + eps and c0 < z1 - eps and c1 > z0 + eps:
+                intr.append(m["MemberID"])
+        res["intrusions"] = intr
+    else:
+        res["clear_L"] = res["clear_W"] = res["clear_H"] = None
+        res["intrusions"] = []
+
+    # top deck support: each TopDeck board must rest on >= 2 headers (crate) or stringers (pallet)
+    heads = [m for m in rows if m["group"] == "bottomend"] or [m for m in rows if m["group"] == "stringer"]
+    worst = None
+    for d in (m for m in rows if m["group"] == "topdeck"):
+        (a0, a1), (b0, b1), (c0, _c1) = d["box"]
+        n = sum(1 for h in heads if h["box"][0][0] < a1 - 1e-3 and h["box"][0][1] > a0 + 1e-3
+                and h["box"][1][0] < b1 - 1e-3 and h["box"][1][1] > b0 + 1e-3 and abs(h["box"][2][1] - c0) < 0.02)
+        worst = n if worst is None else min(worst, n)
+    res["deck_min_supports"] = worst
+    res["zero_size_rows"] = [m["MemberID"] for m in rows if not (m["face"] > 0 and m["thick"] > 0)]
+    res["legacy_csv"] = any(m["legacy"] for m in rows)
+    return res
 
 
 def dv_summary(rng) -> str:
