@@ -4,12 +4,21 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' Entry point: main. Excel "Export to SolidWorks" calls RunMacro2 -> main.
 ' Reads <designer folder>\Exports\sw_placement.csv written by Generate / Export.
 ' Optional first run: CreateLumberProfiles (weldment profiles in sw_profiles\).
-' Lumber: Structural Member weldment when a profile file exists, else solid boxes.
+' Rev T builds the pack 5 house-style crate exactly as the CSV lists it (2x6 ply skids, flat 2x6
+' stringers and deck, 2x4 wall / lid frames outside the sheathing, OSB panels); a spliced member
+' arrives as its two cut pieces.
+' Lumber: Structural Member weldment when a profile file exists, else solid boxes. Weldment groups
+' are profile + run axis + thickness axis, so every member of a group needs the same profile
+' rotation; angled members (diagonals) are always solid boxes.
 ' Panels: always solid boxes at the real sheet thickness from the CSV.
 '
-' Rev S source changes are NOT yet tested inside SolidWorks.
+' Rev S and Rev T source changes are NOT yet tested inside SolidWorks.
 
 Option Explicit
+
+' False: CSV axes (X = length, Y = width, Z = up). True: the axes of reference\crate example.STEP
+' (X = width, Y = up, Z = length), so the part overlays Peter's reference model.
+Const MATCH_REFERENCE_AXES As Boolean = False
 
 Dim swApp As Object
 Dim gProfMap As Object   ' key -> Array(widthIn, heightIn, fileName)
@@ -20,6 +29,46 @@ End Sub
 
 Function MinD(ByVal a As Double, ByVal b As Double) As Double
     If a < b Then MinD = a Else MinD = b
+End Function
+
+Function MaxD(ByVal a As Double, ByVal b As Double) As Double
+    If a > b Then MaxD = a Else MaxD = b
+End Function
+
+' CSV (x, y, z) -> build axes (see MATCH_REFERENCE_AXES).
+Sub MapPoint(ByRef x As Double, ByRef y As Double, ByRef z As Double)
+    Dim t As Double
+    If Not MATCH_REFERENCE_AXES Then Exit Sub
+    t = x: x = y: y = z: z = t
+End Sub
+
+Function MapAxis(ByVal a As String) As String
+    MapAxis = a
+    If Not MATCH_REFERENCE_AXES Then Exit Function
+    Select Case a
+        Case "X": MapAxis = "Z"
+        Case "Y": MapAxis = "X"
+        Case "Z": MapAxis = "Y"
+    End Select
+End Function
+
+' "X" / "Y" / "Z" for an axis-aligned member, "D" for an angled one.
+Function RunAxis(ByVal dx As Double, ByVal dy As Double, ByVal dz As Double) As String
+    Dim L As Double
+    L = Sqr(dx * dx + dy * dy + dz * dz)
+    RunAxis = "D"
+    If L < 0.0001 Then Exit Function
+    If Abs(dx) / L > 0.9999 Then
+        RunAxis = "X"
+    ElseIf Abs(dy) / L > 0.9999 Then
+        RunAxis = "Y"
+    ElseIf Abs(dz) / L > 0.9999 Then
+        RunAxis = "Z"
+    End If
+End Function
+
+Function FmtIn(ByVal v As Double) As String
+    FmtIn = Format(v, "0.0###")
 End Function
 
 Function InchToM(ByVal inches As Double) As Double
@@ -377,6 +426,9 @@ Sub ExportCrateWeldment()
     Dim weldOk As Long, boxOk As Long, boxFail As Long, panelOk As Long
     Dim usedFallback As Boolean
     Dim msg As String
+    Dim grpCount As Object, runAx As String, ta As Long, ra As Long, i As Long, nBodies As Long
+    Dim p1(0 To 2) As Double, p2(0 To 2) As Double, bbLo(0 To 2) As Double, bbHi(0 To 2) As Double
+    Dim lo As Double, hi As Double, half As Double, sx As Double, sy As Double, sz As Double, groups As String
 
     Set swApp = Application.SldWorks
     root = DesignerRoot()
@@ -390,8 +442,9 @@ Sub ExportCrateWeldment()
         Exit Sub
     End If
 
-    ' CSV: MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis
+    ' CSV: MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis,SpliceID
     Set dict = CreateObject("Scripting.Dictionary")
+    Set grpCount = CreateObject("Scripting.Dictionary")
     Set ts = fso.OpenTextFile(csvPath, 1)
     If Not ts.AtEndOfStream Then ts.ReadLine
     Do While Not ts.AtEndOfStream
@@ -407,13 +460,40 @@ Sub ExportCrateWeldment()
             faceW = Val(cols(12)): thickH = Val(cols(13)): axis = UCase$(Trim$(cols(14)))
         End If
         If faceW <= 0 Or thickH <= 0 Then
-            If isPanel Then GoTo Cont   ' legacy CSV without sheet thickness: re-export from Excel Rev S
+            If isPanel Then GoTo Cont   ' legacy CSV without sheet thickness: re-export from Excel Rev S or later
             Call ProfileWH(key, faceW, thickH)
         End If
-        If isPanel Then key = "|panel|"
+        For i = 0 To 2
+            p1(i) = Val(cols(4 + i)): p2(i) = Val(cols(7 + i))
+        Next i
+        runAx = RunAxis(p2(0) - p1(0), p2(1) - p1(1), p2(2) - p1(2))
+        ' Bounding box in CSV axes (angled members: end points only, they sit inside the frame)
+        ta = InStr("XYZ", Left$(axis & " ", 1)) - 1
+        ra = InStr("XYZ", runAx) - 1
+        For i = 0 To 2
+            lo = MinD(p1(i), p2(i)): hi = MaxD(p1(i), p2(i))
+            If isPanel Then
+                If i = ta Then lo = (p1(i) + p2(i)) / 2# - thickH / 2#: hi = lo + thickH
+            ElseIf ra >= 0 And ta >= 0 And i <> ra Then
+                If i = ta Then half = thickH / 2# Else half = faceW / 2#
+                lo = lo - half: hi = hi + half
+            End If
+            If nBodies = 0 Or lo < bbLo(i) Then bbLo(i) = lo
+            If nBodies = 0 Or hi > bbHi(i) Then bbHi(i) = hi
+        Next i
+        nBodies = nBodies + 1
+        grp = Trim$(cols(1))
+        grpCount(grp) = grpCount(grp) + 1
+        MapPoint p1(0), p1(1), p1(2)
+        MapPoint p2(0), p2(1), p2(2)
+        axis = MapAxis(axis)
+        If isPanel Then
+            key = "|panel|"
+        Else
+            key = key & "|" & MapAxis(runAx) & "|" & axis
+        End If
         If Not dict.Exists(key) Then dict.Add key, New Collection
-        dict(key).Add Array(Val(cols(4)), Val(cols(5)), Val(cols(6)), Val(cols(7)), Val(cols(8)), Val(cols(9)), _
-                            faceW, thickH, axis, isPanel)
+        dict(key).Add Array(p1(0), p1(1), p1(2), p2(0), p2(1), p2(2), faceW, thickH, axis, isPanel)
 Cont:
     Loop
     ts.Close
@@ -430,7 +510,7 @@ Cont:
 
     For Each k In dict.keys
         profFile = ""
-        If k <> "|panel|" Then profFile = ProfileFile(root, CStr(k))
+        If k <> "|panel|" And InStr(CStr(k), "|D|") = 0 Then profFile = ProfileFile(root, Split(CStr(k), "|")(0))
 
         If Len(profFile) > 0 Then
             Part.Insert3DSketch2 True
@@ -475,15 +555,30 @@ NextProf:
     outPath = root & "\Exports\Crate_Weldment_" & Format(Now, "yyyymmdd_hhnnss") & ".SLDPRT"
     Part.SaveAs4 outPath, 0, 1, errors, warnings
 
+    For Each k In grpCount.keys
+        groups = groups & IIf(Len(groups) > 0, ", ", "") & k & " " & grpCount(k)
+    Next k
+    sx = bbHi(0) - bbLo(0): sy = bbHi(1) - bbLo(1): sz = bbHi(2) - bbLo(2)
+    MapPoint sx, sy, sz
     msg = "Saved " & outPath & vbCrLf & vbCrLf & _
+          "Bodies in the CSV: " & nBodies & " (" & groups & ")" & vbCrLf & _
+          "CSV bounding box (" & IIf(MATCH_REFERENCE_AXES, "reference axes X width, Y up, Z length", "X length, Y width, Z up") & "): " & _
+          FmtIn(sx) & " x " & FmtIn(sy) & " x " & FmtIn(sz) & " in" & vbCrLf & _
           "Weldment profile groups OK: " & weldOk & vbCrLf & _
           "Solid lumber boxes OK: " & boxOk & vbCrLf & _
           "Panels OK: " & panelOk & vbCrLf & _
-          "Members failed: " & boxFail
+          "Members failed: " & boxFail & vbCrLf & vbCrLf & _
+          "Reference crate (inside 56.125 x 31.125 x 33): 44 bodies, 60 x 35 x 40.9375 in" & _
+          IIf(MATCH_REFERENCE_AXES, " (35 x 40.9375 x 60 in these axes)", "") & " - see SW_REBUILD_STEPS.md."
     If usedFallback And weldOk = 0 Then
         msg = msg & vbCrLf & vbCrLf & _
               "Lumber built as solid boxes (weldment profiles missing or insert failed)." & vbCrLf & _
               "Optional: run CreateLumberProfiles, then re-export for Structural Members."
+    ElseIf weldOk > 0 Then
+        msg = msg & vbCrLf & vbCrLf & _
+              "Structural Member groups use SolidWorks' default profile rotation: check that skids, stringers" & vbCrLf & _
+              "and deck boards lie flat and wall / lid frame members lie flat on the sheathing; fix a group" & vbCrLf & _
+              "with its Rotation angle (90) in the Structural Member PropertyManager."
     End If
     MsgBox msg, vbInformation
 End Sub

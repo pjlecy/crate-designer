@@ -1,114 +1,98 @@
-# SW Export geometry contract (Rev S)
+# SW Export geometry contract (Rev T, house style)
 
-Rev S replaces the Rev R rules (inset L−3/W−3 frame, L/W treated as the clear opening, headers only at the ends).
-Code: `SWExport.ComputeCrateGeom` / `WriteSWExportPlacement`, called from `UIHelpers.GenerateCrateFromSize`.
-Generate, the Designer BOM, the Layout tab and `Exports\sw_placement.csv` all use the same `CrateGeom`.
+Rev T (pack 5) replaces the Rev S frame (4x4 skids along the long axis, floor headers, top deck, 1x4 cleats, 2x3 lid
+headers) with Peter's reference house-style crate: `reference\crate_style_spec.md` and
+`reference\crate_pack5_house_style_rules.md`.
+Code: `HouseStyle.ComputeHouseGeom` / `BuildHouseMembers`, `SWExport.WriteSWExportPlacement`, called from
+`UIHelpers.GenerateCrateFromSize`. The Designer BOM, the Layout tab and `Exports\sw_placement.csv` all come from the
+same member list.
 
 ## Inputs (Designer Calculator)
 
 | Cell | Meaning |
 |---|---|
-| K2 / M2 / K3 | **Product** length / width / height envelope (in). H = 0 ⇒ pallet only |
+| K2 / M2 / K3 | Product length / width / height (in). H = 0 means pallet only |
 | M3 | Air gap per side (in) |
-| K10 | **Max top header spacing (in)** — shop standard, intentionally blank until set. Blank ⇒ floor gets end headers only, lid gets 2 intermediates, and a warning is shown |
-| M10 | Allow lay-down / any orientation (`No` default / `Yes`) |
-| K11 | Top gap (in); blank = same as M3 |
-| M11 | Bottom cushion gap (in); 0 = off (no gap under the product) |
-| N4 / N5 / K7 | Wall / lid / floor sheet material (`(none)` = omit) |
-| K4 / M4, K5 / M5, K6 / M6 | Skid profile / qty, top deck profile / qty, bottom deck profile / qty |
+| M10 | Allow lay-down (`No` default / `Yes`) |
+| K11 / M11 | Top gap (blank = M3) / bottom cushion gap |
+| N4 / N5 | Wall / lid sheathing (`OSB 7/16` default). N4 `(none)` = open 2x4 frames with diagonals; N5 `(none)` = no lid |
+| AH35:AH57 | HOUSE STYLE INPUTS (skid build, fork limits, span limits, deck gaps, diagonals, stackable lid, weight tiers, fasteners, species) |
+| AE7 | Product weight (lb), used for the weight tier |
 
-Outputs: P10 / Q10:S10 outside L×W×H, P11 / Q11:S11 clear inside L×W×H, T10 geometry warnings.
+K4:K7 and M4:M6 are outputs now (skids, fork gap, stringers, deck boards, deck gap, skid height, weight tier).
+K10, AH14, AH15 and AH23 are retired (greyed, labelled RETIRED).
 
-## Orientation
+## Orientation and frame
 
-L/W/H are kept as entered with H up. Only when M10 = Yes and the product is taller than its smallest plan dimension,
-the smallest dimension is swapped into H (e.g. `24x24x60 reoriented to 60x24x24 - part lies on side`, shown in T10).
-
-## Coordinate frame
-
-- Origin: outside corner of the crate at floor level `(0, 0, 0)`; +X = L as entered, +Y = W, +Z up; inches.
-- "Long axis" = the longer of outside L/W. Skids run along it; floor and lid headers span the short axis.
+- The clear inside is `l x w x h`: l = the longer plan side + 2·gap, w = the shorter + 2·gap, h = product H + top gap
+  + bottom cushion. The long side always runs along X (a W > L entry is noted in T10). M10 = Yes still lays a tall
+  part on its side first.
+- Origin: outside corner at floor level; +X = length, +Y = width, +Z up; inches.
+- The reference STEP uses X = width, Y = up, Z = length. The SolidWorks macro can build in those axes
+  (`MATCH_REFERENCE_AXES = True` in `sw_macros\ExportCrateWeldment.bas`).
 
 ## Sizes
 
-With `d` = 1.5 (2x4 thickness), `f` = 3.5 (2x4 face), `s` = wall sheet thickness (0 without walls):
+`t_s` = wall sheathing thickness (0.4375 for OSB 7/16), `t_lid` = lid sheathing thickness, `h_skid` = 3.0 / 4.5 / 3.5
+for 2-ply 2x6 / 3-ply 2x6 / 4x6 flat.
 
-- Clear L = product L + 2·gap, clear W = product W + 2·gap
-- Clear H = product H + top gap + bottom cushion gap
-- Outside L/W = clear + 2·(d + s)
-- Outside H = bottom deck + skid + floor header + top deck + floor sheet + clear H + lid header (2.5, 2x3 on edge) + lid sheet
-- Pallet: footprint = product + 2·gap, height = bottom deck + skid + top deck (+ floor sheet)
+- Wall build-out `bo` = 1.5 + t_s (1.9375 for OSB 7/16); 1.5 for open frames; 0 for a pallet.
+- OD_L = l + 2·bo, OD_W = w + 2·bo.
+- OD_H = h_skid + 1.5 (stringer) + 1.5 (deck) + h + t_lid + 1.5 (lid cleat); +3.5 with the stackable lid (joists on
+  edge); without a lid the walls stop at h and the lid terms drop out. Pallet: h_skid + 3.
+- Reference (a), inside 56.125 × 31.125 × 33: OD 60 × 35 × 40.9375, 44 bodies.
 
-Frame inside faces sit exactly on the clear boundary; nothing enters the clear box.
+## Members (bottom up)
 
-**Base inset (Pack 4).** With walls, the whole base (skids, headers, deck boards, floor sheet) sits inside the
-sheathing: it spans `[s, A − s] × [s, B − s]`, so skids / top deck boards are cut `A − 2s` and headers / bottom deck
-boards `B − 2s`, and the floor sheet is (outside L − 2s) × (outside W − 2s). Outside L / W do not change.
+| Group (CSV col B) | Member | Rule |
+|---|---|---|
+| Skid | 2x6 plies (or 4x6) across Y, full OD_W | n_skid = max(3, ceil((OD_L − 5.5)/P_skid_max) + 1), end skids flush with the ends, the rest evenly spaced |
+| Stringer | 2x6 flat along X on the skids, full OD_L | n_str = max(3, ceil((w − 5.5)/S_str_max) + 1); outer two flush with the inside face of the side sheathing |
+| Deck / DeckFiller | 2x6 flat across Y on the stringers, cut w | n_deck = floor((l + g_min)/(5.5 + g_min)); gap = (l − 5.5·n)/(n − 1); above g_max one ripped filler board at mid-length |
+| SideRail, SideVert | flat 2x4 outside the side sheathing | rails run the full OD_L; verticals butt between the rails; spans by S_vert_max / H_rail_max |
+| EndRail, EndVert | flat 2x4 outside the end sheathing | end walls sit on the stringers between the side sheathing |
+| Diag | 2x4 across each bay | forced on open frames, optional (DiagBracing) on sheathed ones |
+| LidCleat, LidCross | flat 2x4 on top of the lid sheet | long cleats full OD_L (n by S_lid_short_max), cross cleats between them (n by S_lid_max) |
+| LidJoist | 2x4 on edge under the lid sheet | stackable lid only |
+| PanelSide / PanelEnd / PanelLid | OSB sheets | side = H_side × OD_L from the skid top, end = w × H_end from the stringer top, lid = OD_W × OD_L |
 
-## Wall sheathing bottom edge (Pack 4)
+A panel larger than the largest active stock sheet of its material (48 × 120 for OSB 7/16 in the stock table; 96 × 48
+when the material is not stocked) is split on frame member centres. Those members are upgraded to 2x6 and tagged
+"at panel seam" in the BOM.
 
-The sheathing runs down past the floor and covers the outer face of the perimeter base member:
+## Over-length members
 
-- walls along the long axis lap the **outer skids** (member z from bottom-deck top to skid top);
-- walls along the short axis lap the **end headers** (z from skid top to header top). They stop at the header bottom,
-  so the fork-entry openings between the skids under the end headers stay clear.
+A member longer than the longest active stock of its profile is spliced once (pack 4 standards, AH16:AH22):
 
-Bottom edge `z = max(member bottom, GroundClear)` capped at the member top. With `GroundClear` (Designer AH14)
-blank the edge is the member bottom only when that is above the ground (bottom deck present); skids that sit on the
-ground are not lapped (edge = skid top) and a warning shows. Wall panel height = `zT − bottom edge`
-(`zT` = top of the frame). The nail line into the lapped member gets `ceil(member length / BaseNailSpacing) + 1`
-nails per wall (Hardware BOM).
+- skid plies: joints at ±stagger/2 about the centre, the other plies bridge each joint (no scab);
+- stringers and deck boards: the joint sits over a support centre (skid / stringer) on the 1/8 in grid (a centre
+  exactly half-way goes to the lower grid point), adjacent members alternate between two supports at least
+  SpliceStagger apart (no scab);
+- wall rails, lid cleats: joint on the 1/8 in grid nearest the centre, outside the keep-outs, with 1 scab on sheathed
+  frames (frame is outside the sheathing) or 2 on open frames; 4x6 skids get 2 scabs;
+- over 2 × stock or no legal joint: flagged `[needs longer stock]`.
 
-## Over-length members (Pack 4)
+A spliced member is written to the CSV as its two cut pieces with the same `SPn` in column P.
 
-A member longer than the longest active stock of its profile is, in order: laminated (skids only, when
-`LamLayerProf` is set: layers of that profile on edge, side by side until at least as wide as the skid, each layer
-cut in equal pieces with adjacent layers' joints staggered by `SpliceStagger`), or spliced once (square butt joint on
-a 1/8 in grid nearest the member centre, both pieces ≤ stock, joint ≥ `SpliceKeepOut` from the member ends, product
-edges (base members), lift points (members along the long axis) and fork openings (base members across the skids),
-adjacent members alternating between two joints ≥ `SpliceStagger` apart), or flagged **needs longer stock**
-(over 2 × stock, no legal joint, or a perimeter base member whose outer face is under the sheathing lap).
+## SW Export sheet / sw_placement.csv columns
 
-## Stack (Z)
+`A` MemberID · `B` Group · `C` ProfileKey · `D` QtyInstance (= 1) · `E–G` X1 Y1 Z1 · `H–J` X2 Y2 Z2 · `K` Length ·
+`L` Description · `M` FaceIn · `N` ThickIn · `O` ThickAxis · `P` SpliceID. Coordinates have 6 decimals.
 
-1. Optional bottom deck (spans the short axis, spaced along the long axis)
-2. Skids along the long axis (K4 × M4)
-3. **Floor headers** (skid profile) spanning the short axis: one flush at each end + intermediates
-   `ceil((long − face) / K10) − 1`, evenly spaced
-4. Optional top deck along the long axis (perpendicular to the headers) — every board bears on every header
-5. Optional floor sheet (K7). With no top deck, a warning is raised if a sheet joint does not land on a header
-6. Wall frame (flat 2x4 in a band just inside the sheathing): bottom/top rails (cut = clear L), stiles
-   (cut = clear W + 2d − 2f), 4 corner posts (cut = frame height)
-7. Sheathed walls ⇒ 1x4 cleats on the sheathing's inside face; open walls ⇒ 2x4 diagonals (never both)
-8. **Lid headers** 2x3 on edge spanning the short axis between the top rails; the top stiles act as end headers,
-   intermediates by the same K10 spacing (2 when blank). Warns if a lid sheet joint misses a header
-9. Panels: side walls outside L × (zT − bottom edge), end walls (outside W − 2s) × (zT − bottom edge),
-   lid outside L × W, floor (outside L − 2s) × (outside W − 2s)
+Lumber: X1..Z2 is the member centreline, `FaceIn` the width across it, `ThickIn` the thickness along `ThickAxis`.
+Panels (Group starting with `Panel`): X1..Z2 are opposite corners of the sheet, `ThickAxis` is the sheet normal.
 
 ## Actual lumber section
 
 | ProfileKey | Thickness | Face |
 |---|---|---|
-| 1x4 | 0.75 | 3.5 |
-| 1x6 | 0.75 | 5.5 |
-| 2x3 | 1.5 | 2.5 |
 | 2x4 | 1.5 | 3.5 |
 | 2x6 | 1.5 | 5.5 |
-| 4x4 | 3.5 | 3.5 |
 | 4x6 | 3.5 | 5.5 |
-
-## SW Export sheet / sw_placement.csv columns
-
-`A` MemberID · `B` Group · `C` ProfileKey · `D` QtyInstance(=1) · `E–G` X1 Y1 Z1 · `H–J` X2 Y2 Z2 (centerline) ·
-`K` Length · `L` Description · `M` FaceIn · `N` ThickIn · `O` ThickAxis (X/Y/Z: the axis the thickness runs along).
-
-`P` SpliceID (Pack 4): a spliced member is written as its two cut pieces, both tagged with the same `SPn`;
-laminated skid layer pieces are tagged `LAMn` (skid n). Scabs and gussets are BOM-only (not in the export).
-
-Columns M–P are new in Rev S; the SolidWorks macro reads only A–L, so old macros still load the file.
-Group names are unchanged from Rev R (`BottomEnd` = floor header, `LidBrace` = lid header) so Layout colors still apply.
 
 ## Verification
 
-`tests\build\pack2_verify.py` measures the clear opening, clear-box intrusions and top-deck support directly from
-`sw_placement.csv` (see `tests\build\pack2_report.md`).
+`tests\run_crate_tests.py` measures every case from `sw_placement.csv`: the clear box, nothing inside it, deck on
+≥ 2 stringers, stringers on ≥ 2 skids, fork openings clear, sheathing bottoms / tops, frames outside the sheathing,
+the lid capping the footprint, splice joints, and for (a) every one of the 44 bodies against the reference spec
+positions (`tests\pack5_checks.py`).
