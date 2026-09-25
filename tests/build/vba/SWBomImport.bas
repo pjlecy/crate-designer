@@ -138,7 +138,10 @@ NextR:
     Application.CalculateFullRebuild
     RefreshPanelNest
     ResetSWExport "No layout: BOM imported from SolidWorks (Generate would replace it with a sized crate)"
+    SetBomSource "imported"
     On Error Resume Next
+    ws.Unprotect Password:=""
+    ws.Range("AD27:AH32").ClearContents
     ShowViewBoth
     On Error GoTo Fail
 
@@ -314,7 +317,9 @@ Public Sub ClearEntireDesignerBOM()
     ws.Range(ws.Cells(13, 21), ws.Cells(42, 25)).ClearContents
     ws.Range(ws.Cells(13, 27), ws.Cells(42, 27)).Value = 0
     ws.Range("AJ13:AN40").ClearContents
+    ws.Range("AD27:AH32").ClearContents
     ws.Range("T10").ClearContents
+    SetBomSource "cleared"
     ClearNestDiagrams ws
     ClearPanelCutList cutWs
 

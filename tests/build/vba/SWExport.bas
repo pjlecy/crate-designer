@@ -77,6 +77,27 @@ Public Type CrateGeom
     lidHdrCut As Double
     frameOk As Boolean
     warn As String
+    bOff As Double
+    Ab As Double
+    Bb As Double
+    gcSet As Boolean
+    gc As Double
+    nailSet As Boolean
+    nailSp As Double
+    koSet As Boolean
+    ko As Double
+    stagSet As Boolean
+    stag As Double
+    lamProf As String
+    lamSkid As Boolean
+    lamN As Long
+    lamT As Double
+    zWallLong As Double
+    zWallShort As Double
+    lapLong As Boolean
+    lapShort As Boolean
+    nailsLong As Long
+    nailsShort As Long
 End Type
 
 ' --- actual lumber sizes (inches) ---
@@ -148,12 +169,12 @@ Public Function NumTxt(ByVal v As Double) As String
     NumTxt = t
 End Function
 
-Private Sub AddWarn(ByRef g As CrateGeom, ByVal msg As String)
+Public Sub AddWarn(ByRef g As CrateGeom, ByVal msg As String)
     If Len(g.warn) > 0 Then g.warn = g.warn & " | "
     g.warn = g.warn & msg
 End Sub
 
-Private Function CeilDiv(ByVal a As Double, ByVal b As Double) As Long
+Public Function CeilDiv(ByVal a As Double, ByVal b As Double) As Long
     CeilDiv = Int(a / b + 0.999999)
 End Function
 
@@ -216,9 +237,14 @@ Public Sub ComputeCrateGeom(ByRef g As CrateGeom)
     Else
         g.A = g.Wo: g.B = g.Lo
     End If
+    ' With walls the base sits inside the sheathing, so the sheathing can lap the perimeter base members.
+    If g.hasWalls And Not g.palletOnly Then g.bOff = g.s Else g.bOff = 0
+    g.Ab = g.A - 2# * g.bOff
+    g.Bb = g.B - 2# * g.bOff
+    PlanLaminatedSkid g
 
     g.zSkidTop = g.botT + g.strT
-    If g.botQtyIn >= 1 Then g.botQty = g.botQtyIn Else g.botQty = Application.Max(3, Int(g.A / Application.Max(g.botF, 0.1) + 0.0000001))
+    If g.botQtyIn >= 1 Then g.botQty = g.botQtyIn Else g.botQty = Application.Max(3, Int(g.Ab / Application.Max(g.botF, 0.1) + 0.0000001))
     If Len(g.botDeck) = 0 Then g.botQty = 0
 
     If g.palletOnly Then
@@ -236,7 +262,7 @@ Public Sub ComputeCrateGeom(ByRef g As CrateGeom)
     End If
 
     ' Floor headers span the short axis, end headers flush with the ends, intermediates to max spacing.
-    span = g.A - g.hdrF
+    span = g.Ab - g.hdrF
     If g.maxHdrSp > 0 Then
         nInt = CeilDiv(span, g.maxHdrSp) - 1
         If nInt < 0 Then nInt = 0
@@ -248,12 +274,12 @@ Public Sub ComputeCrateGeom(ByRef g As CrateGeom)
     If n > 100 Then n = 100
     g.nHdr = n
     For i = 1 To n
-        g.hdrPos(i) = g.hdrF / 2# + span * (i - 1) / (n - 1)
+        g.hdrPos(i) = g.bOff + g.hdrF / 2# + span * (i - 1) / (n - 1)
     Next i
     g.zHdrTop = g.zSkidTop + g.hdrT
 
     ' Top deck boards run along the long axis (perpendicular to headers), spaced across the short axis.
-    If g.topQtyIn >= 1 Then g.topQty = g.topQtyIn Else g.topQty = Application.Max(2, Int(g.B / Application.Max(g.topF, 0.1) + 0.0000001))
+    If g.topQtyIn >= 1 Then g.topQty = g.topQtyIn Else g.topQty = Application.Max(2, Int(g.Bb / Application.Max(g.topF, 0.1) + 0.0000001))
     If Len(g.topDeck) = 0 Then g.topQty = 0
     ' Deck boards run the full long axis, so each one crosses every floor header.
     If g.topQty > 0 And g.nHdr < 2 Then AddWarn g, "Top deck boards bear on fewer than 2 floor headers"
@@ -297,8 +323,9 @@ Public Sub ComputeCrateGeom(ByRef g As CrateGeom)
     g.endCleatCut = g.stileCut
 
     If g.hasFloor And g.topQty = 0 Then
-        CheckSheetJoints g, "Floor", g.floorMat, g.hdrPos, g.nHdr, g.hdrF, 0, g.A
+        CheckSheetJoints g, "Floor", g.floorMat, g.hdrPos, g.nHdr, g.hdrF, g.bOff, g.Ab
     End If
+    If g.hasWalls Then WallBase g
     If g.hasLid Then
         Dim lp() As Double, k As Long
         ReDim lp(1 To g.nLid + 2)
@@ -308,6 +335,57 @@ Public Sub ComputeCrateGeom(ByRef g As CrateGeom)
         CheckSheetJoints g, "Lid", g.lidMat, lp, g.nLid + 2, g.lf, 0, g.A
     End If
 End Sub
+
+' Sheathing laps the outer face of the perimeter base member below the floor: walls along the long axis
+' lap the outer skids, walls along the short axis lap the end headers (the fork openings under the end
+' headers stay clear). The bottom edge is flush with the member bottom, never below the ground clearance.
+Private Sub WallBase(ByRef g As CrateGeom)
+    g.zWallLong = WallBottom(g, g.botT, g.zSkidTop, g.lapLong)
+    g.zWallShort = WallBottom(g, g.zSkidTop, g.zHdrTop, g.lapShort)
+    If Not g.gcSet Then
+        AddWarn g, ShopLabel("GroundClear") & " is blank: " & IIf(g.botT <= 0.0001, _
+            "the skids sit on the ground, so the sheathing along the skids stops at the skid top (no lap on the skids)", _
+            "the sheathing along the skids is flush with the skid bottom, " & NumTxt(g.botT) & " in above the ground") & _
+            "; end sheathing is flush with the end header bottom - enter the shop standard"
+    Else
+        If Not g.lapLong Then AddWarn g, "Ground clearance " & NumTxt(g.gc) & " in is at or above the skid top (" & _
+            NumTxt(g.zSkidTop) & " in): the sheathing along the skids does not lap them"
+        If Not g.lapShort Then AddWarn g, "Ground clearance " & NumTxt(g.gc) & " in is at or above the end header top (" & _
+            NumTxt(g.zHdrTop) & " in): the end sheathing does not lap the end headers"
+    End If
+    g.nailsLong = 0: g.nailsShort = 0
+    If g.nailSet Then
+        If g.lapLong Then g.nailsLong = CeilDiv(g.Ab, g.nailSp) + 1
+        If g.lapShort Then g.nailsShort = CeilDiv(g.Bb, g.nailSp) + 1
+    ElseIf g.lapLong Or g.lapShort Then
+        AddWarn g, ShopLabel("BaseNailSpacing") & " is blank: no nail count for the sheathing-to-base nail line - enter the shop standard"
+    End If
+End Sub
+
+Private Function WallBottom(ByRef g As CrateGeom, ByVal memBot As Double, ByVal memTop As Double, ByRef lapped As Boolean) As Double
+    Dim z As Double
+    If g.gcSet Then
+        z = memBot
+        If g.gc > z Then z = g.gc
+    ElseIf memBot > 0.0001 Then
+        z = memBot
+    Else
+        z = memTop
+    End If
+    If z > memTop Then z = memTop
+    If z > g.zF Then z = g.zF
+    lapped = (z < memTop - 0.0001)
+    WallBottom = z
+End Function
+
+' Bottom edge (z) of the side walls (along X) and end walls (along Y).
+Public Function SideWallBottom(ByRef g As CrateGeom) As Double
+    If g.longIsX Then SideWallBottom = g.zWallLong Else SideWallBottom = g.zWallShort
+End Function
+
+Public Function EndWallBottom(ByRef g As CrateGeom) As Double
+    If g.longIsX Then EndWallBottom = g.zWallShort Else EndWallBottom = g.zWallLong
+End Function
 
 Private Function CsvEscape(ByVal s As String) As String
     s = Replace(s, """", """""")
@@ -329,11 +407,11 @@ Private Sub EnsureSWExportSheet(ByRef sh As Worksheet)
     End If
     sh.Cells.Clear
     hdr = Array("MemberID", "Group", "ProfileKey", "QtyInstance", "X1", "Y1", "Z1", "X2", "Y2", "Z2", _
-                "Length", "Description", "FaceIn", "ThickIn", "ThickAxis")
+                "Length", "Description", "FaceIn", "ThickIn", "ThickAxis", "SpliceID")
     For i = 0 To UBound(hdr)
         sh.Cells(1, i + 1).Value = hdr(i)
     Next i
-    sh.Range("A1:O1").Font.Bold = True
+    sh.Range("A1:P1").Font.Bold = True
     HideSWExportSheet sh
 End Sub
 
@@ -364,7 +442,8 @@ Private Sub AddMember(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Lon
     ByVal group As String, ByVal prof As String, _
     ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
     ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
-    ByVal desc As String, ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String)
+    ByVal desc As String, ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String, _
+    Optional ByVal spliceId As String = "")
     Dim length As Double
     length = Sqr((x2 - x1) ^ 2 + (y2 - y1) ^ 2 + (z2 - z1) ^ 2)
     seq = seq + 1
@@ -383,29 +462,57 @@ Private Sub AddMember(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Lon
     sh.Cells(row, 13).Value = Round(faceIn, 4)
     sh.Cells(row, 14).Value = Round(thickIn, 4)
     sh.Cells(row, 15).Value = thickAxis
+    If Len(spliceId) > 0 Then sh.Cells(row, 16).Value = spliceId
     row = row + 1
+End Sub
+
+' Member idx of BOM line key; a spliced member (Splices.SpliceJoint) is written as its two cut pieces.
+Private Sub AddM(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long, _
+    ByVal key As String, ByVal idx As Long, ByVal group As String, ByVal prof As String, _
+    ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
+    ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
+    ByVal desc As String, ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String)
+    Dim u As Double, id As String, L As Double, t As Double, xm As Double, ym As Double, zm As Double
+    If SpliceJoint(key, idx, u, id) Then
+        L = Sqr((x2 - x1) ^ 2 + (y2 - y1) ^ 2 + (z2 - z1) ^ 2)
+        If L > 0 And u > 0 And u < L Then
+            t = u / L
+            xm = x1 + (x2 - x1) * t: ym = y1 + (y2 - y1) * t: zm = z1 + (z2 - z1) * t
+            AddMember sh, row, seq, group, prof, x1, y1, z1, xm, ym, zm, desc & " pc 1/2", faceIn, thickIn, thickAxis, id
+            AddMember sh, row, seq, group, prof, xm, ym, zm, x2, y2, z2, desc & " pc 2/2", faceIn, thickIn, thickAxis, id
+            Exit Sub
+        End If
+    End If
+    AddMember sh, row, seq, group, prof, x1, y1, z1, x2, y2, z2, desc, faceIn, thickIn, thickAxis
 End Sub
 
 ' Base members are laid out on (a = long axis, b = short axis) and mapped to X/Y here.
 Private Sub AddBase(ByRef g As CrateGeom, ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long, _
-    ByVal group As String, ByVal prof As String, _
+    ByVal key As String, ByVal idx As Long, ByVal group As String, ByVal prof As String, _
     ByVal a1 As Double, ByVal b1 As Double, ByVal z1 As Double, _
     ByVal a2 As Double, ByVal b2 As Double, ByVal z2 As Double, _
-    ByVal desc As String, ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxisAB As String)
+    ByVal desc As String, ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxisAB As String, _
+    Optional ByVal spliceId As String = "")
     Dim ax As String
     Select Case thickAxisAB
         Case "A": If g.longIsX Then ax = "X" Else ax = "Y"
         Case "B": If g.longIsX Then ax = "Y" Else ax = "X"
         Case Else: ax = thickAxisAB
     End Select
-    If g.longIsX Then
-        AddMember sh, row, seq, group, prof, a1, b1, z1, a2, b2, z2, desc, faceIn, thickIn, ax
+    If Len(spliceId) > 0 Then
+        If g.longIsX Then
+            AddMember sh, row, seq, group, prof, a1, b1, z1, a2, b2, z2, desc, faceIn, thickIn, ax, spliceId
+        Else
+            AddMember sh, row, seq, group, prof, b1, a1, z1, b2, a2, z2, desc, faceIn, thickIn, ax, spliceId
+        End If
+    ElseIf g.longIsX Then
+        AddM sh, row, seq, key, idx, group, prof, a1, b1, z1, a2, b2, z2, desc, faceIn, thickIn, ax
     Else
-        AddMember sh, row, seq, group, prof, b1, a1, z1, b2, a2, z2, desc, faceIn, thickIn, ax
+        AddM sh, row, seq, key, idx, group, prof, b1, a1, z1, b2, a2, z2, desc, faceIn, thickIn, ax
     End If
 End Sub
 
-Private Function SpacedY(ByVal i As Long, ByVal n As Long, ByVal W As Double, ByVal face As Double) As Double
+Public Function SpacedY(ByVal i As Long, ByVal n As Long, ByVal W As Double, ByVal face As Double) As Double
     If n <= 1 Then
         SpacedY = W / 2#
     Else
@@ -419,23 +526,40 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
     Dim row As Long, seq As Long, i As Long
     Dim a As Double, b As Double, x As Double, y As Double, z As Double
     Dim xb0 As Double, xb1 As Double, yb0 As Double, yb1 As Double
-    Dim zb As Double, zt As Double, ct As Double, cf As Double
+    Dim zb As Double, zt As Double, ct As Double, cf As Double, zs As Double, ze As Double
+    Dim j As Long, k As Long, a0 As Double, bj As Double, pc As Double, o As Double
 
     EnsureSWExportSheet sh
     row = 2: seq = 0
+    o = g.bOff
 
     If Len(g.botDeck) > 0 And g.botQty > 0 Then
         For i = 1 To g.botQty
-            a = SpacedY(i, g.botQty, g.A, g.botF)
-            AddBase g, sh, row, seq, "BottomDeck", g.botDeck, a, 0, g.botT / 2#, a, g.B, g.botT / 2#, _
+            a = o + SpacedY(i, g.botQty, g.Ab, g.botF)
+            AddBase g, sh, row, seq, "BottomDeck", i, "BottomDeck", g.botDeck, a, o, g.botT / 2#, a, g.B - o, g.botT / 2#, _
                 "Bottom deck board " & g.botDeck, g.botF, g.botT, "Z"
         Next i
     End If
 
+    z = g.botT + g.strT / 2#
     For i = 1 To g.stringerQty
-        b = SpacedY(i, g.stringerQty, g.B, g.strF)
-        AddBase g, sh, row, seq, "Stringer", g.stringerProf, 0, b, g.botT + g.strT / 2#, g.A, b, g.botT + g.strT / 2#, _
-            "Stringer " & g.stringerProf, g.strF, g.strT, "Z"
+        b = o + SpacedY(i, g.stringerQty, g.Bb, g.strF)
+        If g.lamSkid Then
+            ' Built-up skid: layers on edge side by side (thickness across B), each cut to its staggered pieces
+            For j = 1 To g.lamN
+                bj = b - g.strF / 2# + g.lamT * (j - 0.5)
+                a0 = o
+                For k = 1 To LamPieceCount()
+                    pc = LamPieceLen(j, k)
+                    AddBase g, sh, row, seq, "", 0, "Stringer", g.lamProf, a0, bj, z, a0 + pc, bj, z, _
+                        "Laminated skid layer " & g.lamProf, ProfFace(g.lamProf), g.lamT, "B", "LAM" & i
+                    a0 = a0 + pc
+                Next k
+            Next j
+        Else
+            AddBase g, sh, row, seq, "Stringer", i, "Stringer", g.stringerProf, o, b, z, g.A - o, b, z, _
+                "Stringer " & g.stringerProf, g.strF, g.strT, "Z"
+        End If
     Next i
 
     If g.palletOnly Then
@@ -443,7 +567,7 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
             z = g.zSkidTop + g.topT / 2#
             For i = 1 To g.topQty
                 a = SpacedY(i, g.topQty, g.A, g.topF)
-                AddBase g, sh, row, seq, "TopDeck", g.topDeck, a, 0, z, a, g.B, z, "Top deck board " & g.topDeck, g.topF, g.topT, "Z"
+                AddBase g, sh, row, seq, "TopDeck", i, "TopDeck", g.topDeck, a, 0, z, a, g.B, z, "Top deck board " & g.topDeck, g.topF, g.topT, "Z"
             Next i
         End If
         If g.hasFloor Then
@@ -452,13 +576,14 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
         End If
         WritePlacementCsv sh
         RefreshCrateLayout
+        ClearExportStale
         Exit Sub
     End If
 
     ' Floor headers across the skids (span the short axis)
     z = g.zSkidTop + g.hdrT / 2#
     For i = 1 To g.nHdr
-        AddBase g, sh, row, seq, "BottomEnd", g.stringerProf, g.hdrPos(i), 0, z, g.hdrPos(i), g.B, z, _
+        AddBase g, sh, row, seq, "BottomEnd", i, "BottomEnd", g.stringerProf, g.hdrPos(i), o, z, g.hdrPos(i), g.B - o, z, _
             "Floor header " & g.stringerProf, g.hdrF, g.hdrT, "Z"
     Next i
 
@@ -466,13 +591,13 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
     If Len(g.topDeck) > 0 And g.topQty > 0 Then
         z = g.zHdrTop + g.topT / 2#
         For i = 1 To g.topQty
-            b = SpacedY(i, g.topQty, g.B, g.topF)
-            AddBase g, sh, row, seq, "TopDeck", g.topDeck, 0, b, z, g.A, b, z, "Top deck board " & g.topDeck, g.topF, g.topT, "Z"
+            b = o + SpacedY(i, g.topQty, g.Bb, g.topF)
+            AddBase g, sh, row, seq, "TopDeck", i, "TopDeck", g.topDeck, o, b, z, g.A - o, b, z, "Top deck board " & g.topDeck, g.topF, g.topT, "Z"
         Next i
     End If
     If g.hasFloor Then
         z = g.zDeckTop + g.floorT / 2#
-        AddMember sh, row, seq, "PanelFloor", g.floorMat, 0, 0, z, g.Lo, g.Wo, z, "Floor panel " & g.floorMat, g.B, g.floorT, "Z"
+        AddMember sh, row, seq, "PanelFloor", g.floorMat, o, o, z, g.Lo - o, g.Wo - o, z, "Floor panel " & g.floorMat, g.B - 2# * o, g.floorT, "Z"
     End If
 
     ' Wall frames: flat 2x4, thickness across the wall band, face in the wall plane
@@ -480,40 +605,40 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
     yb0 = g.s + g.d / 2#: yb1 = g.Wo - g.s - g.d / 2#
     zb = g.zF + g.f / 2#: zt = g.zT - g.f / 2#
 
-    AddMember sh, row, seq, "BottomRail", FRAME_PROF, g.s + g.d, yb0, zb, g.Lo - g.s - g.d, yb0, zb, "Bottom rail " & FRAME_PROF, g.f, g.d, "Y"
-    AddMember sh, row, seq, "BottomRail", FRAME_PROF, g.s + g.d, yb1, zb, g.Lo - g.s - g.d, yb1, zb, "Bottom rail " & FRAME_PROF, g.f, g.d, "Y"
-    AddMember sh, row, seq, "BottomStile", FRAME_PROF, xb0, g.s + g.f, zb, xb0, g.Wo - g.s - g.f, zb, "Bottom stile " & FRAME_PROF, g.f, g.d, "X"
-    AddMember sh, row, seq, "BottomStile", FRAME_PROF, xb1, g.s + g.f, zb, xb1, g.Wo - g.s - g.f, zb, "Bottom stile " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "BottomRail", 1, "BottomRail", FRAME_PROF, g.s + g.d, yb0, zb, g.Lo - g.s - g.d, yb0, zb, "Bottom rail " & FRAME_PROF, g.f, g.d, "Y"
+    AddM sh, row, seq, "BottomRail", 2, "BottomRail", FRAME_PROF, g.s + g.d, yb1, zb, g.Lo - g.s - g.d, yb1, zb, "Bottom rail " & FRAME_PROF, g.f, g.d, "Y"
+    AddM sh, row, seq, "BottomStile", 1, "BottomStile", FRAME_PROF, xb0, g.s + g.f, zb, xb0, g.Wo - g.s - g.f, zb, "Bottom stile " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "BottomStile", 2, "BottomStile", FRAME_PROF, xb1, g.s + g.f, zb, xb1, g.Wo - g.s - g.f, zb, "Bottom stile " & FRAME_PROF, g.f, g.d, "X"
 
-    AddMember sh, row, seq, "CornerPost", FRAME_PROF, xb0, g.s + g.f / 2#, g.zF, xb0, g.s + g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
-    AddMember sh, row, seq, "CornerPost", FRAME_PROF, xb0, g.Wo - g.s - g.f / 2#, g.zF, xb0, g.Wo - g.s - g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
-    AddMember sh, row, seq, "CornerPost", FRAME_PROF, xb1, g.s + g.f / 2#, g.zF, xb1, g.s + g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
-    AddMember sh, row, seq, "CornerPost", FRAME_PROF, xb1, g.Wo - g.s - g.f / 2#, g.zF, xb1, g.Wo - g.s - g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "CornerPost", 1, "CornerPost", FRAME_PROF, xb0, g.s + g.f / 2#, g.zF, xb0, g.s + g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "CornerPost", 2, "CornerPost", FRAME_PROF, xb0, g.Wo - g.s - g.f / 2#, g.zF, xb0, g.Wo - g.s - g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "CornerPost", 3, "CornerPost", FRAME_PROF, xb1, g.s + g.f / 2#, g.zF, xb1, g.s + g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "CornerPost", 4, "CornerPost", FRAME_PROF, xb1, g.Wo - g.s - g.f / 2#, g.zF, xb1, g.Wo - g.s - g.f / 2#, g.zT, "Corner post " & FRAME_PROF, g.f, g.d, "X"
 
-    AddMember sh, row, seq, "TopRail", FRAME_PROF, g.s + g.d, yb0, zt, g.Lo - g.s - g.d, yb0, zt, "Top rail " & FRAME_PROF, g.f, g.d, "Y"
-    AddMember sh, row, seq, "TopRail", FRAME_PROF, g.s + g.d, yb1, zt, g.Lo - g.s - g.d, yb1, zt, "Top rail " & FRAME_PROF, g.f, g.d, "Y"
-    AddMember sh, row, seq, "TopStile", FRAME_PROF, xb0, g.s + g.f, zt, xb0, g.Wo - g.s - g.f, zt, "Top stile " & FRAME_PROF, g.f, g.d, "X"
-    AddMember sh, row, seq, "TopStile", FRAME_PROF, xb1, g.s + g.f, zt, xb1, g.Wo - g.s - g.f, zt, "Top stile " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "TopRail", 1, "TopRail", FRAME_PROF, g.s + g.d, yb0, zt, g.Lo - g.s - g.d, yb0, zt, "Top rail " & FRAME_PROF, g.f, g.d, "Y"
+    AddM sh, row, seq, "TopRail", 2, "TopRail", FRAME_PROF, g.s + g.d, yb1, zt, g.Lo - g.s - g.d, yb1, zt, "Top rail " & FRAME_PROF, g.f, g.d, "Y"
+    AddM sh, row, seq, "TopStile", 1, "TopStile", FRAME_PROF, xb0, g.s + g.f, zt, xb0, g.Wo - g.s - g.f, zt, "Top stile " & FRAME_PROF, g.f, g.d, "X"
+    AddM sh, row, seq, "TopStile", 2, "TopStile", FRAME_PROF, xb1, g.s + g.f, zt, xb1, g.Wo - g.s - g.f, zt, "Top stile " & FRAME_PROF, g.f, g.d, "X"
 
     If g.frameOk Then
         If Not g.hasWalls Then
             ' Open crate: diagonals brace the frame (sheathing provides racking when walls exist)
-            AddMember sh, row, seq, "SideDiag", FRAME_PROF, g.s + g.d, yb0, g.zF + g.f, g.Lo - g.s - g.d, yb0, g.zT - g.f, "Side diagonal " & FRAME_PROF, g.f, g.d, "Y"
-            AddMember sh, row, seq, "SideDiag", FRAME_PROF, g.s + g.d, yb1, g.zF + g.f, g.Lo - g.s - g.d, yb1, g.zT - g.f, "Side diagonal " & FRAME_PROF, g.f, g.d, "Y"
-            AddMember sh, row, seq, "EndDiag", FRAME_PROF, xb0, g.s + g.f, g.zF + g.f, xb0, g.Wo - g.s - g.f, g.zT - g.f, "End diagonal " & FRAME_PROF, g.f, g.d, "X"
-            AddMember sh, row, seq, "EndDiag", FRAME_PROF, xb1, g.s + g.f, g.zF + g.f, xb1, g.Wo - g.s - g.f, g.zT - g.f, "End diagonal " & FRAME_PROF, g.f, g.d, "X"
+            AddM sh, row, seq, "SideDiag", 1, "SideDiag", FRAME_PROF, g.s + g.d, yb0, g.zF + g.f, g.Lo - g.s - g.d, yb0, g.zT - g.f, "Side diagonal " & FRAME_PROF, g.f, g.d, "Y"
+            AddM sh, row, seq, "SideDiag", 2, "SideDiag", FRAME_PROF, g.s + g.d, yb1, g.zF + g.f, g.Lo - g.s - g.d, yb1, g.zT - g.f, "Side diagonal " & FRAME_PROF, g.f, g.d, "Y"
+            AddM sh, row, seq, "EndDiag", 1, "EndDiag", FRAME_PROF, xb0, g.s + g.f, g.zF + g.f, xb0, g.Wo - g.s - g.f, g.zT - g.f, "End diagonal " & FRAME_PROF, g.f, g.d, "X"
+            AddM sh, row, seq, "EndDiag", 2, "EndDiag", FRAME_PROF, xb1, g.s + g.f, g.zF + g.f, xb1, g.Wo - g.s - g.f, g.zT - g.f, "End diagonal " & FRAME_PROF, g.f, g.d, "X"
         Else
             ' Cleats stiffen the sheathing: flat against its inside face, within the frame band
             ct = ProfThick(CLEAT_PROF): cf = ProfFace(CLEAT_PROF)
             For i = 1 To 2
                 x = g.Lo * i / 3#
-                AddMember sh, row, seq, "SideCleat", CLEAT_PROF, x, g.s + ct / 2#, g.zF + g.f, x, g.s + ct / 2#, g.zT - g.f, "Side cleat " & CLEAT_PROF, cf, ct, "Y"
-                AddMember sh, row, seq, "SideCleat", CLEAT_PROF, x, g.Wo - g.s - ct / 2#, g.zF + g.f, x, g.Wo - g.s - ct / 2#, g.zT - g.f, "Side cleat " & CLEAT_PROF, cf, ct, "Y"
+                AddM sh, row, seq, "SideCleat", 2 * i - 1, "SideCleat", CLEAT_PROF, x, g.s + ct / 2#, g.zF + g.f, x, g.s + ct / 2#, g.zT - g.f, "Side cleat " & CLEAT_PROF, cf, ct, "Y"
+                AddM sh, row, seq, "SideCleat", 2 * i, "SideCleat", CLEAT_PROF, x, g.Wo - g.s - ct / 2#, g.zF + g.f, x, g.Wo - g.s - ct / 2#, g.zT - g.f, "Side cleat " & CLEAT_PROF, cf, ct, "Y"
             Next i
             For i = 1 To 2
                 z = g.zF + g.Hf * i / 3#
-                AddMember sh, row, seq, "EndCleat", CLEAT_PROF, g.s + ct / 2#, g.s + g.f, z, g.s + ct / 2#, g.Wo - g.s - g.f, z, "End cleat " & CLEAT_PROF, cf, ct, "X"
-                AddMember sh, row, seq, "EndCleat", CLEAT_PROF, g.Lo - g.s - ct / 2#, g.s + g.f, z, g.Lo - g.s - ct / 2#, g.Wo - g.s - g.f, z, "End cleat " & CLEAT_PROF, cf, ct, "X"
+                AddM sh, row, seq, "EndCleat", 2 * i - 1, "EndCleat", CLEAT_PROF, g.s + ct / 2#, g.s + g.f, z, g.s + ct / 2#, g.Wo - g.s - g.f, z, "End cleat " & CLEAT_PROF, cf, ct, "X"
+                AddM sh, row, seq, "EndCleat", 2 * i, "EndCleat", CLEAT_PROF, g.Lo - g.s - ct / 2#, g.s + g.f, z, g.Lo - g.s - ct / 2#, g.Wo - g.s - g.f, z, "End cleat " & CLEAT_PROF, cf, ct, "X"
             Next i
         End If
     End If
@@ -523,15 +648,17 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
         z = g.zClearTop + g.ld / 2#
         For i = 1 To g.nLid
             a = g.lidPos(i)
-            AddBase g, sh, row, seq, "LidBrace", LID_HDR_PROF, a, g.s + g.d, z, a, g.B - g.s - g.d, z, "Lid header " & LID_HDR_PROF, g.ld, g.lf, "A"
+            AddBase g, sh, row, seq, "LidBrace", i, "LidBrace", LID_HDR_PROF, a, g.s + g.d, z, a, g.B - g.s - g.d, z, "Lid header " & LID_HDR_PROF, g.ld, g.lf, "A"
         Next i
     End If
 
+    ' Sheathing runs from its bottom edge (lapping the perimeter base member) to the frame top
     If g.hasWalls Then
-        AddMember sh, row, seq, "PanelWall", g.wallMat, 0, g.s / 2#, g.zF, g.Lo, g.s / 2#, g.zT, "Side wall " & g.wallMat, g.Hf, g.s, "Y"
-        AddMember sh, row, seq, "PanelWall", g.wallMat, 0, g.Wo - g.s / 2#, g.zF, g.Lo, g.Wo - g.s / 2#, g.zT, "Side wall " & g.wallMat, g.Hf, g.s, "Y"
-        AddMember sh, row, seq, "PanelWall", g.wallMat, g.s / 2#, g.s, g.zF, g.s / 2#, g.Wo - g.s, g.zT, "End wall " & g.wallMat, g.Hf, g.s, "X"
-        AddMember sh, row, seq, "PanelWall", g.wallMat, g.Lo - g.s / 2#, g.s, g.zF, g.Lo - g.s / 2#, g.Wo - g.s, g.zT, "End wall " & g.wallMat, g.Hf, g.s, "X"
+        zs = SideWallBottom(g): ze = EndWallBottom(g)
+        AddMember sh, row, seq, "PanelWall", g.wallMat, 0, g.s / 2#, zs, g.Lo, g.s / 2#, g.zT, "Side wall " & g.wallMat, g.zT - zs, g.s, "Y"
+        AddMember sh, row, seq, "PanelWall", g.wallMat, 0, g.Wo - g.s / 2#, zs, g.Lo, g.Wo - g.s / 2#, g.zT, "Side wall " & g.wallMat, g.zT - zs, g.s, "Y"
+        AddMember sh, row, seq, "PanelWall", g.wallMat, g.s / 2#, g.s, ze, g.s / 2#, g.Wo - g.s, g.zT, "End wall " & g.wallMat, g.zT - ze, g.s, "X"
+        AddMember sh, row, seq, "PanelWall", g.wallMat, g.Lo - g.s / 2#, g.s, ze, g.Lo - g.s / 2#, g.Wo - g.s, g.zT, "End wall " & g.wallMat, g.zT - ze, g.s, "X"
     End If
     If g.hasLid Then
         z = g.zT + g.lidT / 2#
@@ -540,6 +667,7 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
 
     WritePlacementCsv sh
     RefreshCrateLayout
+    ClearExportStale
 End Sub
 
 Public Sub WritePlacementCsv(ByVal sh As Worksheet)
@@ -577,6 +705,7 @@ Public Sub ResetSWExport(ByVal reason As String)
     EnsureSWExportSheet sh
     WritePlacementCsv sh
     RefreshCrateLayout
+    ClearExportStale
     Set lay = ThisWorkbook.Worksheets("Layout")
     If Not lay Is Nothing Then
         lay.Range("B3").Value = reason
@@ -635,7 +764,7 @@ Public Function SpliceMsg(ByVal desc As String, ByVal prof As String, ByVal cut 
 End Function
 
 ' One warning per Designer lumber line whose cut is longer than any active stock stick
-' (such lines are left out of the Cut List and Purchase until they are split).
+' (the Cut List shows such lines flagged EXCEEDS STOCK and Purchase leaves them out until they are split).
 Public Function SpliceWarnings(ByVal ws As Worksheet) As String
     Dim r As Long, prof As String, cut As Double, n As Long, out As String
     For r = 13 To 42
@@ -645,7 +774,7 @@ Public Function SpliceWarnings(ByVal ws As Worksheet) As String
         If n > 1 Then
             out = out & IIf(Len(out) > 0, " | ", "") & "Row " & r & " " & CStr(ws.Cells(r, 2).Value & "") & " (" & prof & ") is " & _
                   NumTxt(cut) & " in, longer than the " & NumTxt(SpliceLimit(prof)) & " in stock length - needs a splice: enter it as " & _
-                  n & " pieces of " & NumTxt(Round(cut / n, 3)) & " in (left out of the Cut List until then)"
+                  n & " pieces of " & NumTxt(Round(cut / n, 3)) & " in (flagged EXCEEDS STOCK on the Cut List until then)"
         End If
     Next r
     SpliceWarnings = out

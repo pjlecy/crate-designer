@@ -7,12 +7,22 @@ Private Sub Worksheet_Change(ByVal Target As Range)
     If Not hitH Is Nothing Then
         UpdatePalletModeUI Me
     End If
-    If Not Intersect(Target, Me.Range("K2:K7,M2:M6,N4:N5,K10:K11,M10:M11")) Is Nothing Then
+    If Not Intersect(Target, Me.Range("K2:K7,M2:M6,N4:N5,K10:K11,M10:M11,AH14:AH23")) Is Nothing Then
         MarkGeometryStale Me
+    End If
+    If gNestRefreshing Then GoTo Done
+    If Not Intersect(Target, Me.Range("D3")) Is Nothing Then
+        If Not CheckKerfCell(Me) Then GoTo Done
+        MarkExportStale "kerf changed"
+    End If
+    If Not Intersect(Target, Me.Range("B13:F42")) Is Nothing Then
+        SetBomSource "edited"
+        MarkExportStale "lumber BOM edited by hand"
     End If
     Set hit = Intersect(Target, Me.Range("O13:T42"))
     If hit Is Nothing Then GoTo Done
-    If gNestRefreshing Then GoTo Done
+    SetBomSource "edited"
+    MarkExportStale "panel BOM edited by hand"
     Application.EnableEvents = False
     RefreshPanelNest
 Done:
