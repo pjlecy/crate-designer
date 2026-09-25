@@ -1,0 +1,40 @@
+MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description
+STR-001,Stringer,4x4,1,0,1.75,1.75,48,1.75,1.75,48,Stringer 4x4
+STR-002,Stringer,4x4,1,0,20,1.75,48,20,1.75,48,Stringer 4x4
+STR-003,Stringer,4x4,1,0,38.25,1.75,48,38.25,1.75,48,Stringer 4x4
+BOT-004,BottomEnd,4x4,1,1.75,0,5.25,1.75,40,5.25,40,Bottom header 4x4
+BOT-005,BottomEnd,4x4,1,46.25,0,5.25,46.25,40,5.25,40,Bottom header 4x4
+TOP-006,TopDeck,2x6,1,2.75,0,7.75,2.75,40,7.75,40,Top deck board 2x6
+TOP-007,TopDeck,2x6,1,8.8214,0,7.75,8.8214,40,7.75,40,Top deck board 2x6
+TOP-008,TopDeck,2x6,1,14.8929,0,7.75,14.8929,40,7.75,40,Top deck board 2x6
+TOP-009,TopDeck,2x6,1,20.9643,0,7.75,20.9643,40,7.75,40,Top deck board 2x6
+TOP-010,TopDeck,2x6,1,27.0357,0,7.75,27.0357,40,7.75,40,Top deck board 2x6
+TOP-011,TopDeck,2x6,1,33.1071,0,7.75,33.1071,40,7.75,40,Top deck board 2x6
+TOP-012,TopDeck,2x6,1,39.1786,0,7.75,39.1786,40,7.75,40,Top deck board 2x6
+TOP-013,TopDeck,2x6,1,45.25,0,7.75,45.25,40,7.75,40,Top deck board 2x6
+BOT-014,BottomRail,2x4,1,1.5,0.75,9.25,46.5,0.75,9.25,45,Bottom rail 2x4
+BOT-015,BottomRail,2x4,1,1.5,39.25,9.25,46.5,39.25,9.25,45,Bottom rail 2x4
+BOT-016,BottomStile,2x4,1,0.75,1.5,9.25,0.75,38.5,9.25,37,Bottom stile 2x4
+BOT-017,BottomStile,2x4,1,47.25,1.5,9.25,47.25,38.5,9.25,37,Bottom stile 2x4
+COR-018,CornerPost,2x4,1,0.75,0.75,9.25,0.75,0.75,45.25,36,Corner post 2x4
+COR-019,CornerPost,2x4,1,47.25,0.75,9.25,47.25,0.75,45.25,36,Corner post 2x4
+COR-020,CornerPost,2x4,1,0.75,39.25,9.25,0.75,39.25,45.25,36,Corner post 2x4
+COR-021,CornerPost,2x4,1,47.25,39.25,9.25,47.25,39.25,45.25,36,Corner post 2x4
+TOP-022,TopRail,2x4,1,1.5,0.75,45.25,46.5,0.75,45.25,45,Top rail 2x4
+TOP-023,TopRail,2x4,1,1.5,39.25,45.25,46.5,39.25,45.25,45,Top rail 2x4
+TOP-024,TopStile,2x4,1,0.75,1.5,45.25,0.75,38.5,45.25,37,Top stile 2x4
+TOP-025,TopStile,2x4,1,47.25,1.5,45.25,47.25,38.5,45.25,37,Top stile 2x4
+SID-026,SideDiag,2x4,1,1.5,0.75,9.25,46.5,0.75,45.25,57.6281,Side diagonal 2x4
+SID-027,SideDiag,2x4,1,1.5,39.25,9.25,46.5,39.25,45.25,57.6281,Side diagonal 2x4
+END-028,EndDiag,2x4,1,0.75,1.5,9.25,0.75,38.5,45.25,51.6236,End diagonal 2x4
+END-029,EndDiag,2x4,1,47.25,1.5,9.25,47.25,38.5,45.25,51.6236,End diagonal 2x4
+SID-030,SideCleat,1x4,1,16,0.375,9.25,16,0.375,45.25,36,Side cleat 1x4
+SID-031,SideCleat,1x4,1,16,39.625,9.25,16,39.625,45.25,36,Side cleat 1x4
+SID-032,SideCleat,1x4,1,32,0.375,9.25,32,0.375,45.25,36,Side cleat 1x4
+SID-033,SideCleat,1x4,1,32,39.625,9.25,32,39.625,45.25,36,Side cleat 1x4
+END-034,EndCleat,1x4,1,0.375,0,21.25,0.375,40,21.25,40,End cleat 1x4
+END-035,EndCleat,1x4,1,47.625,0,21.25,47.625,40,21.25,40,End cleat 1x4
+END-036,EndCleat,1x4,1,0.375,0,33.25,0.375,40,33.25,40,End cleat 1x4
+END-037,EndCleat,1x4,1,47.625,0,33.25,47.625,40,33.25,40,End cleat 1x4
+LID-038,LidBrace,2x3,1,16,0,46,16,40,46,40,Lid brace 2x3
+LID-039,LidBrace,2x3,1,32,0,46,32,40,46,40,Lid brace 2x3

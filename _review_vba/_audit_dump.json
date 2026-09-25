@@ -1,0 +1,1029 @@
+{
+  "exported": [
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\ThisWorkbook.cls",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet1.cls",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet2.cls",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet3.cls",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet4.cls",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet6.cls",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\PanelTools.bas",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\SWBomImport.bas",
+    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\UIHelpers.bas"
+  ],
+  "export_errors": [],
+  "cells": {
+    "AD1:AH14": {
+      "value": [
+        [
+          "PRODUCT OD -> GENERATE CRATE",
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "Yellow cells: click to edit. Material rows have dropdown arrows.",
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "Product Length OD (in)",
+          48.0,
+          "Clear L",
+          50.0,
+          "OD + 2x gap"
+        ],
+        [
+          "Product Width OD (in)",
+          36.0,
+          "Clear W",
+          38.0,
+          null
+        ],
+        [
+          "Product Height OD (in)",
+          30.0,
+          "Clear H",
+          32.0,
+          null
+        ],
+        [
+          "Air gap / side (in)",
+          1.0,
+          "Est. sheets*",
+          3.0,
+          "Used clear 50.x38.x32."
+        ],
+        [
+          "Wall material",
+          "Plywood 3/4",
+          null,
+          null,
+          null
+        ],
+        [
+          "Floor sheet",
+          "OSB 23/32",
+          null,
+          null,
+          null
+        ],
+        [
+          "Lid material",
+          "Plywood 1/2",
+          null,
+          null,
+          null
+        ],
+        [
+          "Deck boards",
+          "2x6",
+          "use 2x6 if legging screws are long",
+          null,
+          null
+        ],
+        [
+          "NEST MAP (from last nest)",
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "Sheet",
+          "Material",
+          "Size",
+          "Pieces",
+          "Remnant in²"
+        ],
+        [
+          "Plywood 3/4 | 48x96 | Sheet 1",
+          "Plywood 3/4",
+          "48x96",
+          4.0,
+          4432.0
+        ],
+        [
+          "Plywood 1/2 | 48x96 | Sheet 2",
+          "Plywood 1/2",
+          "48x96",
+          1.0,
+          4558.0
+        ]
+      ],
+      "formula": [
+        [
+          "PRODUCT OD -> GENERATE CRATE",
+          "",
+          "",
+          "",
+          ""
+        ],
+        [
+          "Yellow cells: click to edit. Material rows have dropdown arrows.",
+          "",
+          "",
+          "",
+          ""
+        ],
+        [
+          "Product Length OD (in)",
+          "48",
+          "Clear L",
+          "=N(AE3)+2*N(AE6)",
+          "OD + 2x gap"
+        ],
+        [
+          "Product Width OD (in)",
+          "36",
+          "Clear W",
+          "=N(AE4)+2*N(AE6)",
+          ""
+        ],
+        [
+          "Product Height OD (in)",
+          "30",
+          "Clear H",
+          "=N(AE5)+2*N(AE6)",
+          ""
+        ],
+        [
+          "Air gap / side (in)",
+          "1",
+          "Est. sheets*",
+          "3",
+          "Used clear 50.x38.x32."
+        ],
+        [
+          "Wall material",
+          "Plywood 3/4",
+          "",
+          "",
+          ""
+        ],
+        [
+          "Floor sheet",
+          "OSB 23/32",
+          "",
+          "",
+          ""
+        ],
+        [
+          "Lid material",
+          "Plywood 1/2",
+          "",
+          "",
+          ""
+        ],
+        [
+          "Deck boards",
+          "2x6",
+          "use 2x6 if legging screws are long",
+          "",
+          ""
+        ],
+        [
+          "NEST MAP (from last nest)",
+          "",
+          "",
+          "",
+          ""
+        ],
+        [
+          "Sheet",
+          "Material",
+          "Size",
+          "Pieces",
+          "Remnant in²"
+        ],
+        [
+          "Plywood 3/4 | 48x96 | Sheet 1",
+          "Plywood 3/4",
+          "48x96",
+          "4",
+          "4432"
+        ],
+        [
+          "Plywood 1/2 | 48x96 | Sheet 2",
+          "Plywood 1/2",
+          "48x96",
+          "1",
+          "4558"
+        ]
+      ]
+    },
+    "D3_kerf": {
+      "value": 0.125,
+      "formula": "0.125"
+    },
+    "C7_cost": {
+      "value": "320.95",
+      "formula": "='Purchase Summary'!C22"
+    },
+    "AD12": {
+      "value": "Sheet",
+      "formula": "Sheet"
+    },
+    "AD13": {
+      "value": "Plywood 3/4 | 48x96 | Sheet 1",
+      "formula": "Plywood 3/4 | 48x96 | Sheet 1"
+    },
+    "AE3": {
+      "value": 48.0,
+      "formula": "48"
+    },
+    "AE10": {
+      "value": "2x6",
+      "formula": "2x6"
+    },
+    "AE11": {
+      "value": null,
+      "formula": ""
+    },
+    "AF10": {
+      "value": "use 2x6 if legging screws are long",
+      "formula": "use 2x6 if legging screws are long"
+    },
+    "AG10": {
+      "value": null,
+      "formula": ""
+    },
+    "AH10": {
+      "value": null,
+      "formula": ""
+    },
+    "AD10": {
+      "value": "Deck boards",
+      "formula": "Deck boards"
+    }
+  },
+  "component_count": 9,
+  "sheet_names": [
+    "Designer Calculator",
+    "Cut List",
+    "Purchase Summary",
+    "Stock Lumber",
+    "Stock Sheets"
+  ],
+  "designer_sheet": "Designer Calculator",
+  "generate_block_detail": {
+    "AD1": {
+      "value": "PRODUCT OD -> GENERATE CRATE",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE1": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF1": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG1": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH1": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD2": {
+      "value": "Yellow cells: click to edit. Material rows have dropdown arrows.",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE2": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF2": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG2": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH2": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD3": {
+      "value": "Product Length OD (in)",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE3": {
+      "value": 48.0,
+      "formula": null,
+      "number_format": "0.00"
+    },
+    "AF3": {
+      "value": "Clear L",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG3": {
+      "value": 50.0,
+      "formula": "=N(AE3)+2*N(AE6)",
+      "number_format": "0.00"
+    },
+    "AH3": {
+      "value": "OD + 2x gap",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD4": {
+      "value": "Product Width OD (in)",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE4": {
+      "value": 36.0,
+      "formula": null,
+      "number_format": "0.00"
+    },
+    "AF4": {
+      "value": "Clear W",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG4": {
+      "value": 38.0,
+      "formula": "=N(AE4)+2*N(AE6)",
+      "number_format": "0.00"
+    },
+    "AH4": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD5": {
+      "value": "Product Height OD (in)",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE5": {
+      "value": 30.0,
+      "formula": null,
+      "number_format": "0.00"
+    },
+    "AF5": {
+      "value": "Clear H",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG5": {
+      "value": 32.0,
+      "formula": "=N(AE5)+2*N(AE6)",
+      "number_format": "0.00"
+    },
+    "AH5": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD6": {
+      "value": "Air gap / side (in)",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE6": {
+      "value": 1.0,
+      "formula": null,
+      "number_format": "0.00"
+    },
+    "AF6": {
+      "value": "Est. sheets*",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG6": {
+      "value": 3.0,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH6": {
+      "value": "Used clear 50.x38.x32.",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD7": {
+      "value": "Wall material",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE7": {
+      "value": "Plywood 3/4",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF7": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG7": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH7": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD8": {
+      "value": "Floor sheet",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE8": {
+      "value": "OSB 23/32",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF8": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG8": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH8": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD9": {
+      "value": "Lid material",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE9": {
+      "value": "Plywood 1/2",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF9": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG9": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH9": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD10": {
+      "value": "Deck boards",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE10": {
+      "value": "2x6",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF10": {
+      "value": "use 2x6 if legging screws are long",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG10": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH10": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD11": {
+      "value": "NEST MAP (from last nest)",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE11": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF11": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG11": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH11": {
+      "value": null,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD12": {
+      "value": "Sheet",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE12": {
+      "value": "Material",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF12": {
+      "value": "Size",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG12": {
+      "value": "Pieces",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH12": {
+      "value": "Remnant in²",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD13": {
+      "value": "Plywood 3/4 | 48x96 | Sheet 1",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE13": {
+      "value": "Plywood 3/4",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF13": {
+      "value": "48x96",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG13": {
+      "value": 4.0,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH13": {
+      "value": 4432.0,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AD14": {
+      "value": "Plywood 1/2 | 48x96 | Sheet 2",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AE14": {
+      "value": "Plywood 1/2",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AF14": {
+      "value": "48x96",
+      "formula": null,
+      "number_format": "General"
+    },
+    "AG14": {
+      "value": 1.0,
+      "formula": null,
+      "number_format": "General"
+    },
+    "AH14": {
+      "value": 4558.0,
+      "formula": null,
+      "number_format": "General"
+    }
+  },
+  "KPI_row6_nonempty": {
+    "A6": {
+      "value": 11.0,
+      "formula": "=COUNTIF($L$13:$L$42,\"OK\")"
+    },
+    "C6": {
+      "value": 32.0,
+      "formula": "=SUMIF($L$13:$L$42,\"OK\",$E$13:$E$42)"
+    },
+    "E6": {
+      "value": 13.0,
+      "formula": "=SUMIF($L$13:$L$42,\"OK\",$I$13:$I$42)"
+    },
+    "G6": {
+      "value": 317.625,
+      "formula": "=SUMIF($L$13:$L$42,\"OK\",$J$13:$J$42)"
+    },
+    "I6": {
+      "value": 0.8053768382352942,
+      "formula": "=IF(E6=0,\"\",LET(a,SUMIF($L$13:$L$42,\"OK\",$M$13:$M$42),IF(a<=0,\"\",1-G6/a)))"
+    },
+    "N6": {
+      "value": 6.0,
+      "formula": "=COUNTIF($Z$13:$Z$42,\"OK\")"
+    },
+    "P6": {
+      "value": 6.0,
+      "formula": "=SUMIF($Z$13:$Z$42,\"OK\",$S$13:$S$42)"
+    },
+    "T6": {
+      "value": 3.0,
+      "formula": "=SUMIF($Z$13:$Z$42,\"OK\",$W$13:$W$42)"
+    },
+    "V6": {
+      "value": 13548.0,
+      "formula": "=SUMIF($Z$13:$Z$42,\"OK\",$X$13:$X$42)"
+    },
+    "X6": {
+      "value": 0.01996527777777779,
+      "formula": "=IF(T6=0,\"\",LET(a,SUMIF($Z$13:$Z$42,\"OK\",$AA$13:$AA$42),IF(a<=0,\"\",1-V6/a)))"
+    },
+    "AD6": {
+      "value": "Air gap / side (in)",
+      "formula": null
+    },
+    "AE6": {
+      "value": 1.0,
+      "formula": null
+    },
+    "AF6": {
+      "value": "Est. sheets*",
+      "formula": null
+    },
+    "AG6": {
+      "value": 3.0,
+      "formula": null
+    },
+    "AH6": {
+      "value": "Used clear 50.x38.x32.",
+      "formula": null
+    }
+  },
+  "KPI_row7_nonempty": {
+    "A7": {
+      "value": "Combined material $",
+      "formula": null
+    },
+    "C7": {
+      "value": "320.95",
+      "formula": "='Purchase Summary'!C22"
+    },
+    "E7": {
+      "value": "Lumber $ + Sheets $ (live from Purchase Summary)",
+      "formula": null
+    },
+    "N7": {
+      "value": "Nest status",
+      "formula": null
+    },
+    "P7": {
+      "value": "Nest OK — auto-updates on panel edits",
+      "formula": null
+    },
+    "AD7": {
+      "value": "Wall material",
+      "formula": null
+    },
+    "AE7": {
+      "value": "Plywood 3/4",
+      "formula": null
+    }
+  },
+  "lumber_headers_row12": {
+    "A12": "Line",
+    "B12": "Description",
+    "C12": "Profile",
+    "D12": "Cut (in)",
+    "E12": "Qty",
+    "F12": "Notes",
+    "G12": "Pref. stock",
+    "H12": "Pcs/board",
+    "I12": "Boards",
+    "J12": "Remnant",
+    "K12": "Waste %",
+    "L12": "Validation",
+    "N12": "Line",
+    "O12": "Description",
+    "P12": "Material",
+    "Q12": "Cut W (in)",
+    "R12": "Cut H (in)",
+    "S12": "Qty",
+    "T12": "Notes",
+    "U12": "Pref. sheet",
+    "V12": "Pcs/sheet",
+    "W12": "Sheets",
+    "X12": "Remnant (in²)",
+    "Y12": "Waste %",
+    "Z12": "Validation",
+    "AD12": "Sheet",
+    "AE12": "Material",
+    "AF12": "Size",
+    "AG12": "Pieces",
+    "AH12": "Remnant in²"
+  },
+  "panel_headers_area": {
+    "N12": {
+      "value": "Line",
+      "formula": null
+    },
+    "O12": {
+      "value": "Description",
+      "formula": null
+    },
+    "P12": {
+      "value": "Material",
+      "formula": null
+    },
+    "Q12": {
+      "value": "Cut W (in)",
+      "formula": null
+    },
+    "R12": {
+      "value": "Cut H (in)",
+      "formula": null
+    },
+    "S12": {
+      "value": "Qty",
+      "formula": null
+    },
+    "T12": {
+      "value": "Notes",
+      "formula": null
+    },
+    "U12": {
+      "value": "Pref. sheet",
+      "formula": null
+    },
+    "V12": {
+      "value": "Pcs/sheet",
+      "formula": null
+    },
+    "W12": {
+      "value": "Sheets",
+      "formula": null
+    },
+    "X12": {
+      "value": "Remnant (in²)",
+      "formula": null
+    },
+    "Y12": {
+      "value": "Waste %",
+      "formula": null
+    },
+    "Z12": {
+      "value": "Validation",
+      "formula": null
+    },
+    "AD12": {
+      "value": "Sheet",
+      "formula": null
+    },
+    "AE12": {
+      "value": "Material",
+      "formula": null
+    },
+    "AF12": {
+      "value": "Size",
+      "formula": null
+    },
+    "AG12": {
+      "value": "Pieces",
+      "formula": null
+    },
+    "AH12": {
+      "value": "Remnant in²",
+      "formula": null
+    },
+    "N13": {
+      "value": 1.0,
+      "formula": null
+    },
+    "O13": {
+      "value": "Left side wall",
+      "formula": null
+    },
+    "P13": {
+      "value": "Plywood 3/4",
+      "formula": null
+    },
+    "Q13": {
+      "value": 50.0,
+      "formula": null
+    },
+    "R13": {
+      "value": 32.0,
+      "formula": null
+    },
+    "S13": {
+      "value": 1.0,
+      "formula": null
+    },
+    "U13": {
+      "value": "48x96",
+      "formula": null
+    },
+    "V13": {
+      "value": "mixed",
+      "formula": null
+    },
+    "W13": {
+      "value": 1.0,
+      "formula": null
+    },
+    "X13": {
+      "value": 4432.0,
+      "formula": null
+    },
+    "Y13": {
+      "value": 0.9618055555555556,
+      "formula": null
+    },
+    "Z13": {
+      "value": "OK",
+      "formula": "=IF(COUNTA(O13,P13,Q13,R13,S13)=0,\"\",IF(P13=\"\",\"Select material\",IF(OR(NOT(ISNUMBER(Q13)),Q13<=0),\"Enter Cut W\",IF(OR(NOT(ISNUMBER(R13)),R13<=0),\"Enter Cut H\",IF(OR(NOT(ISNUMBER(S13)),S13<=0,ROUND(S13,0)<>S13),\"Enter whole Qty\",IF(W13=\"\",IF(COUNTIF('Stock Sheets'!$A$5:$A$54,P13)=0,\"Material not in Stock Sheets\",\"Click Recalc Nest\"),\"OK\"))))))"
+    },
+    "AA13": {
+      "value": 4608.0,
+      "formula": null
+    },
+    "AD13": {
+      "value": "Plywood 3/4 | 48x96 | Sheet 1",
+      "formula": null
+    },
+    "AE13": {
+      "value": "Plywood 3/4",
+      "formula": null
+    },
+    "AF13": {
+      "value": "48x96",
+      "formula": null
+    },
+    "AG13": {
+      "value": 4.0,
+      "formula": null
+    },
+    "AH13": {
+      "value": 4432.0,
+      "formula": null
+    },
+    "N14": {
+      "value": 2.0,
+      "formula": null
+    },
+    "O14": {
+      "value": "Right side wall",
+      "formula": null
+    },
+    "P14": {
+      "value": "Plywood 3/4",
+      "formula": null
+    },
+    "Q14": {
+      "value": 50.0,
+      "formula": null
+    },
+    "R14": {
+      "value": 32.0,
+      "formula": null
+    },
+    "S14": {
+      "value": 1.0,
+      "formula": null
+    },
+    "U14": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "V14": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "W14": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "X14": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "Z14": {
+      "value": "OK",
+      "formula": "=IF(COUNTA(O14,P14,Q14,R14,S14)=0,\"\",IF(P14=\"\",\"Select material\",IF(OR(NOT(ISNUMBER(Q14)),Q14<=0),\"Enter Cut W\",IF(OR(NOT(ISNUMBER(R14)),R14<=0),\"Enter Cut H\",IF(OR(NOT(ISNUMBER(S14)),S14<=0,ROUND(S14,0)<>S14),\"Enter whole Qty\",IF(W14=\"\",IF(COUNTIF('Stock Sheets'!$A$5:$A$54,P14)=0,\"Material not in Stock Sheets\",\"Click Recalc Nest\"),\"OK\"))))))"
+    },
+    "AA14": {
+      "value": 0.0,
+      "formula": null
+    },
+    "AD14": {
+      "value": "Plywood 1/2 | 48x96 | Sheet 2",
+      "formula": null
+    },
+    "AE14": {
+      "value": "Plywood 1/2",
+      "formula": null
+    },
+    "AF14": {
+      "value": "48x96",
+      "formula": null
+    },
+    "AG14": {
+      "value": 1.0,
+      "formula": null
+    },
+    "AH14": {
+      "value": 4558.0,
+      "formula": null
+    },
+    "N15": {
+      "value": 3.0,
+      "formula": null
+    },
+    "O15": {
+      "value": "Front wall",
+      "formula": null
+    },
+    "P15": {
+      "value": "Plywood 3/4",
+      "formula": null
+    },
+    "Q15": {
+      "value": 38.0,
+      "formula": null
+    },
+    "R15": {
+      "value": 32.0,
+      "formula": null
+    },
+    "S15": {
+      "value": 1.0,
+      "formula": null
+    },
+    "U15": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "V15": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "W15": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "X15": {
+      "value": "(pooled)",
+      "formula": null
+    },
+    "Z15": {
+      "value": "OK",
+      "formula": "=IF(COUNTA(O15,P15,Q15,R15,S15)=0,\"\",IF(P15=\"\",\"Select material\",IF(OR(NOT(ISNUMBER(Q15)),Q15<=0),\"Enter Cut W\",IF(OR(NOT(ISNUMBER(R15)),R15<=0),\"Enter Cut H\",IF(OR(NOT(ISNUMBER(S15)),S15<=0,ROUND(S15,0)<>S15),\"Enter whole Qty\",IF(W15=\"\",IF(COUNTIF('Stock Sheets'!$A$5:$A$54,P15)=0,\"Material not in Stock Sheets\",\"Click Recalc Nest\"),\"OK\"))))))"
+    },
+    "AA15": {
+      "value": 0.0,
+      "formula": null
+    },
+    "AD15": {
+      "value": "OSB 23/32 | 48x96 | Sheet 3",
+      "formula": null
+    },
+    "AE15": {
+      "value": "OSB 23/32",
+      "formula": null
+    },
+    "AF15": {
+      "value": "48x96",
+      "formula": null
+    },
+    "AG15": {
+      "value": 1.0,
+      "formula": null
+    },
+    "AH15": {
+      "value": 4558.0,
+      "formula": null
+    }
+  }
+}

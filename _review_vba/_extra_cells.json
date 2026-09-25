@@ -1,0 +1,150 @@
+{
+  "Q13": {
+    "value": 50.0,
+    "formula": "50",
+    "hasFormula": false
+  },
+  "R13": {
+    "value": 32.0,
+    "formula": "32",
+    "hasFormula": false
+  },
+  "S13": {
+    "value": 1.0,
+    "formula": "1",
+    "hasFormula": false
+  },
+  "Z13": {
+    "value": "OK",
+    "formula": "=IF(COUNTA(O13,P13,Q13,R13,S13)=0,\"\",IF(P13=\"\",\"Select material\",IF(OR(NOT(ISNUMBER(Q13)),Q13<=0),\"Enter Cut W\",IF(OR(NOT(ISNUMBER(R13)),R13<=0),\"Enter Cut H\",IF(OR(NOT(ISNUMBER(S13)),S13<=0,ROUND(S13,0)<>S13),\"Enter whole Qty\",IF(W13=\"\",IF(COUNTIF('Stock Sheets'!$A$5:$A$54,P13)=0,\"Material not in Stock Sheets\",\"Click Recalc Nest\"),\"OK\"))))))",
+    "hasFormula": true
+  },
+  "AA13": {
+    "value": 4608.0,
+    "formula": "4608",
+    "hasFormula": false
+  },
+  "L13": {
+    "value": "OK",
+    "formula": "=IF(COUNTA($B13:$F13)=0,\"\",IF($C13=\"\",\"Select lumber profile\",IF(OR(NOT(ISNUMBER($D13)),$D13<=0),\"Enter valid cut length\",IF(OR(NOT(ISNUMBER($E13)),$E13<=0,ROUND($E13,0)<>$E13),\"Enter valid quantity\",IF($G13=\"\",\"No active stock fits\",\"OK\")))))",
+    "hasFormula": true
+  },
+  "M13": {
+    "value": 240.0,
+    "formula": "=IF(OR($C13=\"\",NOT(ISNUMBER($D13)),$D13<=0,NOT(ISNUMBER($E13)),$E13<=0,ROUND($E13,0)<>$E13),0,LET(prof,TRIM($C13),kerf,$D$3,rows,SEQUENCE(30,,13),mask,(TRIM($C$13:$C$42)=prof)*(ISNUMBER($D$13:$D$42))*($D$13:$D$42>0)*(ISNUMBER($E$13:$E$42))*($E$13:$E$42>0)*IF(ISNUMBER($E$13:$E$42),ROUND($E$13:$E$42,0)=$E$13:$E$42,FALSE),first,IFERROR(MIN(FILTER(rows,mask)),0),IF(ROW()<>first,0,LET(mask,(TRIM($C$13:$C$42)=prof)*(ISNUMBER($D$13:$D$42))*($D$13:$D$42>0)*(ISNUMBER($E$13:$E$42))*($E$13:$E$42>0)*IF(ISNUMBER($E$13:$E$42),ROUND($E$13:$E$42,0)=$E$13:$E$42,FALSE),cuts,FILTER($D$13:$D$42,mask),qtys,FILTER($E$13:$E$42,mask),cum,SCAN(0,qtys,LAMBDA(a,x,a+x)),pieces,MAP(SEQUENCE(SUM(qtys)),LAMBDA(rn,INDEX(cuts,MATCH(TRUE,cum>=rn,0)))),sorted,SORT(pieces,,-1),cands,IFERROR(FILTER('c:\\Users\\fp6016aa\\Documents\\crate designer\\[Lumber_Efficiency_Designer_Calculator_RevN.xlsm]Stock Lumber'!$B$5:$B$103,(TRIM('c:\\Users\\fp6016aa\\Documents\\crate designer\\[Lumber_Efficiency_Designer_Calculator_RevN.xlsm]Stock Lumber'!$A$5:$A$103)=prof)*(UPPER(TRIM('c:\\Users\\fp6016aa\\Documents\\crate designer\\[Lumber_Efficiency_Designer_Calculator_RevN.xlsm]Stock Lumber'!$C$5:$C$103))=\"YES\")*(ISNUMBER('c:\\Users\\fp6016aa\\Documents\\crate designer\\[Lumber_Efficiency_Designer_Calculator_RevN.xlsm]Stock Lumber'!$B$5:$B$103))),{-1}),maxCut,MAX(sorted),fitCands,IFERROR(FILTER(cands,(cands>=maxCut)*(cands>0)),{-1}),packBoards,LAMBDA(stock,IF(OR(stock=\"\",stock<=0,ROWS(sorted)=0),9999,INDEX(REDUCE(HSTACK(0,0),sorted,LAMBDA(acc,cut,IF(OR(INDEX(acc,1,2)=0,cut+kerf>INDEX(acc,1,2)),HSTACK(INDEX(acc,1,1)+1,stock-cut),HSTACK(INDEX(acc,1,1),INDEX(acc,1,2)-cut-kerf)))),1,1))),primary,IF(INDEX(fitCands,1)=-1,\"\",LET(bc,MAP(fitCands,LAMBDA(s,packBoards(s))),minB,MIN(bc),tier1,FILTER(fitCands,bc=minB),al,MAP(tier1,LAMBDA(s,packBoards(s)*s)),minA,MIN(al),tier2,FILTER(tier1,al=minA),MIN(tier2))),sN,IF(primary=\"\",9999,packBoards(primary)),sA,IF(primary=\"\",9E+99,sN*primary),mPack,IF(OR(INDEX(cands,1)=-1,ROWS(sorted)=0),HSTACK(0,0,0,0,0),REDUCE(HSTACK(0,0,0,0,0),sorted,LAMBDA(acc,cut,LET(nb,INDEX(acc,1,1),al,INDEX(acc,1,2),rem,INDEX(acc,1,3),fs,INDEX(acc,1,4),mx,INDEX(acc,1,5),need,cut+kerf,IF(AND(nb>0,rem>=need),HSTACK(nb,al,rem-need,fs,mx),LET(ns,IFERROR(MIN(FILTER(cands,(cands>=cut)*(cands>0))),\"\"),IF(OR(ns=\"\",ns=0),acc,HSTACK(nb+1,al+ns,ns-cut,IF(nb=0,ns,fs),IF(nb=0,0,IF(ns=fs,mx,1)))))))))),mN,INDEX(mPack,1,1),mA,INDEX(mPack,1,2),useMulti,IF(OR(mN=0,mN=9999),FALSE,IF(sN>=9999,TRUE,IF(mN<sN,TRUE,IF(mN>sN,FALSE,mA<sA)))),IF(useMulti,mA,sA)))))",
+    "hasFormula": true
+  },
+  "N13": {
+    "value": 1.0,
+    "formula": "1",
+    "hasFormula": false
+  },
+  "AI2": {
+    "value": null,
+    "formula": "",
+    "hasFormula": false
+  },
+  "AI1": {
+    "value": null,
+    "formula": "",
+    "hasFormula": false
+  },
+  "AG3": {
+    "value": 50.0,
+    "formula": "=N(AE3)+2*N(AE6)",
+    "hasFormula": true
+  },
+  "AG4": {
+    "value": 38.0,
+    "formula": "=N(AE4)+2*N(AE6)",
+    "hasFormula": true
+  },
+  "AG5": {
+    "value": 32.0,
+    "formula": "=N(AE5)+2*N(AE6)",
+    "hasFormula": true
+  },
+  "panel_input_formulas_O13_T20": [],
+  "lumber_calc_formulas_sample": [
+    [
+      "G13",
+      "=IF($I13=\"pooled\",\"pooled\",IF(OR($C13=\"\",NOT(ISNUMBER($D13)),$D13<=0,NOT(ISNUMBER($E13)),$E13<=0,ROUND($E13,0)<>$E13),\"\""
+    ],
+    [
+      "H13",
+      "=IF($I13=\"pooled\",\"pooled\",IF(OR($C13=\"\",NOT(ISNUMBER($D13)),$D13<=0),\"\",LET(prof,TRIM($C13),kerf,$D$3,stock,IF(ISNUMBER"
+    ],
+    [
+      "I13",
+      "=IF(OR($C13=\"\",NOT(ISNUMBER($D13)),$D13<=0,NOT(ISNUMBER($E13)),$E13<=0,ROUND($E13,0)<>$E13),\"\",LET(prof,TRIM($C13),kerf,"
+    ],
+    [
+      "J13",
+      "=IF(OR($C13=\"\",NOT(ISNUMBER($D13)),$D13<=0,NOT(ISNUMBER($E13)),$E13<=0,ROUND($E13,0)<>$E13),\"\",LET(prof,TRIM($C13),kerf,"
+    ],
+    [
+      "K13",
+      "=IF(OR($I13=\"\",$I13=0,$I13=\"pooled\",$J13=\"\",$J13=\"pooled\",NOT(ISNUMBER($I13)),NOT(ISNUMBER($J13))),\"\",IF(OR($I13=\"\",$I13"
+    ],
+    [
+      "L13",
+      "=IF(COUNTA($B13:$F13)=0,\"\",IF($C13=\"\",\"Select lumber profile\",IF(OR(NOT(ISNUMBER($D13)),$D13<=0),\"Enter valid cut length"
+    ],
+    [
+      "G14",
+      "=IF($I14=\"pooled\",\"pooled\",IF(OR($C14=\"\",NOT(ISNUMBER($D14)),$D14<=0,NOT(ISNUMBER($E14)),$E14<=0,ROUND($E14,0)<>$E14),\"\""
+    ],
+    [
+      "H14",
+      "=IF($I14=\"pooled\",\"pooled\",IF(OR($C14=\"\",NOT(ISNUMBER($D14)),$D14<=0),\"\",LET(prof,TRIM($C14),kerf,$D$3,stock,IF(ISNUMBER"
+    ],
+    [
+      "I14",
+      "=IF(OR($C14=\"\",NOT(ISNUMBER($D14)),$D14<=0,NOT(ISNUMBER($E14)),$E14<=0,ROUND($E14,0)<>$E14),\"\",LET(prof,TRIM($C14),kerf,"
+    ],
+    [
+      "J14",
+      "=IF(OR($C14=\"\",NOT(ISNUMBER($D14)),$D14<=0,NOT(ISNUMBER($E14)),$E14<=0,ROUND($E14,0)<>$E14),\"\",LET(prof,TRIM($C14),kerf,"
+    ],
+    [
+      "K14",
+      "=IF(OR($I14=\"\",$I14=0,$I14=\"pooled\",$J14=\"\",$J14=\"pooled\",NOT(ISNUMBER($I14)),NOT(ISNUMBER($J14))),\"\",IF(OR($I14=\"\",$I14"
+    ],
+    [
+      "L14",
+      "=IF(COUNTA($B14:$F14)=0,\"\",IF($C14=\"\",\"Select lumber profile\",IF(OR(NOT(ISNUMBER($D14)),$D14<=0),\"Enter valid cut length"
+    ],
+    [
+      "G15",
+      "=IF($I15=\"pooled\",\"pooled\",IF(OR($C15=\"\",NOT(ISNUMBER($D15)),$D15<=0,NOT(ISNUMBER($E15)),$E15<=0,ROUND($E15,0)<>$E15),\"\""
+    ],
+    [
+      "H15",
+      "=IF($I15=\"pooled\",\"pooled\",IF(OR($C15=\"\",NOT(ISNUMBER($D15)),$D15<=0),\"\",LET(prof,TRIM($C15),kerf,$D$3,stock,IF(ISNUMBER"
+    ],
+    [
+      "I15",
+      "=IF(OR($C15=\"\",NOT(ISNUMBER($D15)),$D15<=0,NOT(ISNUMBER($E15)),$E15<=0,ROUND($E15,0)<>$E15),\"\",LET(prof,TRIM($C15),kerf,"
+    ],
+    [
+      "J15",
+      "=IF(OR($C15=\"\",NOT(ISNUMBER($D15)),$D15<=0,NOT(ISNUMBER($E15)),$E15<=0,ROUND($E15,0)<>$E15),\"\",LET(prof,TRIM($C15),kerf,"
+    ],
+    [
+      "K15",
+      "=IF(OR($I15=\"\",$I15=0,$I15=\"pooled\",$J15=\"\",$J15=\"pooled\",NOT(ISNUMBER($I15)),NOT(ISNUMBER($J15))),\"\",IF(OR($I15=\"\",$I15"
+    ],
+    [
+      "L15",
+      "=IF(COUNTA($B15:$F15)=0,\"\",IF($C15=\"\",\"Select lumber profile\",IF(OR(NOT(ISNUMBER($D15)),$D15<=0),\"Enter valid cut length"
+    ]
+  ],
+  "AE7_AE10_validation": {
+    "error": "(-2147352567, 'Exception occurred.', (0, None, None, None, 0, -2146827284), None)"
+  },
+  "col_map": {
+    "Q": 17,
+    "R": 18,
+    "S": 19
+  }
+}
