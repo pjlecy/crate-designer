@@ -1,5 +1,9 @@
 # Rev R — SolidWorks weldment / solid export
 
+> **Rev S note:** the flow below is unchanged, but Rev S changed the geometry (product-envelope inputs, frame on the
+> clear boundary, floor/lid headers to a max spacing, lay-down option) and added CSV columns M–O.
+> The "Realism upgrade" bullets describe Rev R only; see [`SW_EXPORT_GEOMETRY.md`](SW_EXPORT_GEOMETRY.md) for Rev S.
+
 ## Flow
 
 1. Open `Lumber_Efficiency_Designer_Calculator_RevR.xlsm`

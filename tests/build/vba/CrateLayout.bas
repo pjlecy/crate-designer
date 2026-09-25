@@ -6,24 +6,11 @@ Private Const SHAPE_PREFIX As String = "CrateLay"
 Private Const msoShapeRectangle As Long = 1
 
 Private Function LayProfThick(ByVal key As String) As Double
-    Select Case LCase$(Replace(Replace(key, " ", ""), ChrW(215), "x"))
-        Case "1x4": LayProfThick = 0.75
-        Case "2x3", "2x4", "2x6": LayProfThick = 1.5
-        Case "4x4", "4x6": LayProfThick = 3.5
-        Case Else: LayProfThick = 1.5
-    End Select
+    LayProfThick = ProfThick(key)
 End Function
 
 Private Function LayProfFace(ByVal key As String) As Double
-    Select Case LCase$(Replace(Replace(key, " ", ""), ChrW(215), "x"))
-        Case "1x4": LayProfFace = 3.5
-        Case "2x3": LayProfFace = 2.5
-        Case "2x4": LayProfFace = 3.5
-        Case "2x6": LayProfFace = 5.5
-        Case "4x4": LayProfFace = 3.5
-        Case "4x6": LayProfFace = 5.5
-        Case Else: LayProfFace = 3.5
-    End Select
+    LayProfFace = ProfFace(key)
 End Function
 
 Private Function GroupColor(ByVal group As String) As Long
@@ -201,17 +188,44 @@ Private Sub DrawMemberOrtho(ByVal ws As Worksheet, ByRef idx As Long, _
     ByVal originLeft As Double, ByVal originTop As Double, _
     ByVal scalePt As Double, _
     ByVal maxU As Double, ByVal maxV As Double, _
-    ByVal fillRgb As Long)
+    ByVal fillRgb As Long, Optional ByVal thickAxis As String = "")
 
     Dim dx As Double, dy As Double, dz As Double
     Dim adx As Double, ady As Double, adz As Double
     Dim u0 As Double, v0 As Double, u1 As Double, v1 As Double
     Dim leftPt As Double, topPt As Double, wPt As Double, hPt As Double
     Dim g As String
+    Dim bx0 As Double, by0 As Double, bz0 As Double, bx1 As Double, by1 As Double, bz1 As Double
 
     dx = x2 - x1: dy = y2 - y1: dz = z2 - z1
     adx = Abs(dx): ady = Abs(dy): adz = Abs(dz)
     g = LCase$(group)
+
+    If Len(thickAxis) > 0 Then
+        If viewMode = 2 And ady < 0.25 And adx > 0.5 And adz > 0.5 And left$(g, 5) <> "panel" Then
+            AddDiagBar ws, idx, originLeft, originTop, scalePt, maxV, x1, z1, x2, z2, faceIn, fillRgb
+            Exit Sub
+        End If
+        If viewMode = 3 And adx < 0.25 And ady > 0.5 And adz > 0.5 And left$(g, 5) <> "panel" Then
+            AddDiagBar ws, idx, originLeft, originTop, scalePt, maxV, y1, z1, y2, z2, faceIn, fillRgb
+            Exit Sub
+        End If
+        MemberBox x1, y1, z1, x2, y2, z2, faceIn, thickIn, thickAxis, bx0, by0, bz0, bx1, by1, bz1
+        Select Case viewMode
+            Case 1: u0 = bx0: u1 = bx1: v0 = by0: v1 = by1
+            Case 2: u0 = bx0: u1 = bx1: v0 = bz0: v1 = bz1
+            Case Else: u0 = by0: u1 = by1: v0 = bz0: v1 = bz1
+        End Select
+        leftPt = originLeft + u0 * scalePt
+        topPt = originTop + (maxV - v1) * scalePt
+        wPt = (u1 - u0) * scalePt
+        hPt = (v1 - v0) * scalePt
+        If wPt < 0.75 Then wPt = 0.75
+        If hPt < 0.75 Then hPt = 0.75
+        idx = idx + 1
+        AddBar ws, idx, leftPt, topPt, wPt, hPt, fillRgb
+        Exit Sub
+    End If
 
     ' Panel face: span two axes (wall / lid / floor)
     If left$(g, 5) = "panel" Then
@@ -340,6 +354,34 @@ Private Sub DrawMemberOrtho(ByVal ws As Worksheet, ByRef idx As Long, _
     AddBar ws, idx, leftPt, topPt, wPt, hPt, fillRgb
 End Sub
 
+' Bounding box of a member: along its own axis from the endpoints, across the thickness axis
+' +/- thick/2, across the remaining axis +/- face/2 (panels span two axes from their endpoints).
+Private Sub MemberBox(ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
+    ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
+    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String, _
+    ByRef bx0 As Double, ByRef by0 As Double, ByRef bz0 As Double, _
+    ByRef bx1 As Double, ByRef by1 As Double, ByRef bz1 As Double)
+    AxisRange x1, x2, "X", faceIn, thickIn, thickAxis, bx0, bx1
+    AxisRange y1, y2, "Y", faceIn, thickIn, thickAxis, by0, by1
+    AxisRange z1, z2, "Z", faceIn, thickIn, thickAxis, bz0, bz1
+End Sub
+
+Private Sub AxisRange(ByVal c1 As Double, ByVal c2 As Double, ByVal ax As String, _
+    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String, _
+    ByRef lo As Double, ByRef hi As Double)
+    Dim m As Double
+    If Abs(c2 - c1) > 0.01 Then
+        If c1 < c2 Then lo = c1: hi = c2 Else lo = c2: hi = c1
+        Exit Sub
+    End If
+    m = (c1 + c2) / 2#
+    If UCase$(thickAxis) = ax Then
+        lo = m - thickIn / 2#: hi = m + thickIn / 2#
+    Else
+        lo = m - faceIn / 2#: hi = m + faceIn / 2#
+    End If
+End Sub
+
 Private Sub DrawFootprintFrame(ByVal ws As Worksheet, ByRef idx As Long, _
     ByVal originLeft As Double, ByVal originTop As Double, _
     ByVal scalePt As Double, ByVal maxU As Double, ByVal maxV As Double)
@@ -376,7 +418,7 @@ Public Sub RefreshCrateLayout()
     Dim lay As Worksheet, sw As Worksheet
     Dim r As Long, last As Long, idx As Long
     Dim x1 As Double, y1 As Double, z1 As Double, x2 As Double, y2 As Double, z2 As Double
-    Dim faceIn As Double, thickIn As Double, prof As String, group As String
+    Dim faceIn As Double, thickIn As Double, prof As String, group As String, axis As String
     Dim maxX As Double, maxY As Double, maxZ As Double
     Dim scaleTop As Double, scaleFront As Double, scaleSide As Double
     Dim panelW As Double, panelH As Double
@@ -420,11 +462,18 @@ Public Sub RefreshCrateLayout()
         group = CStr(sw.Cells(r, 2).Value & "")
         faceIn = LayProfFace(CStr(sw.Cells(r, 3).Value & ""))
         thickIn = LayProfThick(CStr(sw.Cells(r, 3).Value & ""))
+        axis = UCase$(Trim$(CStr(sw.Cells(r, 15).Value & "")))
+        If Val(sw.Cells(r, 13).Value & "") > 0 Then faceIn = Val(sw.Cells(r, 13).Value & "")
+        If Val(sw.Cells(r, 14).Value & "") > 0 Then thickIn = Val(sw.Cells(r, 14).Value & "")
         x1 = Val(sw.Cells(r, 5).Value): y1 = Val(sw.Cells(r, 6).Value): z1 = Val(sw.Cells(r, 7).Value)
         x2 = Val(sw.Cells(r, 8).Value): y2 = Val(sw.Cells(r, 9).Value): z2 = Val(sw.Cells(r, 10).Value)
         dx = x2 - x1: dy = y2 - y1: dz = z2 - z1
         adx = Abs(dx): ady = Abs(dy): adz = Abs(dz)
-        If left$(LCase$(group), 5) = "panel" Then
+        If Len(axis) > 0 Then
+            Dim bx0 As Double, by0 As Double, bz0 As Double, bx1 As Double, by1 As Double, bz1 As Double
+            MemberBox x1, y1, z1, x2, y2, z2, faceIn, thickIn, axis, bx0, by0, bz0, bx1, by1, bz1
+            Call ExtAcc(firstExt, xmin, ymin, zmin, xmax, ymax, zmax, bx0, by0, bz0, bx1, by1, bz1)
+        ElseIf left$(LCase$(group), 5) = "panel" Then
             Call ExtAcc(firstExt, xmin, ymin, zmin, xmax, ymax, zmax, _
                 Application.WorksheetFunction.Min(x1, x2), Application.WorksheetFunction.Min(y1, y2), Application.WorksheetFunction.Min(z1, z2), _
                 Application.WorksheetFunction.Max(x1, x2), Application.WorksheetFunction.Max(y1, y2), Application.WorksheetFunction.Max(z1, z2))
@@ -485,12 +534,15 @@ ContMax:
         prof = CStr(sw.Cells(r, 3).Value & "")
         faceIn = LayProfFace(prof)
         thickIn = LayProfThick(prof)
+        axis = UCase$(Trim$(CStr(sw.Cells(r, 15).Value & "")))
+        If Val(sw.Cells(r, 13).Value & "") > 0 Then faceIn = Val(sw.Cells(r, 13).Value & "")
+        If Val(sw.Cells(r, 14).Value & "") > 0 Then thickIn = Val(sw.Cells(r, 14).Value & "")
         x1 = Val(sw.Cells(r, 5).Value): y1 = Val(sw.Cells(r, 6).Value): z1 = Val(sw.Cells(r, 7).Value)
         x2 = Val(sw.Cells(r, 8).Value): y2 = Val(sw.Cells(r, 9).Value): z2 = Val(sw.Cells(r, 10).Value)
 
-        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 1, topL, topT, scaleTop, maxX, maxY, GroupColor(group)
-        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 2, frontL, frontT, scaleFront, maxX, maxZ, GroupColor(group)
-        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 3, sideL, sideT, scaleSide, maxY, maxZ, GroupColor(group)
+        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 1, topL, topT, scaleTop, maxX, maxY, GroupColor(group), axis
+        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 2, frontL, frontT, scaleFront, maxX, maxZ, GroupColor(group), axis
+        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 3, sideL, sideT, scaleSide, maxY, maxZ, GroupColor(group), axis
 ContR:
     Next r
 

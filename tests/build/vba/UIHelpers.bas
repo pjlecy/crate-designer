@@ -29,40 +29,11 @@ End Sub
 
 Public Sub ExportPlacementCsvNow()
     Dim sh As Worksheet
-    Dim fso As Object, ts As Object, folder As String, path As String
-    Dim r As Long, last As Long, c As Long, line As String, s As String
     On Error Resume Next
     Set sh = ThisWorkbook.Worksheets("SW Export")
     If sh Is Nothing Then Exit Sub
-    folder = ThisWorkbook.path & "\Exports"
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    If Not fso.FolderExists(folder) Then fso.CreateFolder folder
-    path = folder & "\sw_placement.csv"
-    Set ts = fso.CreateTextFile(path, True, False)
-    last = sh.Cells(sh.Rows.Count, 1).End(xlUp).row
-    For r = 1 To last
-        line = ""
-        For c = 1 To 12
-            If c > 1 Then line = line & ","
-            s = CStr(sh.Cells(r, c).Value & "")
-            s = Replace(s, """", """""")
-            If InStr(s, ",") > 0 Or InStr(s, """") > 0 Then s = """" & s & """"
-            line = line & s
-        Next c
-        ts.WriteLine line
-    Next r
-    ts.Close
-    ' root pointers for SolidWorks macros (Exports + sw_macros)
-    Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
-    ts.WriteLine ThisWorkbook.path
-    ts.Close
-    folder = ThisWorkbook.path & "\sw_macros"
-    If Not fso.FolderExists(folder) Then fso.CreateFolder folder
-    Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
-    ts.WriteLine ThisWorkbook.path
-    ts.Close
-    HideSWExportSheet sh
     On Error GoTo 0
+    WritePlacementCsv sh
 End Sub
 
 
@@ -324,36 +295,81 @@ End Sub
 
 
 
+Private Sub PutLumber(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As String, ByVal prof As String, ByVal cutIn As Double, ByVal qty As Long)
+    If qty <= 0 Or r > 42 Then Exit Sub
+    ws.Range("B" & r).Value = desc
+    ws.Range("C" & r).Value = prof
+    ws.Range("D" & r).Value = Round(cutIn, 3)
+    ws.Range("E" & r).Value = qty
+    r = r + 1
+End Sub
+
+Private Sub PutPanel(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As String, ByVal mat As String, ByVal w As Double, ByVal h As Double, ByVal qty As Long)
+    If qty <= 0 Or r > 42 Then Exit Sub
+    ws.Cells(r, 15).Value = desc
+    ws.Cells(r, 16).Value = mat
+    ws.Cells(r, 17).Value = Round(w, 3)
+    ws.Cells(r, 18).Value = Round(h, 3)
+    ws.Cells(r, 19).Value = qty
+    r = r + 1
+End Sub
+
+Private Function Dims3(ByVal a As Double, ByVal b As Double, ByVal c As Double) As String
+    Dims3 = NumTxt(a) & "x" & NumTxt(b) & "x" & NumTxt(c)
+End Function
+
+Private Function IsYesCell(ByVal v As Variant) As Boolean
+    Dim s As String
+    s = UCase$(Trim$(CStr(v & "")))
+    IsYesCell = (s = "YES" Or s = "Y" Or s = "TRUE" Or s = "ON" Or s = "1")
+End Function
+
+' Marks the derived outside/clear outputs as stale after an input edit (until the next Generate).
+Public Sub MarkGeometryStale(Optional ByVal ws As Worksheet)
+    Dim wasProt As Boolean
+    On Error Resume Next
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    If Len(CStr(ws.Range("P10").Value & "")) = 0 Then Exit Sub
+    If left$(CStr(ws.Range("P10").Value & ""), 5) = "STALE" Then Exit Sub
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    ws.Range("P10").Value = "STALE - inputs changed, press Generate"
+    ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
+Private Sub WriteGeometryOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom, ByVal warnText As String)
+    If g.palletOnly Then
+        ws.Range("P10").Value = Format(g.Lo, "0.00") & " x " & Format(g.Wo, "0.00") & " x " & Format(g.Ho, "0.00") & " (pallet)"
+    Else
+        ws.Range("P10").Value = Format(g.Lo, "0.00") & " x " & Format(g.Wo, "0.00") & " x " & Format(g.Ho, "0.00")
+    End If
+    ws.Range("Q10").Value = Round(g.Lo, 4): ws.Range("R10").Value = Round(g.Wo, 4): ws.Range("S10").Value = Round(g.Ho, 4)
+    ws.Range("P11").Value = Format(g.cL, "0.00") & " x " & Format(g.cW, "0.00") & IIf(g.palletOnly, "", " x " & Format(g.cH, "0.00"))
+    ws.Range("Q11").Value = Round(g.cL, 4): ws.Range("R11").Value = Round(g.cW, 4): ws.Range("S11").Value = Round(g.cH, 4)
+    ws.Range("P10:S11").Interior.Color = RGB(236, 253, 245)
+    If Len(warnText) = 0 Then
+        ws.Range("T10").Value = "Geometry OK - no warnings"
+        ws.Range("T10").Interior.Color = RGB(220, 252, 231)
+        ws.Range("T10").Font.Color = RGB(22, 101, 52)
+    Else
+        ws.Range("T10").Value = "WARNING: " & warnText
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+    End If
+End Sub
+
 Public Sub GenerateCrateFromSize()
     Dim ws As Worksheet
-    Dim prodL As Double, prodW As Double, prodH As Double, gap As Double
-    Dim L As Double, W As Double, H As Double
-    Dim wallMat As String, floorMat As String, lidMat As String
-    Dim topDeck As String, botDeck As String
-    Dim stringerProf As String
-    Dim stringerQty As Long
-    Dim stringerQtyIn As Double
-    Dim topQtyIn As Double, botQtyIn As Double
-    Dim silent As Boolean
-    Dim ans As VbMsgBoxResult
-    Dim t As Double
-    Dim topFace As Double, botFace As Double
-    Dim topQty As Long, botQty As Long
-    Dim palletOnly As Boolean
-    Dim panelRow As Long
-    Dim modeMsg As String
-    Dim lumberRow As Long
-    Dim hasFloorSheet As Boolean
-    Dim hasWalls As Boolean, hasLid As Boolean
-    Dim hasTopDeck As Boolean
-    Dim hasBotDeck As Boolean
-    Dim postInset As Double
-    Dim railCut As Double, stileCut As Double
-    Dim sideDiagCut As Double, endDiagCut As Double
-    Dim styleName As String
-    Dim needDiags As Boolean
+    Dim g As CrateGeom
+    Dim prodL As Double, prodW As Double, prodH As Double, gap As Double, t As Double
+    Dim stringerQtyIn As Double, topQtyIn As Double, botQtyIn As Double
+    Dim silent As Boolean, ans As VbMsgBoxResult
+    Dim modeMsg As String, styleName As String, reorientMsg As String, warnText As String
+    Dim lumberRow As Long, panelRow As Long
+    Dim layDown As Boolean
 
-    needDiags = False
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
@@ -365,131 +381,111 @@ Public Sub GenerateCrateFromSize()
     gap = Val(ws.Range("M3").Value & "")
     If gap < 0 Then gap = 0
 
-    wallMat = Trim$(CStr(ws.Range("N4").Value & ""))
-    floorMat = Trim$(CStr(ws.Range("K7").Value & ""))
-    lidMat = Trim$(CStr(ws.Range("N5").Value & ""))
-    topDeck = Trim$(CStr(ws.Range("K5").Value & ""))
-    botDeck = Trim$(CStr(ws.Range("K6").Value & ""))
+    g.wallMat = NormNone(Trim$(CStr(ws.Range("N4").Value & "")))
+    g.lidMat = NormNone(Trim$(CStr(ws.Range("N5").Value & "")))
+    g.floorMat = NormNone(Trim$(CStr(ws.Range("K7").Value & "")))
+    If Len(Trim$(CStr(ws.Range("N4").Value & ""))) = 0 Then g.wallMat = "Plywood 3/4"
+    If Len(Trim$(CStr(ws.Range("N5").Value & ""))) = 0 Then g.lidMat = "Plywood 1/2"
+    g.topDeck = NormDeck(Trim$(CStr(ws.Range("K5").Value & "")), "2x6")
+    g.botDeck = NormDeck(Trim$(CStr(ws.Range("K6").Value & "")), "(none)")
     topQtyIn = Val(ws.Range("M5").Value & "")
     botQtyIn = Val(ws.Range("M6").Value & "")
-    stringerProf = Trim$(CStr(ws.Range("K4").Value & ""))
+    If topQtyIn >= 1 Then g.topQtyIn = CLng(Int(topQtyIn + 0.0000001))
+    If botQtyIn >= 1 Then g.botQtyIn = CLng(Int(botQtyIn + 0.0000001))
+
+    g.stringerProf = Trim$(CStr(ws.Range("K4").Value & ""))
+    If Len(g.stringerProf) = 0 Then g.stringerProf = "4x4"
+    g.stringerProf = Replace(Replace(LCase$(g.stringerProf), " ", ""), ChrW(215), "x")
+    If g.stringerProf <> "4x4" And g.stringerProf <> "2x6" And g.stringerProf <> "2x4" And g.stringerProf <> "4x6" Then g.stringerProf = "4x4"
     stringerQtyIn = Val(ws.Range("M4").Value & "")
-    If Len(stringerProf) = 0 Then stringerProf = "4x4"
-    stringerProf = Replace(Replace(LCase$(stringerProf), " ", ""), ChrW(215), "x")
-    If stringerProf <> "4x4" And stringerProf <> "2x6" And stringerProf <> "2x4" And stringerProf <> "4x6" Then stringerProf = "4x4"
-    If stringerQtyIn >= 2 Then
-        stringerQty = CLng(Int(stringerQtyIn + 0.0000001))
-    Else
-        stringerQty = 2
+    If stringerQtyIn >= 2 Then g.stringerQty = CLng(Int(stringerQtyIn + 0.0000001)) Else g.stringerQty = 2
+
+    g.maxHdrSp = 0
+    If IsNumeric(ws.Range("K10").Value) And Len(CStr(ws.Range("K10").Value & "")) > 0 Then
+        If CDbl(ws.Range("K10").Value) > 0 Then g.maxHdrSp = CDbl(ws.Range("K10").Value)
     End If
-
-
-    If Len(wallMat) = 0 Then wallMat = "Plywood 3/4"
-    If Len(lidMat) = 0 Then lidMat = "Plywood 1/2"
-    If Len(topDeck) = 0 Then topDeck = "2x6"
-
-    floorMat = NormNone(floorMat)
-    wallMat = NormNone(wallMat)
-    lidMat = NormNone(lidMat)
-    topDeck = NormDeck(topDeck, "2x6")
-    botDeck = NormDeck(botDeck, "(none)")
-
-    hasFloorSheet = (Len(floorMat) > 0)
-    hasWalls = (Len(wallMat) > 0)
-    hasLid = (Len(lidMat) > 0)
-    hasTopDeck = (Len(topDeck) > 0)
-    hasBotDeck = (Len(botDeck) > 0)
-
-    topFace = DeckFace(topDeck)
-    botFace = DeckFace(botDeck)
+    layDown = IsYesCell(ws.Range("M10").Value)
+    If IsNumeric(ws.Range("K11").Value) And Len(CStr(ws.Range("K11").Value & "")) > 0 Then
+        g.topGap = Application.Max(0, CDbl(ws.Range("K11").Value))
+    Else
+        g.topGap = gap
+    End If
+    g.botGap = Application.Max(0, Val(ws.Range("M11").Value & ""))
 
     silent = (Not Application.UserControl)
     If UCase$(Trim$(CStr(ws.Range("AI2").Value & ""))) = "SILENT" Then silent = True
 
-    palletOnly = (prodH <= 0)
+    g.palletOnly = (prodH <= 0)
 
     If prodL <= 0 Or prodW <= 0 Then
         If Not silent Then MsgBox "Enter Length (K2) and Width (M2). Height 0 = pallet only.", vbExclamation, "Generate"
         On Error Resume Next
-        ws.Unprotect Password:=""
         ws.Range("B13:F42").ClearContents
         ws.Range(ws.Cells(13, 15), ws.Cells(42, 17)).ClearContents
         ws.Range(ws.Cells(13, 18), ws.Cells(42, 20)).ClearContents
-    ws.Range("AJ13:AN40").ClearContents
+        ws.Range("AJ13:AN40").ClearContents
+        ws.Range("P10:S11").ClearContents
+        ws.Range("T10").ClearContents
         ClearSWExport
-
         On Error GoTo 0
         ProtectDesignerSheet ws
         Exit Sub
     End If
 
-    L = prodL + 2 * gap
-    W = prodW + 2 * gap
-    If palletOnly Then
-        H = 0
-    Else
-        H = prodH + 2 * gap
-    End If
-
-    If W > L Then t = L: L = W: W = t
-    If Not palletOnly Then
-        If H > L Then t = L: L = H: H = t
-        If H > W Then t = W: W = H: H = t
-    End If
-
-    If hasTopDeck Then
-        If topQtyIn >= 1 Then
-            topQty = CLng(Int(topQtyIn + 0.0000001))
-        Else
-            ' Boards run across stringers (cut = W); space them along length
-            topQty = Application.Max(2, Int(L / topFace + 0.0000001))
+    ' Orientation: keep L/W/H as entered (H up) unless lay-down is allowed.
+    reorientMsg = ""
+    If layDown And Not g.palletOnly Then
+        If prodL < prodH And prodL <= prodW Then
+            reorientMsg = Dims3(prodL, prodW, prodH)
+            t = prodL: prodL = prodH: prodH = t
+        ElseIf prodW < prodH Then
+            reorientMsg = Dims3(prodL, prodW, prodH)
+            t = prodW: prodW = prodH: prodH = t
         End If
-    Else
-        topQty = 0
+        If Len(reorientMsg) > 0 Then reorientMsg = reorientMsg & " reoriented to " & Dims3(prodL, prodW, prodH) & " - part lies on side"
     End If
-    If hasBotDeck Then
-        If botQtyIn >= 1 Then
-            botQty = CLng(Int(botQtyIn + 0.0000001))
-        Else
-            botQty = Application.Max(3, Int(L / botFace + 0.0000001))
-        End If
-    Else
-        botQty = 0
-    End If
+    g.prodL = prodL: g.prodW = prodW: g.prodH = prodH: g.gap = gap
 
+    g.hasWalls = (Len(g.wallMat) > 0)
+    g.hasLid = (Len(g.lidMat) > 0)
+    g.hasFloor = (Len(g.floorMat) > 0)
+    ComputeCrateGeom g
 
-    If palletOnly Then
+    warnText = reorientMsg
+    If Len(g.warn) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & g.warn
+
+    If g.palletOnly Then
         styleName = "STRINGER PALLET"
         modeMsg = styleName & vbCrLf & _
-                  "Footprint " & Format(L, "0.##") & " x " & Format(W, "0.##") & vbCrLf & _
-                  "Stringers: " & stringerQty & " x " & stringerProf & " along length" & vbCrLf & _
-                  "Top deck: " & IIf(hasTopDeck, topDeck & " x" & topQty & " across stringers (cut " & Format(W, "0.##") & ")", "(none)") & vbCrLf & _
-                  "Bottom deck: " & IIf(hasBotDeck, botDeck & " x" & botQty & " across stringers", "(none) — skid-style") & vbCrLf & _
-                  "Floor sheet: " & IIf(hasFloorSheet, floorMat, "(none)")
+                  "Footprint " & NumTxt(g.Lo) & " x " & NumTxt(g.Wo) & " (product + 2 x gap)" & vbCrLf & _
+                  "Stringers: " & g.stringerQty & " x " & g.stringerProf & " along the long side" & vbCrLf & _
+                  "Top deck: " & IIf(Len(g.topDeck) > 0, g.topDeck & " x" & g.topQty & " across stringers (cut " & NumTxt(g.B) & ")", "(none)") & vbCrLf & _
+                  "Bottom deck: " & IIf(Len(g.botDeck) > 0, g.botDeck & " x" & g.botQty & " across stringers", "(none) - skid-style") & vbCrLf & _
+                  "Floor sheet: " & IIf(g.hasFloor, g.floorMat, "(none)")
     Else
-        needDiags = Not hasWalls
-        If hasWalls And hasLid Then
+        If g.hasWalls And g.hasLid Then
             styleName = "SHEATHED / COVERED CRATE"
-        ElseIf hasWalls Then
+        ElseIf g.hasWalls Then
             styleName = "SHEATHED-SIDE CRATE"
-        ElseIf hasLid Then
+        ElseIf g.hasLid Then
             styleName = "OPEN CRATE WITH LID"
         Else
             styleName = "OPEN CRATE"
         End If
         modeMsg = styleName & vbCrLf & _
-                  "Clear " & Format(L, "0.##") & "x" & Format(W, "0.##") & "x" & Format(H, "0.##") & vbCrLf & _
-                  "Stringers: " & stringerQty & " x " & stringerProf & vbCrLf & _
-                  "Top deck: " & IIf(hasTopDeck, topDeck & " x" & topQty & " across (cut W)", "(none)") & vbCrLf & _
-                  "Bottom deck: " & IIf(hasBotDeck, botDeck & " x" & botQty & " across (cut W)", "(none)") & vbCrLf & _
-                  "Walls: " & IIf(hasWalls, wallMat & " (racking from sheathing — no lumber diagonals)", "(none) — lumber diagonals") & vbCrLf & _
-                  "Lid: " & IIf(hasLid, lidMat, "(none)") & vbCrLf & _
-                  "Floor sheet: " & IIf(hasFloorSheet, floorMat, "(none)")
+                  "Product " & Dims3(g.prodL, g.prodW, g.prodH) & vbCrLf & _
+                  "Clear inside " & Dims3(g.cL, g.cW, g.cH) & vbCrLf & _
+                  "Outside " & Dims3(g.Lo, g.Wo, g.Ho) & vbCrLf & _
+                  "Skids: " & g.stringerQty & " x " & g.stringerProf & ", floor headers: " & g.nHdr & " across the short side" & vbCrLf & _
+                  "Top deck: " & IIf(Len(g.topDeck) > 0, g.topDeck & " x" & g.topQty & " along the long side", "(none)") & vbCrLf & _
+                  "Walls: " & IIf(g.hasWalls, g.wallMat, "(none) - lumber diagonals") & vbCrLf & _
+                  "Lid: " & IIf(g.hasLid, g.lidMat & " on " & g.nLid & " lid headers", "(none)") & vbCrLf & _
+                  "Floor sheet: " & IIf(g.hasFloor, g.floorMat, "(none)")
     End If
+    If Len(warnText) > 0 Then modeMsg = modeMsg & vbCrLf & vbCrLf & "WARNING: " & Replace(warnText, " | ", vbCrLf & "WARNING: ")
 
     If Not silent Then
-        ans = MsgBox(modeMsg & vbCrLf & vbCrLf & "Replace current lumber + panel BOM?", _
-                     vbOKCancel + vbQuestion, "Generate")
+        ans = MsgBox(modeMsg & vbCrLf & vbCrLf & "Replace current lumber + panel BOM?", vbOKCancel + vbQuestion, "Generate")
         If ans <> vbOK Then
             ProtectDesignerSheet ws
             Exit Sub
@@ -504,95 +500,49 @@ Public Sub GenerateCrateFromSize()
     ws.Range(ws.Cells(13, 18), ws.Cells(42, 20)).ClearContents
 
     lumberRow = 13
-    ws.Range("B" & lumberRow).Value = "Stringer " & stringerProf
-    ws.Range("C" & lumberRow).Value = stringerProf
-    ws.Range("D" & lumberRow).Value = L
-    ws.Range("E" & lumberRow).Value = stringerQty
-    lumberRow = lumberRow + 1
-
-    If hasTopDeck Then
-        ws.Range("B" & lumberRow).Value = "Top deck board " & topDeck
-        ws.Range("C" & lumberRow).Value = topDeck
-        ws.Range("D" & lumberRow).Value = W
-        ws.Range("E" & lumberRow).Value = topQty
-        lumberRow = lumberRow + 1
-    End If
-
-    If hasBotDeck Then
-        ws.Range("B" & lumberRow).Value = "Bottom deck board " & botDeck
-        ws.Range("C" & lumberRow).Value = botDeck
-        ws.Range("D" & lumberRow).Value = W
-        ws.Range("E" & lumberRow).Value = botQty
-        lumberRow = lumberRow + 1
-    End If
-
-    If Not palletOnly Then
-        postInset = 1.5
-        railCut = L - 2# * postInset
-        stileCut = W - 2# * postInset
-        If railCut < 1 Then railCut = L
-        If stileCut < 1 Then stileCut = W
-        sideDiagCut = Round(Sqr(railCut ^ 2 + H ^ 2), 2)
-        endDiagCut = Round(Sqr(stileCut ^ 2 + H ^ 2), 2)
-
-        ws.Range("B" & lumberRow).Value = "Bottom header " & stringerProf: ws.Range("C" & lumberRow).Value = stringerProf: ws.Range("D" & lumberRow).Value = W: ws.Range("E" & lumberRow).Value = 2
-        lumberRow = lumberRow + 1
-        ws.Range("B" & lumberRow).Value = "Bottom rail 2x4": ws.Range("C" & lumberRow).Value = "2x4": ws.Range("D" & lumberRow).Value = railCut: ws.Range("E" & lumberRow).Value = 2
-        lumberRow = lumberRow + 1
-        ws.Range("B" & lumberRow).Value = "Bottom stile 2x4": ws.Range("C" & lumberRow).Value = "2x4": ws.Range("D" & lumberRow).Value = stileCut: ws.Range("E" & lumberRow).Value = 2
-        lumberRow = lumberRow + 1
-        ws.Range("B" & lumberRow).Value = "Top rail 2x4": ws.Range("C" & lumberRow).Value = "2x4": ws.Range("D" & lumberRow).Value = railCut: ws.Range("E" & lumberRow).Value = 2
-        lumberRow = lumberRow + 1
-        ws.Range("B" & lumberRow).Value = "Top stile 2x4": ws.Range("C" & lumberRow).Value = "2x4": ws.Range("D" & lumberRow).Value = stileCut: ws.Range("E" & lumberRow).Value = 2
-        lumberRow = lumberRow + 1
-        ws.Range("B" & lumberRow).Value = "Corner post 2x4": ws.Range("C" & lumberRow).Value = "2x4": ws.Range("D" & lumberRow).Value = H: ws.Range("E" & lumberRow).Value = 4
-        lumberRow = lumberRow + 1
-        If needDiags Then
-            ws.Range("B" & lumberRow).Value = "Side diagonal 2x4": ws.Range("C" & lumberRow).Value = "2x4": ws.Range("D" & lumberRow).Value = sideDiagCut: ws.Range("E" & lumberRow).Value = 2
-            lumberRow = lumberRow + 1
-            ws.Range("B" & lumberRow).Value = "End diagonal 2x4": ws.Range("C" & lumberRow).Value = "2x4": ws.Range("D" & lumberRow).Value = endDiagCut: ws.Range("E" & lumberRow).Value = 2
-            lumberRow = lumberRow + 1
-        End If
-        ws.Range("B" & lumberRow).Value = "Side cleat 1x4": ws.Range("C" & lumberRow).Value = "1x4": ws.Range("D" & lumberRow).Value = H: ws.Range("E" & lumberRow).Value = 4
-        lumberRow = lumberRow + 1
-        ws.Range("B" & lumberRow).Value = "End cleat 1x4": ws.Range("C" & lumberRow).Value = "1x4": ws.Range("D" & lumberRow).Value = W: ws.Range("E" & lumberRow).Value = 4
-        lumberRow = lumberRow + 1
-        ws.Range("B" & lumberRow).Value = "Lid brace 2x3": ws.Range("C" & lumberRow).Value = "2x3": ws.Range("D" & lumberRow).Value = W: ws.Range("E" & lumberRow).Value = 2
-
-        panelRow = 13
-        If hasWalls Then
-            ws.Cells(panelRow, 15).Value = "Left side wall": ws.Cells(panelRow, 16).Value = wallMat: ws.Cells(panelRow, 17).Value = L: ws.Cells(panelRow, 18).Value = H: ws.Cells(panelRow, 19).Value = 1
-            panelRow = panelRow + 1
-            ws.Cells(panelRow, 15).Value = "Right side wall": ws.Cells(panelRow, 16).Value = wallMat: ws.Cells(panelRow, 17).Value = L: ws.Cells(panelRow, 18).Value = H: ws.Cells(panelRow, 19).Value = 1
-            panelRow = panelRow + 1
-            ws.Cells(panelRow, 15).Value = "Front wall": ws.Cells(panelRow, 16).Value = wallMat: ws.Cells(panelRow, 17).Value = W: ws.Cells(panelRow, 18).Value = H: ws.Cells(panelRow, 19).Value = 1
-            panelRow = panelRow + 1
-            ws.Cells(panelRow, 15).Value = "Back wall": ws.Cells(panelRow, 16).Value = wallMat: ws.Cells(panelRow, 17).Value = W: ws.Cells(panelRow, 18).Value = H: ws.Cells(panelRow, 19).Value = 1
-            panelRow = panelRow + 1
-        End If
-        If hasLid Then
-            ws.Cells(panelRow, 15).Value = "Lid panel": ws.Cells(panelRow, 16).Value = lidMat: ws.Cells(panelRow, 17).Value = L: ws.Cells(panelRow, 18).Value = W: ws.Cells(panelRow, 19).Value = 1
-            panelRow = panelRow + 1
-        End If
-        If hasFloorSheet Then
-            ws.Cells(panelRow, 15).Value = "Floor panel": ws.Cells(panelRow, 16).Value = floorMat: ws.Cells(panelRow, 17).Value = L: ws.Cells(panelRow, 18).Value = W: ws.Cells(panelRow, 19).Value = 1
-        End If
+    PutLumber ws, lumberRow, "Stringer " & g.stringerProf, g.stringerProf, g.A, g.stringerQty
+    If g.palletOnly Then
+        PutLumber ws, lumberRow, "Top deck board " & g.topDeck, g.topDeck, g.B, g.topQty
     Else
-        ' Pallet: optional panel top deck only if floor sheet selected
-        If hasFloorSheet Then
-            ws.Cells(13, 15).Value = "Top deck panel"
-            ws.Cells(13, 16).Value = floorMat
-            ws.Cells(13, 17).Value = L
-            ws.Cells(13, 18).Value = W
-            ws.Cells(13, 19).Value = 1
-        End If
+        PutLumber ws, lumberRow, "Top deck board " & g.topDeck, g.topDeck, g.A, g.topQty
     End If
+    PutLumber ws, lumberRow, "Bottom deck board " & g.botDeck, g.botDeck, g.B, g.botQty
+
+    panelRow = 13
+    If Not g.palletOnly Then
+        PutLumber ws, lumberRow, "Floor header " & g.stringerProf, g.stringerProf, g.B, g.nHdr
+        PutLumber ws, lumberRow, "Bottom rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
+        PutLumber ws, lumberRow, "Bottom stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
+        PutLumber ws, lumberRow, "Top rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
+        PutLumber ws, lumberRow, "Top stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
+        PutLumber ws, lumberRow, "Corner post " & FRAME_PROF, FRAME_PROF, g.postCut, 4
+        If g.frameOk Then
+            If Not g.hasWalls Then
+                PutLumber ws, lumberRow, "Side diagonal " & FRAME_PROF, FRAME_PROF, g.sideDiagCut, 2
+                PutLumber ws, lumberRow, "End diagonal " & FRAME_PROF, FRAME_PROF, g.endDiagCut, 2
+            Else
+                PutLumber ws, lumberRow, "Side cleat " & CLEAT_PROF, CLEAT_PROF, g.sideCleatCut, 4
+                PutLumber ws, lumberRow, "End cleat " & CLEAT_PROF, CLEAT_PROF, g.endCleatCut, 4
+            End If
+        End If
+        If g.hasLid Then PutLumber ws, lumberRow, "Lid header " & LID_HDR_PROF, LID_HDR_PROF, g.lidHdrCut, g.nLid
+
+        If g.hasWalls Then
+            PutPanel ws, panelRow, "Side wall", g.wallMat, g.Lo, g.Hf, 2
+            PutPanel ws, panelRow, "End wall", g.wallMat, g.Wo - 2# * g.s, g.Hf, 2
+        End If
+        If g.hasLid Then PutPanel ws, panelRow, "Lid panel", g.lidMat, g.Lo, g.Wo, 1
+        If g.hasFloor Then PutPanel ws, panelRow, "Floor panel", g.floorMat, g.Lo, g.Wo, 1
+    Else
+        If g.hasFloor Then PutPanel ws, panelRow, "Top deck panel", g.floorMat, g.Lo, g.Wo, 1
+    End If
+
+    WriteGeometryOutputs ws, g, warnText
 
     gNestRefreshing = False
     Application.EnableEvents = True
     Application.Calculate
-    WriteSWExportPlacement L, W, H, palletOnly, stringerProf, stringerQty, topDeck, topQty, botDeck, botQty, _
-        hasWalls, hasLid, hasFloorSheet, wallMat, lidMat, floorMat
+    WriteSWExportPlacement g
 
     RefreshPanelNest
     ShowViewBoth
@@ -601,10 +551,10 @@ Public Sub GenerateCrateFromSize()
     On Error GoTo 0
 
     If Not silent Then
-        If palletOnly Then
-            MsgBox "Pallet generated." & vbCrLf & modeMsg, vbInformation, "Generate Pallet"
+        If g.palletOnly Then
+            MsgBox "Pallet generated." & vbCrLf & modeMsg, IIf(Len(warnText) > 0, vbExclamation, vbInformation), "Generate Pallet"
         Else
-            MsgBox "Crate generated." & vbCrLf & modeMsg, vbInformation, "Generate Crate"
+            MsgBox "Crate generated." & vbCrLf & modeMsg, IIf(Len(warnText) > 0, vbExclamation, vbInformation), "Generate Crate"
         End If
     End If
     UpdatePalletModeUI ws
@@ -714,6 +664,8 @@ Public Sub UpdatePalletModeUI(Optional ByVal ws As Worksheet)
     ws.Range("K2:K7").Locked = False
     ws.Range("M2:M6").Locked = False
     ws.Range("D3").Locked = False
+    ws.Range("K10:K11").Locked = False
+    ws.Range("M10:M11").Locked = False
     ws.Range("M7").Locked = True
     If wasProt Then
         ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
@@ -730,6 +682,8 @@ Public Sub ProtectDesignerSheet(Optional ByVal ws As Worksheet)
     ws.Range("B13:F42").Locked = False
     ws.Range("O13:T42").Locked = False
     ws.Range("D3").Locked = False
+    ws.Range("K10:K11").Locked = False
+    ws.Range("M10:M11").Locked = False
     ws.Range("M7").Locked = True
     If Val(ws.Range("K3").Value & "") > 0 Then
         ws.Range("N4:N5").Locked = False
