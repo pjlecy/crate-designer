@@ -1,41 +1,40 @@
-MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis
-STR-001,Stringer,4x4,1,0,1.75,1.75,52.5,1.75,1.75,52.5,Stringer 4x4,3.5,3.5,Z
-STR-002,Stringer,4x4,1,0,22.25,1.75,52.5,22.25,1.75,52.5,Stringer 4x4,3.5,3.5,Z
-STR-003,Stringer,4x4,1,0,42.75,1.75,52.5,42.75,1.75,52.5,Stringer 4x4,3.5,3.5,Z
-BOT-004,BottomEnd,4x4,1,1.75,0,5.25,1.75,44.5,5.25,44.5,Floor header 4x4,3.5,3.5,Z
-BOT-005,BottomEnd,4x4,1,50.75,0,5.25,50.75,44.5,5.25,44.5,Floor header 4x4,3.5,3.5,Z
-TOP-006,TopDeck,2x6,1,0,2.75,7.75,52.5,2.75,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-TOP-007,TopDeck,2x6,1,0,8.3214,7.75,52.5,8.3214,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-TOP-008,TopDeck,2x6,1,0,13.8929,7.75,52.5,13.8929,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-TOP-009,TopDeck,2x6,1,0,19.4643,7.75,52.5,19.4643,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-TOP-010,TopDeck,2x6,1,0,25.0357,7.75,52.5,25.0357,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-TOP-011,TopDeck,2x6,1,0,30.6071,7.75,52.5,30.6071,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-TOP-012,TopDeck,2x6,1,0,36.1786,7.75,52.5,36.1786,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-TOP-013,TopDeck,2x6,1,0,41.75,7.75,52.5,41.75,7.75,52.5,Top deck board 2x6,5.5,1.5,Z
-BOT-014,BottomRail,2x4,1,2.25,1.5,10.25,50.25,1.5,10.25,48,Bottom rail 2x4,3.5,1.5,Y
-BOT-015,BottomRail,2x4,1,2.25,43,10.25,50.25,43,10.25,48,Bottom rail 2x4,3.5,1.5,Y
-BOT-016,BottomStile,2x4,1,1.5,4.25,10.25,1.5,40.25,10.25,36,Bottom stile 2x4,3.5,1.5,X
-BOT-017,BottomStile,2x4,1,51,4.25,10.25,51,40.25,10.25,36,Bottom stile 2x4,3.5,1.5,X
-COR-018,CornerPost,2x4,1,1.5,2.5,8.5,1.5,2.5,47,38.5,Corner post 2x4,3.5,1.5,X
-COR-019,CornerPost,2x4,1,1.5,42,8.5,1.5,42,47,38.5,Corner post 2x4,3.5,1.5,X
-COR-020,CornerPost,2x4,1,51,2.5,8.5,51,2.5,47,38.5,Corner post 2x4,3.5,1.5,X
-COR-021,CornerPost,2x4,1,51,42,8.5,51,42,47,38.5,Corner post 2x4,3.5,1.5,X
-TOP-022,TopRail,2x4,1,2.25,1.5,45.25,50.25,1.5,45.25,48,Top rail 2x4,3.5,1.5,Y
-TOP-023,TopRail,2x4,1,2.25,43,45.25,50.25,43,45.25,48,Top rail 2x4,3.5,1.5,Y
-TOP-024,TopStile,2x4,1,1.5,4.25,45.25,1.5,40.25,45.25,36,Top stile 2x4,3.5,1.5,X
-TOP-025,TopStile,2x4,1,51,4.25,45.25,51,40.25,45.25,36,Top stile 2x4,3.5,1.5,X
-SID-026,SideCleat,1x4,1,17.5,1.125,12,17.5,1.125,43.5,31.5,Side cleat 1x4,3.5,0.75,Y
-SID-027,SideCleat,1x4,1,17.5,43.375,12,17.5,43.375,43.5,31.5,Side cleat 1x4,3.5,0.75,Y
-SID-028,SideCleat,1x4,1,35,1.125,12,35,1.125,43.5,31.5,Side cleat 1x4,3.5,0.75,Y
-SID-029,SideCleat,1x4,1,35,43.375,12,35,43.375,43.5,31.5,Side cleat 1x4,3.5,0.75,Y
-END-030,EndCleat,1x4,1,1.125,4.25,21.3333,1.125,40.25,21.3333,36,End cleat 1x4,3.5,0.75,X
-END-031,EndCleat,1x4,1,51.375,4.25,21.3333,51.375,40.25,21.3333,36,End cleat 1x4,3.5,0.75,X
-END-032,EndCleat,1x4,1,1.125,4.25,34.1667,1.125,40.25,34.1667,36,End cleat 1x4,3.5,0.75,X
-END-033,EndCleat,1x4,1,51.375,4.25,34.1667,51.375,40.25,34.1667,36,End cleat 1x4,3.5,0.75,X
-LID-034,LidBrace,2x3,1,18,2.25,45.75,18,42.25,45.75,40,Lid header 2x3,2.5,1.5,X
-LID-035,LidBrace,2x3,1,34.5,2.25,45.75,34.5,42.25,45.75,40,Lid header 2x3,2.5,1.5,X
-PAN-036,PanelWall,plywood3/4,1,0,0.375,8.5,52.5,0.375,47,65.1038,Side wall Plywood 3/4,38.5,0.75,Y
-PAN-037,PanelWall,plywood3/4,1,0,44.125,8.5,52.5,44.125,47,65.1038,Side wall Plywood 3/4,38.5,0.75,Y
-PAN-038,PanelWall,plywood3/4,1,0.375,0.75,8.5,0.375,43.75,47,57.717,End wall Plywood 3/4,38.5,0.75,X
-PAN-039,PanelWall,plywood3/4,1,52.125,0.75,8.5,52.125,43.75,47,57.717,End wall Plywood 3/4,38.5,0.75,X
-PAN-040,PanelLid,plywood1/2,1,0,0,47.25,52.5,44.5,47.25,68.8222,Lid panel Plywood 1/2,44.5,0.5,Z
+MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis,SpliceID
+STR-001,Stringer,4x4,1,0.75,2.5,1.75,51.75,2.5,1.75,51,Stringer 4x4,3.5,3.5,Z,
+STR-002,Stringer,4x4,1,0.75,22.25,1.75,51.75,22.25,1.75,51,Stringer 4x4,3.5,3.5,Z,
+STR-003,Stringer,4x4,1,0.75,42,1.75,51.75,42,1.75,51,Stringer 4x4,3.5,3.5,Z,
+BOT-004,BottomEnd,4x4,1,2.5,0.75,5.25,2.5,43.75,5.25,43,Floor header 4x4,3.5,3.5,Z,
+BOT-005,BottomEnd,4x4,1,50,0.75,5.25,50,43.75,5.25,43,Floor header 4x4,3.5,3.5,Z,
+TOP-006,TopDeck,2x6,1,0.75,3.5,7.75,51.75,3.5,7.75,51,Top deck board 2x6,5.5,1.5,Z,
+TOP-007,TopDeck,2x6,1,0.75,9.75,7.75,51.75,9.75,7.75,51,Top deck board 2x6,5.5,1.5,Z,
+TOP-008,TopDeck,2x6,1,0.75,16,7.75,51.75,16,7.75,51,Top deck board 2x6,5.5,1.5,Z,
+TOP-009,TopDeck,2x6,1,0.75,22.25,7.75,51.75,22.25,7.75,51,Top deck board 2x6,5.5,1.5,Z,
+TOP-010,TopDeck,2x6,1,0.75,28.5,7.75,51.75,28.5,7.75,51,Top deck board 2x6,5.5,1.5,Z,
+TOP-011,TopDeck,2x6,1,0.75,34.75,7.75,51.75,34.75,7.75,51,Top deck board 2x6,5.5,1.5,Z,
+TOP-012,TopDeck,2x6,1,0.75,41,7.75,51.75,41,7.75,51,Top deck board 2x6,5.5,1.5,Z,
+BOT-013,BottomRail,2x4,1,2.25,1.5,10.25,50.25,1.5,10.25,48,Bottom rail 2x4,3.5,1.5,Y,
+BOT-014,BottomRail,2x4,1,2.25,43,10.25,50.25,43,10.25,48,Bottom rail 2x4,3.5,1.5,Y,
+BOT-015,BottomStile,2x4,1,1.5,4.25,10.25,1.5,40.25,10.25,36,Bottom stile 2x4,3.5,1.5,X,
+BOT-016,BottomStile,2x4,1,51,4.25,10.25,51,40.25,10.25,36,Bottom stile 2x4,3.5,1.5,X,
+COR-017,CornerPost,2x4,1,1.5,2.5,8.5,1.5,2.5,47,38.5,Corner post 2x4,3.5,1.5,X,
+COR-018,CornerPost,2x4,1,1.5,42,8.5,1.5,42,47,38.5,Corner post 2x4,3.5,1.5,X,
+COR-019,CornerPost,2x4,1,51,2.5,8.5,51,2.5,47,38.5,Corner post 2x4,3.5,1.5,X,
+COR-020,CornerPost,2x4,1,51,42,8.5,51,42,47,38.5,Corner post 2x4,3.5,1.5,X,
+TOP-021,TopRail,2x4,1,2.25,1.5,45.25,50.25,1.5,45.25,48,Top rail 2x4,3.5,1.5,Y,
+TOP-022,TopRail,2x4,1,2.25,43,45.25,50.25,43,45.25,48,Top rail 2x4,3.5,1.5,Y,
+TOP-023,TopStile,2x4,1,1.5,4.25,45.25,1.5,40.25,45.25,36,Top stile 2x4,3.5,1.5,X,
+TOP-024,TopStile,2x4,1,51,4.25,45.25,51,40.25,45.25,36,Top stile 2x4,3.5,1.5,X,
+SID-025,SideCleat,1x4,1,17.5,1.125,12,17.5,1.125,43.5,31.5,Side cleat 1x4,3.5,0.75,Y,
+SID-026,SideCleat,1x4,1,17.5,43.375,12,17.5,43.375,43.5,31.5,Side cleat 1x4,3.5,0.75,Y,
+SID-027,SideCleat,1x4,1,35,1.125,12,35,1.125,43.5,31.5,Side cleat 1x4,3.5,0.75,Y,
+SID-028,SideCleat,1x4,1,35,43.375,12,35,43.375,43.5,31.5,Side cleat 1x4,3.5,0.75,Y,
+END-029,EndCleat,1x4,1,1.125,4.25,21.3333,1.125,40.25,21.3333,36,End cleat 1x4,3.5,0.75,X,
+END-030,EndCleat,1x4,1,51.375,4.25,21.3333,51.375,40.25,21.3333,36,End cleat 1x4,3.5,0.75,X,
+END-031,EndCleat,1x4,1,1.125,4.25,34.1667,1.125,40.25,34.1667,36,End cleat 1x4,3.5,0.75,X,
+END-032,EndCleat,1x4,1,51.375,4.25,34.1667,51.375,40.25,34.1667,36,End cleat 1x4,3.5,0.75,X,
+LID-033,LidBrace,2x3,1,18,2.25,45.75,18,42.25,45.75,40,Lid header 2x3,2.5,1.5,X,
+LID-034,LidBrace,2x3,1,34.5,2.25,45.75,34.5,42.25,45.75,40,Lid header 2x3,2.5,1.5,X,
+PAN-035,PanelWall,plywood3/4,1,0,0.375,3.5,52.5,0.375,47,68.1799,Side wall Plywood 3/4,43.5,0.75,Y,
+PAN-036,PanelWall,plywood3/4,1,0,44.125,3.5,52.5,44.125,47,68.1799,Side wall Plywood 3/4,43.5,0.75,Y,
+PAN-037,PanelWall,plywood3/4,1,0.375,0.75,3.5,0.375,43.75,47,61.1658,End wall Plywood 3/4,43.5,0.75,X,
+PAN-038,PanelWall,plywood3/4,1,52.125,0.75,3.5,52.125,43.75,47,61.1658,End wall Plywood 3/4,43.5,0.75,X,
+PAN-039,PanelLid,plywood1/2,1,0,0,47.25,52.5,44.5,47.25,68.8222,Lid panel Plywood 1/2,44.5,0.5,Z,

@@ -4,7 +4,9 @@ Rules enforced here:
 - A timestamped backup is written before a workbook is opened for editing.
 - The workbook is saved only when the caller's block finishes without error;
   on any exception it is closed with SaveChanges=False.
-- HKCU AccessVBOM / VBAWarnings are read first and restored in ``finally``.
+- HKCU AccessVBOM / VBAWarnings are never written. Scripts that need the VBA project
+  (``need_vbom``) only check that AccessVBOM is already 1 and stop otherwise; the values
+  are snapshotted and compared again at the end so any outside change is reported.
 - RevR is refused as an edit target.
 """
 from __future__ import annotations
@@ -33,28 +35,20 @@ def _read_reg(path: str, name: str):
         return _MISSING
 
 
-def _write_reg(path: str, name: str, value) -> None:
-    try:
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as k:
-            if value is _MISSING:
-                try:
-                    winreg.DeleteValue(k, name)
-                except OSError:
-                    pass
-            else:
-                winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, int(value))
-    except OSError:
-        pass
-
-
 def snapshot_security() -> dict:
     return {(p, n): _read_reg(p, n) for p in SEC_KEYS for n in ("AccessVBOM", "VBAWarnings")}
 
 
-def restore_security(snap: dict) -> None:
-    for (p, n), v in snap.items():
-        if _read_reg(p, n) != v:
-            _write_reg(p, n, v)
+def check_security_unchanged(snap: dict) -> None:
+    changed = [f"{p}\\{n}" for (p, n), v in snap.items() if _read_reg(p, n) != v]
+    if changed:
+        print("WARNING: Excel security values changed during the run (not by this script): " + ", ".join(changed))
+
+
+def require_vbom() -> None:
+    if _read_reg(SEC_KEYS[0], "AccessVBOM") != 1:
+        raise SystemExit("Trust access to the VBA project object model is off (AccessVBOM is not 1). "
+                         "This script does not change it; turn it on in Excel's Trust Center first.")
 
 
 def backup(path: Path, tag: str = "bak") -> Path:
@@ -82,8 +76,7 @@ def excel_app(need_vbom: bool = False, visible: bool = False):
     xl = None
     try:
         if need_vbom:
-            for p in SEC_KEYS[:1]:
-                _write_reg(p, "AccessVBOM", 1)
+            require_vbom()
         xl = win32.DispatchEx("Excel.Application")
         xl.Visible = visible
         xl.DisplayAlerts = False
@@ -102,7 +95,7 @@ def excel_app(need_vbom: bool = False, visible: bool = False):
         except Exception:
             pass
         xl = None
-        restore_security(snap)
+        check_security_unchanged(snap)
         pythoncom.CoUninitialize()
 
 

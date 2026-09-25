@@ -56,7 +56,7 @@ Public Sub ClearPanelCutList(ByVal cutWs As Worksheet)
 End Sub
 
 Private Sub WritePanelCutListHeader(ByVal cutWs As Worksheet)
-    cutWs.Cells(1, CutListCol).Value = "Panel Cut List " & ChrW(8212) & " Rev O (sheets)"
+    cutWs.Cells(1, CutListCol).Formula = "=""Panel Cut List " & ChrW(8212) & " ""&AppRev&"" (sheets)"""
     cutWs.Cells(2, CutListCol).Value = "Each SHEET is one stock panel. CUT rows are pieces nested on that sheet."
     cutWs.Cells(3, CutListCol).Value = "Kerf (in)"
     cutWs.Cells(3, CutListCol + 1).Formula = "='Designer Calculator'!D3"
