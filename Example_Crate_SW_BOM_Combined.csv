@@ -1,0 +1,18 @@
+Description,ITEM NO.,Profile / Material,LENGTH (in),WIDTH (in),HEIGHT (in),QTY,Type
+Skid 4x4,1,4x4,48,,,2,Lumber
+End skid 4x4,2,4x4,36,,,2,Lumber
+Bottom rail 2x4,3,2x4,48,,,2,Lumber
+Bottom stile 2x4,4,2x4,36,,,2,Lumber
+Top rail 2x4,5,2x4,48,,,2,Lumber
+Top stile 2x4,6,2x4,36,,,2,Lumber
+Corner post 2x4,7,2x4,40,,,4,Lumber
+Side cleat 1x4,8,1x4,40,,,4,Lumber
+End cleat 1x4,9,1x4,36,,,4,Lumber
+Lid brace 2x3,10,2x3,36,,,2,Lumber
+Floor board 1x6,11,1x6,48,,,6,Lumber
+Left side wall,12,Plywood 3/4,,48,40,1,Panel
+Right side wall,13,Plywood 3/4,,48,40,1,Panel
+Front wall,14,Plywood 3/4,,36,40,1,Panel
+Back wall,15,Plywood 3/4,,36,40,1,Panel
+Lid panel,16,Plywood 1/2,,48,36,1,Panel
+Floor panel,17,OSB 23/32,,48,36,1,Panel
