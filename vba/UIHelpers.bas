@@ -461,6 +461,16 @@ Public Function CheckKerfCell(ByVal ws As Worksheet) As Boolean
     If Not IsEmpty(v) And VarType(v) <> vbString And IsNumeric(v) Then
         If CDbl(v) >= 0 And CDbl(v) <= 0.5 Then
             SetNameText "KerfLastGood", CStr(CDbl(v))
+            If Left$(CStr(ws.Range("T10").Value & ""), 18) = "INPUT ERROR: Kerf " Then
+                Application.EnableEvents = False
+                wasProt = ws.ProtectContents
+                ws.Unprotect Password:=""
+                ws.Range("T10").Value = "Kerf " & CStr(CDbl(v)) & " in accepted - press Generate to refresh the warnings"
+                ws.Range("T10").Interior.Color = RGB(220, 252, 231)
+                ws.Range("T10").Font.Color = RGB(22, 101, 52)
+                If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+                Application.EnableEvents = True
+            End If
             CheckKerfCell = True
             Exit Function
         End If

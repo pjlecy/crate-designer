@@ -11,6 +11,7 @@ Exit code 0 = all PASS, 1 = at least one FAIL.
 from __future__ import annotations
 
 import csv
+import hashlib
 import re
 import shutil
 import sys
@@ -182,13 +183,8 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
     L, W, H, gap = vals["K2"], vals["M2"], vals["K3"], vals["M3"] or 0
     top_gap = vals["K11"] if vals["K11"] is not None else gap
     cushion = vals["M11"] or 0
-    m = re.search(r"reoriented to ([\d.]+)x([\d.]+)x([\d.]+)", t10)
-    if "laydown" in expect:
-        c.check("Lay-down reorients the part", bool(m), t10[:120])
-        if m:
-            L, W, H = (float(x) for x in m.groups())
-    else:
-        c.check("Orientation unchanged (no lay-down)", not m, "")
+    entered = (L, W, H)
+    L, W, H = expected_orientation(L, W, H, str(vals.get("M10") or "").lower() == "yes")
 
     rows = read_placement(csv_path) if csv_path.exists() else []
     geo = placement_geometry(rows)
@@ -203,9 +199,13 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
         c.check("Clear opening >= product + 2 x gap (height + top gap + cushion)",
                 None not in got and all(a >= b - TOL for a, b in zip(got, need)),
                 f"clear {g(got)} vs need {g(need)}")
-        if "laydown" not in expect:
-            c.check("Clear opening matches the entered orientation", None not in got and all(abs(a - b) <= TOL for a, b in zip(got, need)),
-                    f"clear {g(got)}")
+        exact = None not in got and all(abs(a - b) <= TOL for a, b in zip(got, need))
+        if "laydown" in expect:
+            c.check("Lay-down reorients the part (expected size computed by the test)", exact and (L, W, H) != entered,
+                    f"entered {g(entered)} -> expect {g((L, W, H))}; clear {g(got)} vs {g(need)}")
+        else:
+            c.check("Orientation unchanged (clear box = entered L x W x H + gaps)", exact and (L, W, H) == entered,
+                    f"clear {g(got)} vs {g(need)}")
         sheet = tuple(num(ws.Range(a).Value) for a in ("Q11", "R11", "S11"))
         c.check("Designer clear box = measured layout", None not in got and all(abs((a or 0) - (b or 0)) <= TOL for a, b in zip(sheet, got)),
                 f"Designer {g(sheet)}")
@@ -236,10 +236,111 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
         lam_checks(c, rows, ov, (row.get("exp_lam") or "").strip())
 
     board_checks(c, wb, ws)
+    kerf_remnant_check(c, wb, vals["D3"] if vals["D3"] is not None else 0.125)
+    exceeds_check(c, wb, ws)
+    hardcoded_checks(c, wb, ws, geo, row)
     panel_checks(c, wb, ws)
     err = error_cells(wb, 10)
     c.check("No #REF / #NAME / #VALUE (or other error) cells", not err, ", ".join(err))
     return c
+
+
+def expected_orientation(L, W, H, lay_down: bool) -> tuple:
+    """Lay-down rule (README): if the part may lie down, its shortest side goes up - L < H and L <= W swaps
+    L and H, else W < H swaps W and H. Pallets (H = 0) never reorient."""
+    if not lay_down or not H or H <= 0:
+        return L, W, H
+    if L < H and L <= W:
+        return H, W, L
+    if W < H:
+        return L, H, W
+    return L, W, H
+
+
+def kerf_remnant_check(c: Case, wb, kerf: float) -> None:
+    """Every Cut List board: remnant = stock - sum(cuts) - kerf x (cuts - 1). The Cut List prints the remnant on
+    the board header and on the board's last cut only; any remnant shown on a cut must match the running value."""
+    cl = wb.Worksheets("Cut List")
+    boards = []
+    for r in cl.Range("A6:H400").Value:
+        if r[0] == "BOARD":
+            boards.append({"id": r[1], "stock": num(r[5]) or 0, "final": num(r[7]), "cuts": [], "rems": []})
+        elif r[0] == "CUT" and boards:
+            boards[-1]["cuts"].append(num(r[4]) or 0)
+            boards[-1]["rems"].append(num(r[7]))
+    bad = []
+    for b in boards:
+        for k in range(1, len(b["cuts"]) + 1):
+            want = b["stock"] - sum(b["cuts"][:k]) - kerf * (k - 1)
+            if b["rems"][k - 1] is not None and abs(b["rems"][k - 1] - want) > 1e-6:
+                bad.append(f"{b['id']} after cut {k}: {b['rems'][k - 1]} vs {want:g}")
+        want = b["stock"] - sum(b["cuts"]) - kerf * (len(b["cuts"]) - 1)
+        if not b["cuts"] or b["final"] is None or abs(b["final"] - want) > 1e-6:
+            bad.append(f"{b['id']} remnant {b['final']} vs {want:g} ({len(b['cuts'])} cut(s))")
+    c.check(f"Cut List remnants = stock - cuts - kerf {kerf:g} x (cuts - 1)", boards and not bad,
+            "; ".join(bad)[:200] or f"{len(boards)} board(s), {sum(len(b['cuts']) for b in boards)} cut(s)")
+
+
+def active_stock(wb) -> dict:
+    out = {}
+    for r in wb.Worksheets("Stock Lumber").Range("A5:C103").Value:
+        if r[0] and str(r[2]).strip().lower() == "yes" and num(r[1]):
+            p = str(r[0]).strip()
+            out[p] = max(out.get(p, 0), num(r[1]))
+    return out
+
+
+def exceeds_check(c: Case, wb, ws) -> None:
+    """BOM lines longer than the longest active stock (or with no stock) are listed as EXCEEDS, none dropped."""
+    stock = active_stock(wb)
+    want = set()
+    for i, r in enumerate(ws.Range("B13:E42").Value, start=1):
+        cut, qty = num(r[2]), num(r[3])
+        if r[1] not in (None, "") and cut and cut > 0 and qty and qty > 0 and cut > stock.get(str(r[1]).strip(), 0):
+            want.add(i)
+    cl = wb.Worksheets("Cut List")
+    got = {int(num(r[5])) for r in cl.Range("A6:H400").Value if r[0] == "EXCEEDS"}
+    h3 = num(cl.Range("H3").Value)
+    c.check("Lines longer than stock listed as EXCEEDS on the Cut List (none dropped)", got == want and h3 == len(want),
+            f"EXCEEDS lines {sorted(got)}, expected {sorted(want)}, H3 {h3}")
+
+
+def hardcoded_checks(c: Case, wb, ws, geo: dict, row: dict) -> None:
+    """Hand-calculated expectations from cases.csv (see the # rows there for the math)."""
+    eb = (row.get("exp_boards") or "").strip()
+    if eb:
+        got = fmt_boards(cut_list_boards(wb))
+        c.check("Boards = hand calc", got == eb, f"got [{got}]")
+    ek = num(row.get("exp_k13"))
+    if ek is not None:
+        k13 = num(ws.Range("K13").Value)
+        c.check("K13 waste % (first line) = hand calc", k13 is not None and abs(k13 - ek) < 5e-5, f"K13 {k13}, want {ek:g}")
+    eo = (row.get("exp_outside") or "").strip()
+    if eo:
+        want = dims(eo)
+        meas = geo.get("outside")
+        sheet = tuple(num(ws.Range(a).Value) for a in ("Q10", "R10", "S10"))
+        ok = meas and all(abs(a - b) <= TOL for a, b in zip(meas, want)) and all(abs((a or 0) - b) <= TOL for a, b in zip(sheet, want))
+        c.check("Outside size = hand calc (layout and Designer Q10:S10)", ok, f"layout {g(meas)}, Designer {g(sheet)}, want {g(want)}")
+    el = parse_eq(row.get("exp_lines"))
+    for prefix, spec in el.items():
+        cut, qty = (float(x) for x in spec.split("x"))
+        hit = [(num(r[2]), num(r[3])) for r in ws.Range("B13:E42").Value if str(r[0] or "").startswith(prefix)]
+        c.check(f"'{prefix}' line = hand calc", hit and abs(hit[0][0] - cut) <= TOL and hit[0][1] == qty,
+                f"got {hit[0][0]:g} x {hit[0][1]:g}" if hit else "no line")
+    ee = num(row.get("exp_exceeds"))
+    if ee is not None:
+        h3 = num(wb.Worksheets("Cut List").Range("H3").Value)
+        c.check("Cut List EXCEEDS count = hand calc", h3 == ee, f"H3 {h3}, want {ee:g}")
+
+
+def parse_eq(spec) -> dict:
+    out = {}
+    for part in (spec or "").split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
 
 
 def stock_rows(wb, sheet: str) -> set[str]:
@@ -263,6 +364,12 @@ def dropdown_case(wb) -> Case:
         missing = [s for s in items if s.lower() != "(none)" and s.lower() not in pool]
         c.check(f"{addr} dropdown items all have active stock", not missing,
                 ("missing: " + ", ".join(missing)) if missing else ", ".join(items))
+        want = {"K4": ("4x4", "4x6"), "K5": ("2x6", "1x6", "(none)"), "K6": ("1x4", "(none)"),
+                "K7": ("OSB 23/32", "OSB 7/16", "Plywood 3/4", "Plywood 1/2", "(none)"),
+                "N4": ("Plywood 1/4", "Plywood 3/8", "Plywood 1/2", "Plywood 5/8", "Plywood 3/4", "OSB 7/16", "OSB 1/2", "(none)"),
+                "N5": ("Plywood 1/4", "Plywood 3/8", "Plywood 1/2", "Plywood 5/8", "Plywood 3/4", "OSB 7/16", "OSB 1/2", "(none)")}[addr]
+        lost = [w for w in want if w.lower() not in {s.lower() for s in items}]
+        c.check(f"{addr} offers the choices the cases use", not lost, ("missing: " + ", ".join(lost)) if lost else ", ".join(want))
     return c
 
 
@@ -391,6 +498,68 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
     return c
 
 
+def kerf_validation_case(xl, wb, tmpdir: Path) -> Case:
+    """Type kerf values with events and validation ON (as a user would). K13 = waste % of the 4x4 stringer line:
+    3 x 51 + 2 x 43 on two 144 in boards; remnant = 288 - (239 + 3 x kerf) (3 kerfs: 5 pieces on 2 boards)."""
+    c = Case("Kerf validation (D3) with events on, and K13")
+    ws = wb.Worksheets(DES)
+    set_inputs(xl, ws, BASE)
+    run_macro(xl, "GenerateCrate", True)
+    ws.Unprotect("")
+    xl.EnableEvents = True
+    k13_want = {0: 49 / 288, 0.125: 48.625 / 288, 0.5: 47.5 / 288}
+    ws.Range("D3").Value = 0.125
+    for v in (-0.1, 0.51, "abc"):
+        ws.Range("D3").Value = v
+        xl.Calculate()
+        d3, t10 = ws.Range("D3").Value, str(ws.Range("T10").Value or "")
+        c.check(f"Kerf {v!r} rejected, 0.125 kept", d3 == 0.125 and t10.startswith("INPUT ERROR: Kerf"), f"D3 {d3!r}; {t10[:90]}")
+    for v in (0, 0.125, 0.5):
+        ws.Range("D3").Value = v
+        xl.Calculate()
+        d3, t10 = ws.Range("D3").Value, str(ws.Range("T10").Value or "")
+        k13 = num(ws.Range("K13").Value)
+        c.check(f"Kerf {v:g} accepted", d3 == v and not t10.startswith("INPUT ERROR: Kerf"), f"D3 {d3!r}")
+        c.check(f"Kerf {v:g}: K13 = hand calc {k13_want[v]:.6f}", k13 is not None and abs(k13 - k13_want[v]) < 1e-6, f"K13 {k13}")
+        kerf_remnant_check(c, wb, v)
+    ws.Range("D3").Value = 0.125
+    return c
+
+
+def cutlist_mixed_case(xl, wb, tmpdir: Path) -> Case:
+    """Manual 2x4 140 + 90 (G = Mixed), 2x4 150 (longer than the 144 stock) and 3x8 (no stock).
+    Designer mixed packing: 140 on the smallest stock >= 140 (144, rem 4); 90 + kerf does not fit 4, new board
+    on the smallest stock >= 90 = 96 -> 2 boards 144 + 96 = 240 in (single 144 would be 2 x 144 = 288), waste
+    4 + 6 = 10 in, efficiency 1 - 10/240. The 150 and 3x8 lines cannot be cut from stock -> 2 EXCEEDS rows."""
+    c = Case("Cut List follows the Designer's Mixed stock plan; over-length lines flagged")
+    ws = wb.Worksheets(DES)
+    set_inputs(xl, ws, BASE)
+    run_macro(xl, "ClearDesignerBOMSilent")
+    ws.Unprotect("")
+    xl.EnableEvents = False
+    ws.Range("B13:E16").Value = (("Mixed A", "2x4", 140, 1), ("Mixed B", "2x4", 90, 1), ("Too long", "2x4", 150, 1),
+                                 ("No stock", "3x8", 50, 1))
+    xl.EnableEvents = True
+    xl.Calculate()
+    c.check("Designer G13 = Mixed", ws.Range("G13").Value == "Mixed", str(ws.Range("G13").Value))
+    cb, pb = fmt_boards(cut_list_boards(wb)), fmt_boards(purchase_boards(wb))
+    c.check("Cut List boards = hand calc 2x4 1@96, 1@144", cb == "2x4 1@96, 2x4 1@144", cb)
+    c.check("Purchase = Cut List", pb == cb, pb)
+    e6, g6, i6 = (num(ws.Range(a).Value) for a in ("E6", "G6", "I6"))
+    c.check("Designer E6 2 boards, waste 10 in, efficiency 95.83%", e6 == 2 and abs((g6 or 0) - 10) < 1e-6
+            and abs((i6 or 0) - (1 - 10 / 240)) < 1e-6, f"E6 {e6}, G6 {g6}, I6 {i6}")
+    cl = wb.Worksheets("Cut List")
+    ex = [r for r in cl.Range("A6:H40").Value if r[0] == "EXCEEDS"]
+    texts = sorted(str(r[1]) for r in ex)
+    c.check("2 EXCEEDS rows with the reason", texts == ["exceeds stock, splice or longer stock (longest 144 in)",
+                                                         "no active stock for this profile"], "; ".join(texts))
+    c.check("Cut List H3 counts them", num(cl.Range("H3").Value) == 2 and cl.Range("G3").Value == "Exceeds stock",
+            f"{cl.Range('G3').Value} {cl.Range('H3').Value}")
+    kerf_remnant_check(c, wb, 0.125)
+    run_macro(xl, "ClearDesignerBOMSilent")
+    return c
+
+
 def shop_inputs_case(wb, when: str) -> Case:
     """Shop-standard INPUT cells exist at their documented addresses and stay blank (tests never write them)."""
     c = Case(f"Shop-standard INPUT cells blank ({when})")
@@ -429,11 +598,20 @@ def import_clear_case(xl, wb, tmpdir: Path) -> Case:
     t10 = str(ws.Range("T10").Value or "")
     c.check("Import summary shown", "Imported" in t10, t10[:160])
     c.check("Lumber and panels imported", bool(designer_bom(ws)) and ws.Range("O13").Value not in (None, ""), "")
+    lum = designer_bom(ws)
+    pan = [r for r in ws.Range("O13:T42").Value if r[0] not in (None, "")]
+    pcs = sum(num(r[3]) or 0 for r in lum)
+    c.check("Fixture counts: 11 lumber lines / 32 pieces, 6 panel lines", len(lum) == 11 and pcs == 32 and len(pan) == 6,
+            f"{len(lum)} lines / {pcs:g} pieces, {len(pan)} panel lines")
+    c.check("Import marks the BOM source 'imported'", run_macro(xl, "GetNameText", "BomSource") == "imported",
+            str(run_macro(xl, "GetNameText", "BomSource")))
     lay = str(wb.Worksheets("Layout").Range("B3").Value or "")
     c.check("Import resets the layout (no stale crate)", lay.startswith("No layout"), lay[:100])
     csv_path = tmpdir / "Exports" / "sw_placement.csv"
     c.check("Import empties sw_placement.csv", csv_path.exists() and not read_placement(csv_path), "")
     board_checks(c, wb, ws)
+    kerf_remnant_check(c, wb, 0.125)
+    exceeds_check(c, wb, ws)
     panel_checks(c, wb, ws)
 
     run_macro(xl, "ClearDesignerBOMSilent")
@@ -466,6 +644,7 @@ def manual_overlength_case(xl, wb, tmpdir: Path) -> Case:
     msg = run_macro(xl, "SpliceWarnings", ws)
     c.check("Splice warning names the row", f"Row {r}" in str(msg) and "needs a splice" in str(msg), str(msg)[:160])
     board_checks(c, wb, ws)
+    exceeds_check(c, wb, ws)
     ws.Range(f"B{r}:E{r}").ClearContents()
     return c
 
@@ -490,14 +669,46 @@ def print_setup_case(xl, wb, tmpdir: Path) -> Case:
     return c
 
 
-def write_report(cases: list[Case], wb_path: Path, started: datetime, partial: bool = False) -> Path:
+def headline(wb, wb_path: Path) -> list[tuple[str, str]]:
+    """Headline numbers of the saved workbook, read from the byte-identical copy before any test touches it."""
+    ws, cl = wb.Worksheets(DES), wb.Worksheets("Cut List")
+    t = lambda sh, a: str(sh.Range(a).Text)
+    try:
+        rev = wb.Names("AppRev").RefersTo
+    except Exception:
+        rev = "(missing)"
+    return [
+        ("File", f"{wb_path.name}, {wb_path.stat().st_size} bytes, saved {datetime.fromtimestamp(wb_path.stat().st_mtime):%Y-%m-%d %H:%M:%S}"),
+        ("SHA-256", hashlib.sha256(wb_path.read_bytes()).hexdigest().upper()),
+        ("AppRev", rev),
+        ("Product L x W x H (K2, M2, K3)", f"{t(ws, 'K2')} x {t(ws, 'M2')} x {t(ws, 'K3')}"),
+        ("Clear inside (P11)", t(ws, "P11")),
+        ("Outside (P10)", t(ws, "P10")),
+        ("Lumber: BOM lines / pieces / boards (A6, C6, E6)", f"{t(ws, 'A6')} / {t(ws, 'C6')} / {t(ws, 'E6')}"),
+        ("Lumber waste / efficiency (G6, I6)", f"{t(ws, 'G6')} in / {t(ws, 'I6')}"),
+        ("K13 (first line waste %)", t(ws, "K13")),
+        ("Cut List boards", fmt_boards(cut_list_boards(wb))),
+        ("Cut List EXCEEDS lines (H3)", t(cl, "H3")),
+        ("Panels: lines / pieces / sheets / efficiency (O6, P6, T6, X6)", f"{t(ws, 'O6')} / {t(ws, 'P6')} / {t(ws, 'T6')} / {t(ws, 'X6')}"),
+        ("Combined material $ (C7)", t(ws, "C7")),
+        ("Hardware BOM rows (AD27:AF32)", "; ".join(f"{r[0]}: {r[2] if r[2] not in (None, '') else 'blank'}"
+                                                   for r in ws.Range("AD27:AF32").Value if r[0]) or "(none)"),
+        ("Kerf (D3)", t(ws, "D3")),
+    ]
+
+
+def write_report(cases: list[Case], wb_path: Path, started: datetime, partial: bool = False,
+                 head: list | None = None) -> Path:
     out_dir = HERE / "results" / ("partial" if partial else "")
-    out_dir.mkdir(exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     npass = sum(1 for c in cases if c.ok)
     lines = [f"# Crate Designer test run {started:%Y-%m-%d %H:%M}", "",
-             f"Workbook: `{wb_path.name}` (temporary copy, not saved)", "",
-             f"**{npass} of {len(cases)} cases PASS**", "",
-             "| Case | Result | Failed checks |", "|---|---|---|"]
+             f"Workbook: `{wb_path.name}` (temporary copy, not saved)", ""]
+    if head:
+        lines += ["## Headline numbers (saved workbook, read before any test changed the copy)", "",
+                  "| Item | Value |", "|---|---|"] + [f"| {k} | {str(v).replace('|', '/')} |" for k, v in head] + [""]
+    lines += [f"**{npass} of {len(cases)} cases PASS**", "",
+              "| Case | Result | Failed checks |", "|---|---|---|"]
     for c in cases:
         failed = "; ".join(f"{l} ({d})" if d else l for l, ok, d in c.checks if not ok)
         lines.append(f"| {c.name} | {'PASS' if c.ok else 'FAIL'} | {failed.replace('|', '/')} |")
@@ -525,10 +736,12 @@ def main() -> int:
     tmp = tmpdir / wb_path.name
     shutil.copy2(wb_path, tmp)
     cases: list[Case] = []
+    head = None
     with excel_app(need_vbom=True) as xl:
         wb = xl.Workbooks.Open(str(tmp), UpdateLinks=0)
         try:
             xl.CalculateFull()
+            head = headline(wb, wb_path)
             cases.append(shop_inputs_case(wb, "start"))
             cases.append(dropdown_case(wb))
             for row in load_cases():
@@ -540,8 +753,8 @@ def main() -> int:
                     c = Case(row["case"])
                     c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                     cases.append(c)
-            for fn in (manual_overlength_case, print_setup_case, stale_case, job_roundtrip_case, job_edited_bom_case,
-                       import_clear_case, rev_case, vba_master_case):
+            for fn in (manual_overlength_case, cutlist_mixed_case, kerf_validation_case, print_setup_case, stale_case,
+                       job_roundtrip_case, job_edited_bom_case, import_clear_case, rev_case, vba_master_case):
                 if only and not only.search(fn.__name__):
                     continue
                 try:
@@ -556,7 +769,7 @@ def main() -> int:
         finally:
             wb.Close(False)
     shutil.rmtree(tmpdir, ignore_errors=True)
-    path = write_report(cases, wb_path, started, partial=only is not None)
+    path = write_report(cases, wb_path, started, partial=only is not None, head=head)
     sys.stdout.reconfigure(encoding="utf-8")
     for c in cases:
         print(f"{'PASS' if c.ok else 'FAIL'}  {c.name}")
