@@ -78,8 +78,11 @@ for reference. Older revisions and scripts are in `_archive\`.
      fastener counts are added to the BOMs (fasteners in the **Hardware BOM**, AD25:AH32).
 6. Review the results:
    - **Cut List** – stick-by-stick lumber cuts and the sheet nesting (with a diagram on Designer).
-     Lines longer than any active stock are listed as **EXCEEDS** rows (splice or longer stock)
-     and counted in the header instead of being left out.
+     Lines longer than any active stock are listed as **EXCEEDS** rows at the end ("exceeds
+     stock, splice or longer stock", or "no active stock for this profile") and counted in G3:H3
+     instead of being left out. When the Designer packs a profile on mixed stock lengths
+     (G = *Mixed*), the Cut List uses the same board-by-board stock plan (hidden Designer
+     column AC, e.g. `144|96`), so Cut List, Designer and Purchase always agree.
    - **Purchase Summary** – what to buy. Prices come from **Stock Lumber** and **Stock Sheets**;
      set the *Prices as of* date there (a warning shows when it is missing or over 90 days old,
      and for stock marked *price TBD*).
@@ -130,9 +133,16 @@ The revision shown in every title comes from one workbook name, `AppRev` (`="Rev
 ## Tests
 
 `tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of the Rev S
-workbook, runs every case in `tests\cases.csv` plus import, clear, job save/load, splice and
-print checks, and writes a PASS/FAIL report to `tests\results\<timestamp>.md`. The workbook
-itself is never saved by the tests.
+workbook, runs every case in `tests\cases.csv` plus import, clear, job save/load (with a
+hand-edited BOM), stale-export, kerf validation, Cut List, revision and print checks, and writes a
+PASS/FAIL report to `tests\results\<timestamp>.md`. The report starts with the headline numbers
+of the saved workbook (with its SHA-256). The workbook itself is never saved by the tests.
+
+- `cases.csv` rows starting with `#` are the hand calculations behind the `exp_*` columns.
+- The `overrides` column gives test-only shop standards (e.g. `SpliceKeepOut=6`); they are
+  passed to the VBA in memory (`SetTestInputOverrides`) and never written to AH14:AH23, which
+  the tests check stay blank.
+- `python tests\run_crate_tests.py --only "<regex>"` runs a subset (report in `tests\results\partial\`).
 
 ## Known limits
 
