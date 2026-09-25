@@ -6,8 +6,10 @@ from pathlib import Path
 
 import win32com.client as win32
 
-ROOT = Path(r"c:\Users\fp6016aa\Documents\crate designer")
-DST = ROOT / "Lumber_Efficiency_Designer_Calculator_RevR.xlsm"
+from _safe_xl import open_for_edit, target_path
+
+ROOT = Path(__file__).resolve().parent
+DST = target_path(__doc__)
 CRATE_SRC = ROOT / "_review_vba" / "CrateLayout.bas"
 SW_SRC = ROOT / "_review_vba" / "SWExport.bas"
 
@@ -41,32 +43,7 @@ def replace_module(vbproj, name: str, code: str) -> None:
 
 
 def main() -> None:
-    for ver in ("16.0", "15.0", "14.0"):
-        try:
-            import winreg
-
-            key = winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                rf"Software\Microsoft\Office\{ver}\Excel\Security",
-                0,
-                winreg.KEY_SET_VALUE,
-            )
-            winreg.SetValueEx(key, "AccessVBOM", 0, winreg.REG_DWORD, 1)
-            winreg.CloseKey(key)
-        except OSError:
-            pass
-
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-    time.sleep(1)
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    with open_for_edit(DST) as (excel, wb):
         vbproj = wb.VBProject
         replace_module(vbproj, "CrateLayout", strip_bas(CRATE_SRC.read_text(encoding="utf-8")))
         print("CrateLayout injected")
@@ -87,11 +64,6 @@ def main() -> None:
             print("Layout visible=", lay.Visible, "B3=", lay.Range("B3").Value, "B5=", lay.Range("B5").Value)
             print("shapes", lay.Shapes.Count)
 
-        wb.Save()
-        print("Saved", DST.name)
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":

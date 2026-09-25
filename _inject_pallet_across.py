@@ -6,8 +6,10 @@ from pathlib import Path
 
 import win32com.client as win32
 
-ROOT = Path(r"c:\Users\fp6016aa\Documents\crate designer")
-DST = ROOT / "Lumber_Efficiency_Designer_Calculator_RevR.xlsm"
+from _safe_xl import open_for_edit, target_path
+
+ROOT = Path(__file__).resolve().parent
+DST = target_path(__doc__)
 
 
 def strip_bas(text: str) -> str:
@@ -113,32 +115,7 @@ def patch_uihelpers_deck(cm) -> None:
 
 
 def main() -> None:
-    for ver in ("16.0", "15.0"):
-        try:
-            import winreg
-
-            key = winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                rf"Software\Microsoft\Office\{ver}\Excel\Security",
-                0,
-                winreg.KEY_SET_VALUE,
-            )
-            winreg.SetValueEx(key, "AccessVBOM", 0, winreg.REG_DWORD, 1)
-            winreg.CloseKey(key)
-        except OSError:
-            pass
-
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-    time.sleep(1)
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    with open_for_edit(DST) as (excel, wb):
         vb = wb.VBProject
         replace_module(vb, "SWExport", strip_bas((ROOT / "_review_vba" / "SWExport.bas").read_text(encoding="utf-8")))
         print("SWExport OK")
@@ -197,11 +174,6 @@ def main() -> None:
         parts = size.replace(" ", "").split("×")
         assert abs(float(parts[0]) - 48) < 1.5, parts
         assert abs(float(parts[1]) - 40) < 1.5, parts
-        wb.Save()
-        print("Saved OK")
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":

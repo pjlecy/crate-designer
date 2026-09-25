@@ -3,8 +3,10 @@ import time
 from pathlib import Path
 import win32com.client as w
 
+from _safe_xl import open_for_edit, target_path
+
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-DST = Path(r"c:\Users\fp6016aa\Documents\crate designer\Lumber_Efficiency_Designer_Calculator_RevP.xlsm")
+DST = target_path(__doc__)
 
 # Stripped + nest + OD/gap + simple orient (no separate functions)
 BODY = r'''
@@ -216,44 +218,36 @@ def redesign_ui(ws) -> None:
 
 def main() -> None:
     print("start", flush=True)
-    xl = w.DispatchEx("Excel.Application")
-    xl.Visible = False
-    xl.DisplayAlerts = False
-    xl.AutomationSecurity = 1
-    xl.Interactive = False
-    wb = xl.Workbooks.Open(str(DST))
-    ws = wb.Worksheets("Designer Calculator")
-    ws.Unprotect("")
-    redesign_ui(ws)
-    ui = wb.VBProject.VBComponents("UIHelpers").CodeModule
-    replace_generate(ui, BODY)
-    wb.Save()
-    print("saved", flush=True)
-    ws.Range("AE3").Value = 48
-    ws.Range("AE4").Value = 36
-    ws.Range("AE5").Value = 30
-    ws.Range("AE6").Value = 1
-    print("UserControl", xl.UserControl, "Interactive", xl.Interactive, flush=True)
-    t0 = time.time()
-    xl.Run("GenerateCrateFromSize")
-    print("done", round(time.time() - t0, 3), flush=True)
-    print("clear formulas", ws.Range("AG3").Text, ws.Range("AG4").Text, ws.Range("AG5").Text, flush=True)
-    print("used", ws.Range("AH6").Text, flush=True)
-    print(
-        "BOM",
-        ws.Range("B13").Text,
-        ws.Range("D13").Text,
-        "wall",
-        f"{ws.Cells(13, 17).Text}x{ws.Cells(13, 18).Text}",
-        "sheets",
-        ws.Cells(6, 20).Text,
-        "$",
-        ws.Range("C7").Text,
-        flush=True,
-    )
-    wb.Save()
-    wb.Close(True)
-    xl.Quit()
+    with open_for_edit(DST) as (xl, wb):
+        xl.Interactive = False
+        ws = wb.Worksheets("Designer Calculator")
+        ws.Unprotect("")
+        redesign_ui(ws)
+        ui = wb.VBProject.VBComponents("UIHelpers").CodeModule
+        replace_generate(ui, BODY)
+        print("saved", flush=True)
+        ws.Range("AE3").Value = 48
+        ws.Range("AE4").Value = 36
+        ws.Range("AE5").Value = 30
+        ws.Range("AE6").Value = 1
+        print("UserControl", xl.UserControl, "Interactive", xl.Interactive, flush=True)
+        t0 = time.time()
+        xl.Run("GenerateCrateFromSize")
+        print("done", round(time.time() - t0, 3), flush=True)
+        print("clear formulas", ws.Range("AG3").Text, ws.Range("AG4").Text, ws.Range("AG5").Text, flush=True)
+        print("used", ws.Range("AH6").Text, flush=True)
+        print(
+            "BOM",
+            ws.Range("B13").Text,
+            ws.Range("D13").Text,
+            "wall",
+            f"{ws.Cells(13, 17).Text}x{ws.Cells(13, 18).Text}",
+            "sheets",
+            ws.Cells(6, 20).Text,
+            "$",
+            ws.Range("C7").Text,
+            flush=True,
+        )
     print("ok", flush=True)
 
 

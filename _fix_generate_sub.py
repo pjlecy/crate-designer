@@ -3,8 +3,10 @@ from pathlib import Path
 
 import win32com.client as win32
 
-ROOT = Path(r"c:\Users\fp6016aa\Documents\crate designer")
-DST = ROOT / "Lumber_Efficiency_Designer_Calculator_RevR.xlsm"
+from _safe_xl import open_for_edit, target_path
+
+ROOT = Path(__file__).resolve().parent
+DST = target_path(__doc__)
 
 
 def extract_sub(text: str, name: str) -> str:
@@ -83,16 +85,7 @@ def main() -> None:
     print("extract has header", "Bottom header" in gen, "diag", "Side diagonal" in gen, "MsgBox", "MsgBox(modeMsg" in gen)
     print("extract has Dim postInset at top area", "Dim postInset" in gen[:1200])
 
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    with open_for_edit(DST) as (excel, wb):
         cm = wb.VBProject.VBComponents("UIHelpers").CodeModule
         replace_sub(cm, "GenerateCrateFromSize", gen)
 
@@ -142,11 +135,7 @@ def main() -> None:
         excel.Run("GenerateCrateFromSize")
         print("pallet", excel.Run("SWExportMemberCount"))
 
-        wb.Save()
         print("ALL OK")
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":

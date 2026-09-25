@@ -6,8 +6,10 @@ from pathlib import Path
 
 import win32com.client as win32
 
-ROOT = Path(r"c:\Users\fp6016aa\Documents\crate designer")
-DST = ROOT / "Lumber_Efficiency_Designer_Calculator_RevR.xlsm"
+from _safe_xl import open_for_edit, target_path
+
+ROOT = Path(__file__).resolve().parent
+DST = target_path(__doc__)
 
 
 def strip_bas(text: str) -> str:
@@ -60,32 +62,7 @@ def bom_names(ws) -> list[str]:
 
 
 def main() -> None:
-    for ver in ("16.0", "15.0"):
-        try:
-            import winreg
-
-            key = winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                rf"Software\Microsoft\Office\{ver}\Excel\Security",
-                0,
-                winreg.KEY_SET_VALUE,
-            )
-            winreg.SetValueEx(key, "AccessVBOM", 0, winreg.REG_DWORD, 1)
-            winreg.CloseKey(key)
-        except OSError:
-            pass
-
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-    time.sleep(1)
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    with open_for_edit(DST) as (excel, wb):
         vb = wb.VBProject
         for mod in ("SWExport", "CrateLayout", "UIHelpers"):
             replace_module(
@@ -152,11 +129,6 @@ def main() -> None:
         # sheathed should add panels but drop 4 diags vs open baseline (open had 4 diags, sheath has 5 panels)
         assert n_sheath == n_open - 4 + 5, f"open={n_open} sheath={n_sheath}"
 
-        wb.Save()
-        print("Saved OK — style inference live")
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":

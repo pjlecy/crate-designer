@@ -3,8 +3,10 @@ from pathlib import Path
 
 import win32com.client as win32
 
-ROOT = Path(r"c:\Users\fp6016aa\Documents\crate designer")
-DST = ROOT / "Lumber_Efficiency_Designer_Calculator_RevR.xlsm"
+from _safe_xl import open_for_edit, target_path
+
+ROOT = Path(__file__).resolve().parent
+DST = target_path(__doc__)
 
 
 def main() -> None:
@@ -17,16 +19,7 @@ def main() -> None:
     new_block = review[block_start:r1]
     print("new_block has Side diagonal:", "Side diagonal" in new_block)
 
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    with open_for_edit(DST) as (excel, wb):
         cm = wb.VBProject.VBComponents("UIHelpers").CodeModule
         text = cm.Lines(1, cm.CountOfLines)
         search_from = text.find('ws.Range("B13:F42").ClearContents')
@@ -38,7 +31,6 @@ def main() -> None:
         text2 = text[:w0] + new_block + text[w1:]
         cm.DeleteLines(1, cm.CountOfLines)
         cm.AddFromString(text2)
-        wb.Save()
         print("UIHelpers saved")
 
         ws = wb.Worksheets("Designer Calculator")
@@ -97,11 +89,7 @@ def main() -> None:
         excel.Run("GenerateCrateFromSize")
         print("pallet members", excel.Run("SWExportMemberCount"))
 
-        wb.Save()
         print("ALL OK")
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":

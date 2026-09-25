@@ -3,8 +3,11 @@ from pathlib import Path
 
 import win32com.client as win32
 
-DST = Path(r"c:\Users\fp6016aa\Documents\crate designer\Lumber_Efficiency_Designer_Calculator_RevR.xlsm")
-UI_SRC = Path(r"c:\Users\fp6016aa\Documents\crate designer\_review_vba\UIHelpers.bas")
+from _safe_xl import open_for_edit, target_path
+
+ROOT = Path(__file__).resolve().parent
+DST = target_path(__doc__)
+UI_SRC = ROOT / "_review_vba" / "UIHelpers.bas"
 
 XL_VALIDATE_LIST = 3
 XL_VALID_ALERT_STOP = 1
@@ -95,16 +98,7 @@ End Sub
 
 
 def main() -> None:
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    with open_for_edit(DST) as (excel, wb):
         ws = wb.Worksheets("Designer Calculator")
         try:
             ws.Unprotect("")
@@ -160,11 +154,6 @@ def main() -> None:
         f = ws.Range("C13").Validation.Formula1
         print("verify C13", f, "dropdown", ws.Range("C13").Validation.InCellDropdown)
         print("verify C42", ws.Range("C42").Validation.Formula1)
-        wb.Save()
-        print("Saved", DST.name)
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":
