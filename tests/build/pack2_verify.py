@@ -32,8 +32,13 @@ def run_case(xl, wb, csv_path: Path, inputs: dict) -> dict:
     vals = dict(BASE, **inputs)
     for addr, v in vals.items():
         ws.Range(addr).Value = "" if v is None else v
-    ws.Range("AI2").Value = "SILENT"
-    run_macro(xl, "GenerateCrateFromSize")
+    try:
+        run_macro(xl, "GenerateCrate", True)  # Rev S and later: explicit silent parameter
+    except TimeoutError:
+        raise
+    except Exception:
+        ws.Range("AI2").Value = "SILENT"  # Rev R: silent flag cell
+        run_macro(xl, "GenerateCrateFromSize")
     xl.Calculate()
     ws.Unprotect("")
     out = {

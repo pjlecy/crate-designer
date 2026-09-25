@@ -170,7 +170,7 @@ AfterRun:
         If Not silent Then
             MsgBox "SolidWorks is open. Layout CSV is ready." & vbCrLf & vbCrLf & _
                    "Tools > Macro > Run > sw_macros\ExportCrateWeldment.swp" & vbCrLf & _
-                   "(runs main ? builds solids; profiles optional)." & vbCrLf & vbCrLf & _
+                   "(runs main - builds solids; profiles optional)." & vbCrLf & vbCrLf & _
                    "Optional first time: run CreateLumberProfiles in that file.", _
                    vbInformation, "Export to SolidWorks"
         End If
