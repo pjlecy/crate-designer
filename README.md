@@ -233,6 +233,7 @@ of the saved workbook (with its SHA-256). The workbook itself is never saved by 
 - Sheet nesting is a fast shelf heuristic, not an optimal nest.
 - Stock prices are ballpark; some sizes are *price TBD*. Grade and ISPM-15 columns on Stock
   Lumber are blank until filled in.
-- The Layout sheet is a 2D preview. The SolidWorks macro source was updated for Rev T but has
-  **not been run in SolidWorks yet**; follow `sw_macros\SW_REBUILD_STEPS.md` once.
+- The Layout sheet is a 2D preview. The SolidWorks macro source was updated for Rev T and T.1
+  (named bodies, folders, weldment cut list) but has **not been run in SolidWorks yet**; follow
+  `sw_macros\SW_REBUILD_STEPS.md` once.
 - Windows desktop Excel only (see Requirements).

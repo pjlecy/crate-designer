@@ -1,8 +1,8 @@
-# Rebuilding the SolidWorks macro (Rev T)
+# Rebuilding the SolidWorks macro (Rev T.1)
 
 `ExportCrateWeldment.bas` in this folder is the macro **source**. A real `.swp` has to be made once, inside
-SolidWorks, on a PC that has it. None of the Rev S or Rev T macro changes have been run in SolidWorks yet; the
-reference check in section 4 is the acceptance test. The source compiles as VBA
+SolidWorks, on a PC that has it. None of the Rev S, Rev T or Rev T.1 macro changes have been run in SolidWorks
+yet; the reference check in section 4 is the acceptance test. The source compiles as VBA
 (`python tests\build\sw_macro_syntax_check.py` compiles it in a scratch Excel workbook, with SolidWorks calls stubbed;
 nothing SolidWorks-related runs).
 
@@ -28,6 +28,9 @@ says the macro has not been built.
 
 | Rev | Area | Change |
 |---|---|---|
+| T.1 | Names | Every body is named from its CSV group, position and size in CSV axes (independent of `MATCH_REFERENCE_AXES`): `Skid 2 (lower) 2x6 x 35`, `Stringer 3 2x6 x 60`, `Deck 07 2x6 x 31.125`, `Side L rail 1 2x4 x 60`, `End front vert 2 2x4 x 27.5`, `Lid cleat 1 2x4 x 60`, `Lid cross 1 2x4 x 28`, `Side wall L OSB 36x60`, `End wall front OSB 31.125x34.5`, `Lid OSB 35x60` (split sheets add `(k of n)`); other groups `<Group> <n> <profile> x <len>`. A clash gets ` #2` and is counted in the finish message |
+| T.1 | Folders | Feature tree folders **Base** (Skid, Stringer, Deck), **Side walls** (SideRail, SideVert, PanelSide), **End walls** (EndRail, EndVert, PanelEnd), **Lid** (LidCleat, LidCross, PanelLid, LidJoist), and **Other** only when needed (e.g. `Diag`). Bodies are built in folder order so each folder's features are consecutive. Structural Members (untested path) go in one **Structural members** folder |
+| T.1 | Weldment cut list | `InsertWeldmentFeature` before the first body, automatic cut list, one item per profile + length (panels: per sheet size) renamed `2x6 x 35` / `OSB 36x60`, with **Description** (`2x6 x 35 - Skid ply 2x6`), **LENGTH** and, for panels, **PANEL SIZE**; SolidWorks' linked **QUANTITY** is kept. Items are checked against the CSV grouping (same as the Excel Cut List) and listed in the finish message, which is shown in pages when it is longer than a message box holds |
 | T | House style | Builds whatever the pack 5 CSV lists: 2x6 ply skids across the width, flat 2x6 stringers and deck, flat 2x4 wall frames outside the OSB sheathing, lid sheet with 2x4 cleats on top. A spliced member arrives as its two pieces (column P `SPn`) |
 | T | Weldment groups | Grouped by profile + run axis + thickness axis (was profile only), so each Structural Member group needs one profile rotation. Angled diagonals are always solid boxes |
 | T | Reference axes | `Const MATCH_REFERENCE_AXES` (default `False`). `True` builds in the reference STEP's axes (X = width, Y = up, Z = length) instead of the CSV's (X = length, Y = width, Z = up), so the part can be overlaid on `reference\crate example.STEP` |
@@ -65,7 +68,28 @@ check. For real Structural Members (cut list with lengths inside SolidWorks):
 2. Set `MATCH_REFERENCE_AXES = True` in the macro (optional, for an overlay), then press **Export to SolidWorks**.
 3. The finish message should say **44 bodies** (Skid 6, Stringer 3, Deck 10, SideRail 4, SideVert 4, EndRail 4,
    EndVert 4, LidCleat 2, LidCross 2, PanelSide 2, PanelEnd 2, PanelLid 1), 0 members failed, and a CSV bounding box
-   of **60 × 35 × 40.9375** in (CSV axes) or **35 × 40.9375 × 60** in (reference axes).
+   of **60 × 35 × 40.9375** in (CSV axes) or **35 × 40.9375 × 60** in (reference axes). It also says
+   **Weldment: OK**, **Folders: Base 19, Side walls 10, End walls 10, Lid 5** (no Other folder) and
+   **Cut list items: 11 (CSV cut groups: 11) - OK** with these items:
+
+   | Cut-list item | Qty | Members |
+   |---|---|---|
+   | `2x6 x 35` | 6 | Skid 1–3 (lower / upper) |
+   | `2x6 x 60` | 3 | Stringer 1–3 |
+   | `2x6 x 31.125` | 10 | Deck 01–10 |
+   | `2x4 x 60` | 6 | Side L/R rail 1–2, Lid cleat 1–2 |
+   | `2x4 x 29` | 4 | Side L/R vert 1–2 |
+   | `2x4 x 31.125` | 4 | End front/back rail 1–2 |
+   | `2x4 x 27.5` | 4 | End front/back vert 1–2 |
+   | `2x4 x 28` | 2 | Lid cross 1–2 |
+   | `OSB 36x60` | 2 | Side wall L / R (PANEL SIZE 36x60, LENGTH 60) |
+   | `OSB 31.125x34.5` | 2 | End wall front / back (PANEL SIZE 31.125x34.5, LENGTH 34.5) |
+   | `OSB 35x60` | 1 | Lid (PANEL SIZE 35x60, LENGTH 60) |
+
+   In the FeatureManager tree: `Weldment`, then the four folders holding the named body features; the cut list
+   folder holds the 11 items above, each listing its member bodies by name. Open an item's **Properties…**:
+   Description reads e.g.
+   `2x6 x 35 - Skid ply 2x6` or `OSB 36x60 x 0.4375 - Side wall OSB 7/16`, QUANTITY evaluates to the body count.
 4. Compare with `reference\crate example.STEP` (44 bodies, box 35 × 40.937 × 60 in its native axes) and with
    `reference\weldment_bom.csv`: in reference axes the skids are at Z 0–5.5, 27.25–32.75 and 54.5–60, the stringers at
    X 1.9375, 14.75 and 27.5625 (left edges), side sheathing from Y 3.0, end sheathing from Y 4.5, the lid sheet on
@@ -78,5 +102,7 @@ check. For real Structural Members (cut list with lengths inside SolidWorks):
 ## 5. What was done without SolidWorks
 
 Everything in section 2 is in `ExportCrateWeldment.bas`. It compiles as VBA with the SolidWorks calls stubbed, and
-the CSV it reads is checked by `tests\run_crate_tests.py` (44 bodies at the reference positions for crate (a)). It has
-not been run in SolidWorks.
+the CSV it reads is checked by `tests\run_crate_tests.py` (44 bodies at the reference positions for crate (a)). The
+T.1 member names, folders and cut keys were checked by running the macro's own naming code in Excel on the
+reference CSV (they match the table in section 4). It has not been run in SolidWorks; the T.1 weldment / folder /
+cut-list calls follow the SolidWorks 2026 API behaviour Peter tested live (`CURSOR_FIX_PACK_6_SW_TREE.md`).
