@@ -1,22 +1,22 @@
-"""Smoke-test Layout tab: pallet + crate member counts and shape refresh."""
+"""Smoke-test Layout tab: pallet + crate member counts and shape refresh.
+Runs on a temporary copy of the target and never saves it.
+Usage: python _smoke_crate_layout.py <workbook.xlsm>"""
+import argparse
+import shutil
+import tempfile
 from pathlib import Path
 
-import win32com.client as win32
+from _safe_xl import open_readonly
 
-DST = Path(r"c:\Users\fp6016aa\Documents\crate designer\Lumber_Efficiency_Designer_Calculator_RevR.xlsm")
+_ap = argparse.ArgumentParser(description=__doc__)
+_ap.add_argument("target")
+SRC = Path(_ap.parse_args().target).resolve()
 
 
 def main() -> None:
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    tmp = Path(tempfile.mkdtemp()) / SRC.name
+    shutil.copy2(SRC, tmp)
+    with open_readonly(tmp) as (excel, wb):
         ws = wb.Worksheets("Designer Calculator")
         try:
             ws.Unprotect("")
@@ -55,10 +55,6 @@ def main() -> None:
         assert shapes3 == shapes2, "shape leak on regenerate"
 
         print("ALL OK")
-        wb.Save()
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":

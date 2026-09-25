@@ -58,8 +58,8 @@ def restore_security(snap: dict) -> None:
 
 
 def backup(path: Path, tag: str = "bak") -> Path:
-    bdir = path.parent / "_backups"
-    bdir.mkdir(exist_ok=True)
+    bdir = ROOT / "_archive" / "backups"
+    bdir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     dst = bdir / f"{path.stem}_{tag}_{stamp}{path.suffix}"
     shutil.copy2(path, dst)
@@ -157,8 +157,14 @@ def set_module_code(wb, name: str, code: str) -> None:
         cm.DeleteLines(1, cm.CountOfLines)
     cm.AddFromString(body)
     got = cm.Lines(1, cm.CountOfLines) if cm.CountOfLines else ""
-    if got.replace("\r\n", "\n").strip() != body.replace("\r\n", "\n").strip():
-        raise RuntimeError(f"module {name} did not round-trip")
+    # The VBE re-cases identifiers project-wide and trims trailing blanks, so compare loosely.
+    norm = lambda s: [ln.rstrip().lower() for ln in s.replace("\r\n", "\n").strip().split("\n")]
+    a, b = norm(body), norm(got)
+    if a != b:
+        for i, (x, y) in enumerate(zip(a, b)):
+            if x != y:
+                raise RuntimeError(f"module {name} did not round-trip at line {i + 1}:\n  sent: {x}\n  got:  {y}")
+        raise RuntimeError(f"module {name} did not round-trip: {len(a)} lines sent, {len(b)} back")
 
 
 def export_modules(wb, out_dir: Path) -> list[Path]:
@@ -177,3 +183,34 @@ def export_modules(wb, out_dir: Path) -> list[Path]:
 
 def wait(sec: float) -> None:
     time.sleep(sec)
+
+
+def excel_pid(xl) -> int:
+    import win32process
+    return win32process.GetWindowThreadProcessId(xl.Hwnd)[1]
+
+
+def run_macro(xl, name: str, *args, timeout: float = 180):
+    """xl.Run with a watchdog: a modal VBA dialog (compile error, MsgBox) would
+    otherwise block forever, so Excel is killed after ``timeout`` seconds."""
+    import subprocess
+    import threading
+    pid = excel_pid(xl)
+    done = threading.Event()
+    fired = []
+
+    def dog():
+        if not done.wait(timeout):
+            fired.append(True)
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+
+    t = threading.Thread(target=dog, daemon=True)
+    t.start()
+    try:
+        return xl.Run(name, *args)
+    except Exception as e:
+        if fired:
+            raise TimeoutError(f"macro {name} hung >{timeout}s (modal dialog?); Excel killed") from e
+        raise
+    finally:
+        done.set()

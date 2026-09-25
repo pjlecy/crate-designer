@@ -1,13 +1,22 @@
 # -*- coding: utf-8 -*-
-import os, re, json
+"""Read-only audit: export VBA modules and key Designer cells of a workbook into this folder.
+Usage: python _export_audit.py <workbook.xlsm>"""
+import argparse
+import os, re, json, sys
 from pathlib import Path
 
 import win32com.client as win32
 import pythoncom
 
-wb_path = r"c:\Users\fp6016aa\Documents\crate designer\Lumber_Efficiency_Designer_Calculator_RevP.xlsm"
-out_dir = Path(r"c:\Users\fp6016aa\Documents\crate designer\_review_vba")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from _safe_xl import _KEYS, _NAMES, _get, _set  # noqa: E402
+
+_ap = argparse.ArgumentParser(description=__doc__)
+_ap.add_argument("target", help="workbook to audit (opened read-only)")
+wb_path = str(Path(_ap.parse_args().target).resolve())
+out_dir = Path(__file__).resolve().parent
 out_dir.mkdir(parents=True, exist_ok=True)
+_reg_snapshot = {(p, n): _get(p, n) for p in _KEYS for n in _NAMES}
 
 vbext_ct_StdModule = 1
 vbext_ct_ClassModule = 2
@@ -193,6 +202,9 @@ finally:
             excel.Quit()
     except Exception:
         pass
+    for (_p, _n), _v in _reg_snapshot.items():
+        if _get(_p, _n) != _v:
+            _set(_p, _n, _v)
     pythoncom.CoUninitialize()
 
 print("DONE")

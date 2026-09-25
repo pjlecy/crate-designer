@@ -3,8 +3,11 @@ from pathlib import Path
 
 import win32com.client as win32
 
-DST = Path(r"c:\Users\fp6016aa\Documents\crate designer\Lumber_Efficiency_Designer_Calculator_RevR.xlsm")
-UI_SRC = Path(r"c:\Users\fp6016aa\Documents\crate designer\_review_vba\UIHelpers.bas")
+from _safe_xl import open_for_edit, target_path
+
+ROOT = Path(__file__).resolve().parent
+DST = target_path(__doc__)
+UI_SRC = ROOT / "_review_vba" / "UIHelpers.bas"
 
 NEW_SUB = r'''Public Sub ApplyBomProfileDropdowns(Optional ByVal ws As Worksheet)
     Dim rng As Range
@@ -50,16 +53,7 @@ def replace_sub(cm, name: str, new_code: str) -> None:
 
 
 def main() -> None:
-    excel = win32.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    try:
-        excel.AutomationSecurity = 1
-    except Exception:
-        pass
-
-    wb = excel.Workbooks.Open(str(DST.resolve()))
-    try:
+    with open_for_edit(DST) as (excel, wb):
         cm = wb.VBProject.VBComponents("UIHelpers").CodeModule
         replace_sub(cm, "ApplyBomProfileDropdowns", NEW_SUB)
         print("VBA sub replaced")
@@ -94,11 +88,6 @@ def main() -> None:
 
         excel.Run("ProtectDesignerSheet")
         UI_SRC.write_text(cm.Lines(1, cm.CountOfLines).replace("\r\n", "\n"), encoding="utf-8")
-        wb.Save()
-        print("Saved", DST.name)
-    finally:
-        wb.Close(True)
-        excel.Quit()
 
 
 if __name__ == "__main__":
