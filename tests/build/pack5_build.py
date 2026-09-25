@@ -104,6 +104,9 @@ def main() -> None:
             grey(ws.Range(addr))
         for addr, text in OUTPUTS:
             ws.Range(addr).Value = text
+        # Sizes are 1/16 in values (56.125, fork gap 21.75): the old 0 / 0.00 formats rounded them on screen.
+        for addr in ["K2", "M2", "K3", "M3", "K11", "M11", "Q10:S11"] + OUTPUT_CELLS:
+            ws.Range(addr).NumberFormat = "General"
         grey(ws.Range("K10"))
         ws.Range("J10").Value = "RETIRED (pack 5): top header spacing"
         ws.Range("J10").Font.Color = SLATE
