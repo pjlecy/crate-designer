@@ -102,7 +102,10 @@ adjacent members alternating between two joints ≥ `SpliceStagger` apart), or f
 `A` MemberID · `B` Group · `C` ProfileKey · `D` QtyInstance(=1) · `E–G` X1 Y1 Z1 · `H–J` X2 Y2 Z2 (centerline) ·
 `K` Length · `L` Description · `M` FaceIn · `N` ThickIn · `O` ThickAxis (X/Y/Z: the axis the thickness runs along).
 
-Columns M–O are new in Rev S; the SolidWorks macro reads only A–L, so old macros still load the file.
+`P` SpliceID (Pack 4): a spliced member is written as its two cut pieces, both tagged with the same `SPn`;
+laminated skid layer pieces are tagged `LAMn` (skid n). Scabs and gussets are BOM-only (not in the export).
+
+Columns M–P are new in Rev S; the SolidWorks macro reads only A–L, so old macros still load the file.
 Group names are unchanged from Rev R (`BottomEnd` = floor header, `LidBrace` = lid header) so Layout colors still apply.
 
 ## Verification

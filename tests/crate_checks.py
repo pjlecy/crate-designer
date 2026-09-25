@@ -201,6 +201,7 @@ def placement_geometry(rows: list[dict]) -> dict:
     if lo_x and hi_x and lo_y and hi_y:
         cx0, cx1, cy0, cy1 = max(lo_x), min(hi_x), max(lo_y), min(hi_y)
         res["clear_L"], res["clear_W"] = round(cx1 - cx0, 3), round(cy1 - cy0, 3)
+        res["clear_box"] = (cx0, cx1, cy0, cy1)
         base = [m for m in rows if m["group"] in BASE_GROUPS]
         lid = [m for m in rows if m["group"] in LID_GROUPS]
         z0 = max(m["box"][2][1] for m in base) if base else 0.0
