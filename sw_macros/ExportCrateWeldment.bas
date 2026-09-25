@@ -11,8 +11,12 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' are profile + run axis + thickness axis, so every member of a group needs the same profile
 ' rotation; angled members (diagonals) are always solid boxes.
 ' Panels: always solid boxes at the real sheet thickness from the CSV.
+' Rev T.1 (fix pack 6) makes the part a weldment: every member is named from its CSV group, position and
+' size (Skid 1 (lower) 2x6 x 35, Side wall L OSB 36x60), the members sit in Base / Side walls / End walls /
+' Lid folders, and the cut list has one item per profile + length (panels: per sheet size) with
+' Description, LENGTH and PANEL SIZE filled in.
 '
-' Rev S and Rev T source changes are NOT yet tested inside SolidWorks.
+' Rev S, Rev T and Rev T.1 source changes are NOT yet tested inside SolidWorks.
 
 Option Explicit
 
@@ -20,8 +24,43 @@ Option Explicit
 ' (X = width, Y = up, Z = length), so the part overlays Peter's reference model.
 Const MATCH_REFERENCE_AXES As Boolean = False
 
+Const BUILT_NONE As Long = 0
+Const BUILT_STRUCT As Long = 1
+Const BUILT_BOX As Long = 2
+Const NAME_TOL As Double = 0.001          ' inches: centres closer than this sort as equal
+Const SW_FOLDER_CONTAINING As Long = 2    ' swFeatureTreeFolder_Containing
+Const SW_CUSTOM_INFO_TEXT As Long = 30    ' swCustomInfoText
+Const SW_PROP_REPLACE As Long = 2         ' swCustomPropertyReplaceValue
+Const MSG_MAX As Long = 1000              ' a VBA MsgBox shows only about 1024 characters
+
+' One CSV row. Coordinates, axes and names are in CSV axes; MapPoint / MapAxis apply only when building.
+Private Type CrateMember
+    grp As String          ' Group as written
+    prof As String         ' ProfileKey as written
+    p(0 To 5) As Double    ' X1, Y1, Z1, X2, Y2, Z2
+    faceW As Double
+    thickH As Double
+    thickAx As String      ' ThickAxis
+    runAx As String        ' X / Y / Z, D = angled
+    isPanel As Boolean
+    lenIn As Double        ' Length (column K)
+    desc As String         ' Description
+    sizeTxt As String      ' panels: sheet size, smaller first ("36x60")
+    longSide As Double     ' panels: larger sheet extent
+    nm As String           ' feature (and body) name
+    fold As Long           ' 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other
+    cutKey As String       ' profile|length or panel|size
+    cutTxt As String       ' "2x6 x 35" / "OSB 36x60"
+    cutDesc As String      ' "2x6 x 35" / "OSB 36x60 x 0.4375"
+    built As Long          ' BUILT_NONE / BUILT_STRUCT / BUILT_BOX
+End Type
+
 Dim swApp As Object
 Dim gProfMap As Object   ' key -> Array(widthIn, heightIn, fileName)
+Dim gMem() As CrateMember
+Dim gN As Long
+Dim gUsed As Object      ' feature names given so far (case-insensitive)
+Dim gDupFixed As Long, gRenameFail As Long, gPropFail As Long
 
 Sub main()
     ExportCrateWeldment
@@ -69,6 +108,16 @@ End Function
 
 Function FmtIn(ByVal v As Double) As String
     FmtIn = Format(v, "0.0###")
+End Function
+
+' Inches for names and cut-list text: at most 4 decimals, no trailing zeros or point (35, 31.125, 20.6875).
+Function NumTxt(ByVal v As Double) As String
+    Dim s As String
+    ' Format writes the Windows decimal separator; the pattern has no thousands separator, so "," is decimal
+    s = Replace(Format(Round(v, 4), "0.####"), ",", ".")
+    If Right$(s, 1) = "." Then s = Left$(s, Len(s) - 1)
+    If s = "-0" Then s = "0"
+    NumTxt = s
 End Function
 
 Function InchToM(ByVal inches As Double) As Double
@@ -335,10 +384,11 @@ End Function
 ' One member as a solid (CSV inches). Panels: the start/end points are opposite corners of the
 ' sheet and thick is the sheet thickness along thickAxis. Lumber: the points are the centreline,
 ' face is the width across it and thick is along thickAxis (so diagonals come out angled).
+' Returns the new body feature, or Nothing.
 Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
     ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
     ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
-    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String) As Boolean
+    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String) As Object
 
     Dim modeler As Object, mathUtil As Object, body As Object, xForm As Object, feat As Object
     Dim e1(0 To 2) As Double, e2(0 To 2) As Double, e3(0 To 2) As Double
@@ -346,7 +396,7 @@ Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
     Dim sz(0 To 2) As Double, arr(0 To 15) As Double
     Dim L As Double, i As Long, ta As Long
 
-    AddMemberBox = False
+    Set AddMemberBox = Nothing
     p1(0) = x1: p1(1) = y1: p1(2) = z1
     p2(0) = x2: p2(1) = y2: p2(2) = z2
     ta = InStr("XYZ", UCase$(Left$(Trim$(thickAxis), 1))) - 1
@@ -406,11 +456,437 @@ Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
 
     Set feat = Part.CreateFeatureFromBody3(body, False, 0)
     If feat Is Nothing Then Set feat = Part.CreateFeatureFromBody3(body, False, 1)
-    AddMemberBox = Not (feat Is Nothing)
+    Set AddMemberBox = feat
     Exit Function
 Fail:
-    AddMemberBox = False
+    Set AddMemberBox = Nothing
 End Function
+
+' Member i's end points in build axes (see MATCH_REFERENCE_AXES).
+Sub MappedEnds(ByVal i As Long, ByRef q() As Double)
+    Dim j As Long
+    For j = 0 To 5: q(j) = gMem(i).p(j): Next j
+    MapPoint q(0), q(1), q(2)
+    MapPoint q(3), q(4), q(5)
+End Sub
+
+Function HasPrefix(ByVal s As String, ByVal prefix As String) As Boolean
+    HasPrefix = (Left$(s, Len(prefix)) = prefix)
+End Function
+
+' Feature tree folder for a CSV group: 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other.
+Function FolderOf(ByVal grp As String) As Long
+    Dim g As String
+    g = LCase$(Trim$(grp))
+    If HasPrefix(g, "skid") Or HasPrefix(g, "stringer") Or HasPrefix(g, "deck") Then
+        FolderOf = 1
+    ElseIf HasPrefix(g, "side") Or HasPrefix(g, "panelside") Then
+        FolderOf = 2
+    ElseIf HasPrefix(g, "end") Or HasPrefix(g, "panelend") Then
+        FolderOf = 3
+    ElseIf HasPrefix(g, "lid") Or HasPrefix(g, "panellid") Then
+        FolderOf = 4
+    Else
+        FolderOf = 5
+    End If
+End Function
+
+Function FolderName(ByVal f As Long) As String
+    FolderName = Choose(f, "Base", "Side walls", "End walls", "Lid", "Other")
+End Function
+
+' Panel material for names: "OSB", else the ProfileKey upper-cased without its thickness ("PLY 3/4" -> "PLY").
+Function PanelLabel(ByVal prof As String) As String
+    Dim s As String
+    If HasPrefix(NormKey(prof), "osb") Then PanelLabel = "OSB": Exit Function
+    s = UCase$(Trim$(prof))
+    Do While Len(s) > 0 And InStr("0123456789/.-"" ", Right$(s, 1)) > 0
+        s = Left$(s, Len(s) - 1)
+    Loop
+    If Len(s) = 0 Then s = UCase$(Trim$(prof))
+    PanelLabel = s
+End Function
+
+' Folder, cut key and cut-list texts of member i (lumber: profile + CSV length; panels: sheet size).
+Sub SetCutInfo(ByVal i As Long)
+    Dim ext(0 To 2) As Double, ta As Long, j As Long, a As Double, b As Double
+    With gMem(i)
+        .fold = FolderOf(.grp)
+        If .isPanel Then
+            For j = 0 To 2
+                ext(j) = Abs(.p(3 + j) - .p(j))
+            Next j
+            ta = InStr("XYZ", Left$(.thickAx & " ", 1)) - 1
+            If ta < 0 Then
+                ta = 0
+                For j = 1 To 2
+                    If ext(j) < ext(ta) Then ta = j
+                Next j
+            End If
+            a = -1#: b = -1#
+            For j = 0 To 2
+                If j <> ta Then
+                    If a < 0 Then a = ext(j) Else b = ext(j)
+                End If
+            Next j
+            .sizeTxt = NumTxt(MinD(a, b)) & "x" & NumTxt(MaxD(a, b))
+            .longSide = MaxD(a, b)
+            .cutKey = "panel|" & .sizeTxt
+            .cutTxt = PanelLabel(.prof) & " " & .sizeTxt
+            .cutDesc = .cutTxt & " x " & NumTxt(.thickH)
+        Else
+            If .lenIn <= 0 Then .lenIn = Sqr((.p(3) - .p(0)) ^ 2 + (.p(4) - .p(1)) ^ 2 + (.p(5) - .p(2)) ^ 2)
+            .cutKey = NormKey(.prof) & "|" & NumTxt(.lenIn)
+            .cutTxt = .prof & " x " & NumTxt(.lenIn)
+            .cutDesc = .cutTxt
+        End If
+    End With
+End Sub
+
+' base, or base #2, #3, ... when the name is already used (SolidWorks ignores a duplicate rename).
+Function UniqueName(ByVal base As String) As String
+    Dim s As String, n As Long
+    s = Replace(base, "@", "-")
+    base = s
+    n = 1
+    Do While gUsed.Exists(s)
+        n = n + 1
+        s = base & " #" & n
+    Loop
+    If n > 1 Then gDupFixed = gDupFixed + 1
+    gUsed(s) = True
+    UniqueName = s
+End Function
+
+' Renames a feature and returns the name it ends up with. For a body feature the body takes the same name.
+Function RenameFeat(ByVal feat As Object, ByVal wanted As String) As String
+    Dim got As String
+    On Error Resume Next
+    feat.Name = wanted
+    got = CStr(feat.Name)
+    On Error GoTo 0
+    If StrComp(got, wanted, vbBinaryCompare) <> 0 Then gRenameFail = gRenameFail + 1
+    RenameFeat = got
+End Function
+
+' Sort order (a1, a2) before (b1, b2); ties (within NAME_TOL) go by CSV order ai / bi.
+Function SortsBefore(ByVal a1 As Double, ByVal a2 As Double, ByVal ai As Long, _
+                     ByVal b1 As Double, ByVal b2 As Double, ByVal bi As Long) As Boolean
+    If Abs(a1 - b1) > NAME_TOL Then
+        SortsBefore = (a1 < b1)
+    ElseIf Abs(a2 - b2) > NAME_TOL Then
+        SortsBefore = (a2 < b2)
+    Else
+        SortsBefore = (ai < bi)
+    End If
+End Function
+
+' 1-based position of member i among the members of its bucket bk(i), sorted by (s1, s2).
+Function RankOf(ByVal i As Long, ByRef bk() As String, ByRef s1() As Double, ByRef s2() As Double) As Long
+    Dim j As Long
+    RankOf = 1
+    For j = 1 To gN
+        If j <> i And bk(j) = bk(i) Then
+            If SortsBefore(s1(j), s2(j), j, s1(i), s2(i), i) Then RankOf = RankOf + 1
+        End If
+    Next j
+End Function
+
+Function CountIn(ByVal i As Long, ByRef bk() As String) As Long
+    Dim j As Long
+    For j = 1 To gN
+        If bk(j) = bk(i) Then CountIn = CountIn + 1
+    Next j
+End Function
+
+' 1 + the number of distinct s1 values (within NAME_TOL) below s1(i) in i's bucket.
+Function DistinctRank(ByVal i As Long, ByRef bk() As String, ByRef s1() As Double) As Long
+    Dim j As Long, k As Long, seen As Boolean
+    DistinctRank = 1
+    For j = 1 To gN
+        If bk(j) = bk(i) And s1(j) < s1(i) - NAME_TOL Then
+            seen = False
+            For k = 1 To j - 1
+                If bk(k) = bk(i) And Abs(s1(k) - s1(j)) <= NAME_TOL Then seen = True: Exit For
+            Next k
+            If Not seen Then DistinctRank = DistinctRank + 1
+        End If
+    Next j
+End Function
+
+Function KofN(ByVal k As Long, ByVal n As Long) As String
+    If n > 1 Then KofN = " (" & k & " of " & n & ")"
+End Function
+
+' Member names from the CSV group, position and size, in CSV axes so they do not depend on
+' MATCH_REFERENCE_AXES. Side L = centre Y below midY, end front = centre X below midX.
+Sub NameMembers(ByVal midX As Double, ByVal midY As Double)
+    Dim bk() As String, s1() As Double, s2() As Double, cx() As Double, cy() As Double, cz() As Double
+    Dim pairBk() As String, pairIdx() As Long
+    Dim i As Long, g As String, sd As String, en As String, r As Long, n As Long, nm As String
+
+    ReDim bk(1 To gN): ReDim s1(1 To gN): ReDim s2(1 To gN)
+    ReDim cx(1 To gN): ReDim cy(1 To gN): ReDim cz(1 To gN)
+    ReDim pairBk(1 To gN): ReDim pairIdx(1 To gN)
+    For i = 1 To gN
+        cx(i) = (gMem(i).p(0) + gMem(i).p(3)) / 2#
+        cy(i) = (gMem(i).p(1) + gMem(i).p(4)) / 2#
+        cz(i) = (gMem(i).p(2) + gMem(i).p(5)) / 2#
+    Next i
+
+    For i = 1 To gN
+        g = LCase$(gMem(i).grp)
+        If cy(i) < midY Then sd = "L" Else sd = "R"
+        If cx(i) < midX Then en = "front" Else en = "back"
+        bk(i) = g: s1(i) = cx(i): s2(i) = 0#
+        Select Case g
+            Case "skid", "deck", "panellid"
+            Case "stringer", "lidcleat": s1(i) = cy(i)
+            Case "lidcross": s2(i) = cy(i)
+            Case "siderail": bk(i) = g & sd: s1(i) = cz(i): s2(i) = cx(i)
+            Case "sidevert", "panelside": bk(i) = g & sd
+            Case "endrail": bk(i) = g & en: s1(i) = cz(i): s2(i) = cy(i)
+            Case "endvert", "panelend": bk(i) = g & en: s1(i) = cy(i)
+            Case Else: bk(i) = "*" & g: s1(i) = i
+        End Select
+    Next i
+
+    ' skid stacks: pair index by centre X, plies by Z inside the stack
+    For i = 1 To gN
+        pairBk(i) = "-"
+        If bk(i) = "skid" Then
+            pairIdx(i) = DistinctRank(i, bk, s1)
+            pairBk(i) = "skid" & pairIdx(i)
+        End If
+    Next i
+
+    For i = 1 To gN
+        g = LCase$(gMem(i).grp)
+        If cy(i) < midY Then sd = "L" Else sd = "R"
+        If cx(i) < midX Then en = "front" Else en = "back"
+        If g = "skid" Then
+            r = RankOf(i, pairBk, cz, cy)
+            n = CountIn(i, pairBk)
+            If n = 2 Then
+                If r = 1 Then nm = "lower" Else nm = "upper"
+            Else
+                nm = "ply " & r
+            End If
+            nm = "Skid " & pairIdx(i) & " (" & nm & ") " & gMem(i).cutTxt
+        Else
+            r = RankOf(i, bk, s1, s2)
+            n = CountIn(i, bk)
+            Select Case g
+                Case "stringer": nm = "Stringer " & r & " " & gMem(i).cutTxt
+                Case "deck": nm = "Deck " & Format(r, "00") & " " & gMem(i).cutTxt
+                Case "siderail": nm = "Side " & sd & " rail " & r & " " & gMem(i).cutTxt
+                Case "sidevert": nm = "Side " & sd & " vert " & r & " " & gMem(i).cutTxt
+                Case "endrail": nm = "End " & en & " rail " & r & " " & gMem(i).cutTxt
+                Case "endvert": nm = "End " & en & " vert " & r & " " & gMem(i).cutTxt
+                Case "lidcleat": nm = "Lid cleat " & r & " " & gMem(i).cutTxt
+                Case "lidcross": nm = "Lid cross " & r & " " & gMem(i).cutTxt
+                Case "panelside": nm = "Side wall " & sd & " " & gMem(i).cutTxt & KofN(r, n)
+                Case "panelend": nm = "End wall " & en & " " & gMem(i).cutTxt & KofN(r, n)
+                Case "panellid": nm = "Lid " & gMem(i).cutTxt & KofN(r, n)
+                Case Else: nm = gMem(i).grp & " " & r & " " & gMem(i).cutTxt
+            End Select
+        End If
+        gMem(i).nm = UniqueName(nm)
+    Next i
+End Sub
+
+' Moves feats into a new feature tree folder. They must be consecutive in the tree.
+Function MakeFolder(ByVal Part As Object, ByVal feats As Collection, ByVal folderName As String) As Boolean
+    Dim f As Variant, fold As Object
+    On Error Resume Next
+    Part.ClearSelection2 True
+    For Each f In feats
+        f.Select2 True, 0
+    Next f
+    Set fold = Part.FeatureManager.InsertFeatureTreeFolder2(SW_FOLDER_CONTAINING)
+    Part.ClearSelection2 True
+    On Error GoTo 0
+    If fold Is Nothing Then Exit Function
+    RenameFeat fold, UniqueName(folderName)
+    MakeFolder = True
+End Function
+
+Sub SetProp(ByVal cpm As Object, ByVal propName As String, ByVal propValue As String)
+    Dim rc As Long
+    rc = -1
+    On Error Resume Next
+    rc = cpm.Add3(propName, SW_CUSTOM_INFO_TEXT, propValue, SW_PROP_REPLACE)
+    On Error GoTo 0
+    If rc <> 0 Then gPropFail = gPropFail + 1
+End Sub
+
+Function HasProp(ByVal cpm As Object, ByVal propName As String) As Boolean
+    Dim propNames As Variant, i As Long
+    On Error Resume Next
+    propNames = cpm.GetNames
+    On Error GoTo 0
+    If Not IsArray(propNames) Then Exit Function
+    For i = LBound(propNames) To UBound(propNames)
+        If StrComp(CStr(propNames(i)), propName, vbTextCompare) = 0 Then HasProp = True: Exit Function
+    Next i
+End Function
+
+Function JoinDesc(ByVal head As String, ByVal descs As Object) As String
+    JoinDesc = head
+    If descs.Count > 0 Then JoinDesc = head & " - " & Join(descs.keys, "; ")
+End Function
+
+' Weldment cut list: SolidWorks groups identical bodies into cut-list items. Each item is renamed after its
+' cut key and gets Description and LENGTH (panels also PANEL SIZE). SolidWorks' own QUANTITY (linked to the
+' body count) is kept. The items are compared with the CSV grouping (profile + length, panels by size), the
+' same grouping as the Excel Cut List. Returns the finish-message paragraph.
+Function FinishCutList(ByVal Part As Object, ByVal nameIdx As Object, ByVal weldOk As Long) As String
+    Dim feat As Object, nxt As Object, bf As Object, subF As Object, ibf As Object, cpm As Object
+    Dim bodies As Variant, b As Long, idx As Long, first As Long, qty As Long, got As Long, nUnknown As Long
+    Dim nItems As Long, nBad As Long, nStruct As Long, ok As Boolean
+    Dim expQty As Object, expTxt As Object, swQty As Object, keys As Object, descs As Object, k As Variant
+    Dim tn As String, bodyName As String, itemName As String, note As String, lines As String, detail As String
+
+    Set expQty = CreateObject("Scripting.Dictionary")
+    Set expTxt = CreateObject("Scripting.Dictionary")
+    Set swQty = CreateObject("Scripting.Dictionary")
+    For idx = 1 To gN
+        If gMem(idx).built <> BUILT_STRUCT Then
+            expQty(gMem(idx).cutKey) = expQty(gMem(idx).cutKey) + 1
+            If Not expTxt.Exists(gMem(idx).cutKey) Then expTxt(gMem(idx).cutKey) = gMem(idx).cutTxt
+        End If
+    Next idx
+
+    ' Errors below leave the object Nothing / the text empty; each result is read into a variable before it
+    ' is tested, because under Resume Next a failing If condition runs the If branch.
+    On Error Resume Next
+    Set feat = Part.FirstFeature
+    Do While Not feat Is Nothing
+        tn = ""
+        tn = feat.GetTypeName2
+        If tn = "SolidBodyFolder" Then Exit Do
+        Set nxt = Nothing
+        Set nxt = feat.GetNextFeature
+        Set feat = nxt
+    Loop
+    If feat Is Nothing Then
+        On Error GoTo 0
+        FinishCutList = "Cut list items: 0 (CSV cut groups: " & expQty.Count & ") - MISMATCH" & vbCrLf & _
+                        "Solid Bodies folder not found."
+        Exit Function
+    End If
+
+    Set bf = feat.GetSpecificFeature2
+    bf.SetAutomaticCutList True
+    bf.SetAutomaticUpdate True
+    bf.UpdateCutList
+    Part.ForceRebuild3 True
+
+    Set subF = feat.GetFirstSubFeature
+    Do While Not subF Is Nothing
+        tn = ""
+        tn = subF.GetTypeName2
+        If tn = "CutListFolder" Then
+            nItems = nItems + 1
+            Set ibf = Nothing
+            Set ibf = subF.GetSpecificFeature2
+            qty = 0
+            qty = ibf.GetBodyCount
+            bodies = Empty
+            bodies = ibf.GetBodies
+            Set keys = CreateObject("Scripting.Dictionary")
+            Set descs = CreateObject("Scripting.Dictionary")
+            first = 0: nUnknown = 0
+            If IsArray(bodies) Then
+                For b = LBound(bodies) To UBound(bodies)
+                    bodyName = ""
+                    bodyName = bodies(b).Name
+                    If nameIdx.Exists(bodyName) Then
+                        idx = nameIdx(bodyName)
+                        If first = 0 Then first = idx
+                        keys(gMem(idx).cutKey) = gMem(idx).cutTxt
+                        If Len(gMem(idx).desc) > 0 Then descs(gMem(idx).desc) = True
+                    Else
+                        nUnknown = nUnknown + 1
+                    End If
+                Next b
+            End If
+            itemName = ""
+            itemName = subF.Name
+            Set cpm = Nothing
+            Set cpm = subF.CustomPropertyManager
+
+            If keys.Count = 1 And nUnknown = 0 Then
+                itemName = RenameFeat(subF, UniqueName(gMem(first).cutTxt))
+                SetProp cpm, "Description", JoinDesc(gMem(first).cutDesc, descs)
+                If gMem(first).isPanel Then
+                    SetProp cpm, "PANEL SIZE", gMem(first).sizeTxt
+                    SetProp cpm, "LENGTH", NumTxt(gMem(first).longSide)
+                Else
+                    SetProp cpm, "LENGTH", NumTxt(gMem(first).lenIn)
+                End If
+                swQty(gMem(first).cutKey) = swQty(gMem(first).cutKey) + qty
+                note = ""
+            ElseIf keys.Count = 0 And weldOk > 0 Then
+                nStruct = nStruct + 1
+                note = " (Structural Member item, not checked)"
+            ElseIf keys.Count = 0 Then
+                nBad = nBad + 1
+                note = " (bodies not from the CSV)"
+            Else
+                nBad = nBad + 1
+                SetProp cpm, "Description", "MIXED: " & JoinDesc(Join(keys.Items, "; "), descs)
+                note = " (MIXED)"
+            End If
+            If Not HasProp(cpm, "QUANTITY") Then SetProp cpm, "QUANTITY", CStr(qty)
+            lines = lines & vbCrLf & itemName & ": " & qty & note
+        End If
+        Set nxt = Nothing
+        Set nxt = subF.GetNextSubFeature
+        Set subF = nxt
+    Loop
+    On Error GoTo 0
+
+    ok = (nBad = 0 And nItems - nStruct = expQty.Count)
+    For Each k In expQty.keys
+        got = 0
+        If swQty.Exists(k) Then got = swQty(k)
+        If got <> expQty(k) Then
+            ok = False
+            detail = detail & vbCrLf & "CSV has " & expTxt(k) & ": " & expQty(k) & ", SolidWorks " & got
+        End If
+    Next k
+    For Each k In swQty.keys
+        If Not expQty.Exists(k) Then ok = False
+    Next k
+
+    FinishCutList = "Cut list items: " & nItems & " (CSV cut groups: " & expQty.Count & ") - " & _
+                    IIf(ok, "OK", "MISMATCH") & _
+                    IIf(nStruct > 0, " (Structural Member items not checked: " & nStruct & ")", "") & _
+                    lines & detail
+End Function
+
+' MsgBox in pages of at most MSG_MAX characters, split at blank lines.
+Sub ShowReport(ByVal msg As String)
+    Dim paras As Variant, pages As Collection, pg As String, i As Long, n As Long, p As Variant
+    paras = Split(msg, vbCrLf & vbCrLf)
+    Set pages = New Collection
+    For i = LBound(paras) To UBound(paras)
+        If Len(pg) > 0 And Len(pg) + 4 + Len(paras(i)) > MSG_MAX Then
+            pages.Add pg
+            pg = ""
+        End If
+        If Len(pg) > 0 Then pg = pg & vbCrLf & vbCrLf
+        pg = pg & paras(i)
+    Next i
+    If Len(pg) > 0 Then pages.Add pg
+    n = pages.Count
+    i = 0
+    For Each p In pages
+        i = i + 1
+        MsgBox Left$(p, MSG_MAX), vbInformation, "Export to SolidWorks" & IIf(n > 1, " (" & i & " of " & n & ")", "")
+    Next p
+End Sub
 
 Sub ExportCrateWeldment()
     Dim Part As Object
@@ -418,17 +894,20 @@ Sub ExportCrateWeldment()
     Dim csvPath As String, textLine As String, cols As Variant
     Dim dict As Object, k As Variant, item As Variant
     Dim profFile As String, outPath As String, root As String, grp As String, key As String
-    Dim feat As Object
-    Dim x1 As Double, y1 As Double, z1 As Double, x2 As Double, y2 As Double, z2 As Double
+    Dim feat As Object, sketchFeat As Object, weldFeat As Object, nameIdx As Object
+    Dim q(0 To 5) As Double
     Dim errors As Long, warnings As Long
-    Dim sketchName As String
+    Dim sketchName As String, actual As String
     Dim faceW As Double, thickH As Double, axis As String, isPanel As Boolean
     Dim weldOk As Long, boxOk As Long, boxFail As Long, panelOk As Long
     Dim usedFallback As Boolean
-    Dim msg As String
-    Dim grpCount As Object, runAx As String, ta As Long, ra As Long, i As Long, nBodies As Long
+    Dim msg As String, foldTxt As String, cutTxt As String
+    Dim grpCount As Object, runAx As String, ta As Long, ra As Long, i As Long, f As Long, nBodies As Long
     Dim p1(0 To 2) As Double, p2(0 To 2) As Double, bbLo(0 To 2) As Double, bbHi(0 To 2) As Double
     Dim lo As Double, hi As Double, half As Double, sx As Double, sy As Double, sz As Double, groups As String
+    Dim midX As Double, midY As Double
+    Dim structFeats As Collection, folderFeats(1 To 5) As Collection, folderOk(1 To 5) As Boolean
+    Dim structFolderOk As Boolean
 
     Set swApp = Application.SldWorks
     root = DesignerRoot()
@@ -445,6 +924,8 @@ Sub ExportCrateWeldment()
     ' CSV: MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis,SpliceID
     Set dict = CreateObject("Scripting.Dictionary")
     Set grpCount = CreateObject("Scripting.Dictionary")
+    gN = 0
+    ReDim gMem(1 To 64)
     Set ts = fso.OpenTextFile(csvPath, 1)
     If Not ts.AtEndOfStream Then ts.ReadLine
     Do While Not ts.AtEndOfStream
@@ -484,30 +965,62 @@ Sub ExportCrateWeldment()
         nBodies = nBodies + 1
         grp = Trim$(cols(1))
         grpCount(grp) = grpCount(grp) + 1
-        MapPoint p1(0), p1(1), p1(2)
-        MapPoint p2(0), p2(1), p2(2)
-        axis = MapAxis(axis)
+        gN = gN + 1
+        If gN > UBound(gMem) Then ReDim Preserve gMem(1 To 2 * gN)
+        gMem(gN).grp = grp
+        gMem(gN).prof = Trim$(cols(2))
+        For i = 0 To 2
+            gMem(gN).p(i) = p1(i): gMem(gN).p(3 + i) = p2(i)
+        Next i
+        gMem(gN).faceW = faceW: gMem(gN).thickH = thickH: gMem(gN).thickAx = axis
+        gMem(gN).runAx = runAx: gMem(gN).isPanel = isPanel
+        gMem(gN).lenIn = Val(cols(10)): gMem(gN).desc = Trim$(cols(11))
+        gMem(gN).built = BUILT_NONE
+        SetCutInfo gN
         If isPanel Then
             key = "|panel|"
         Else
-            key = key & "|" & MapAxis(runAx) & "|" & axis
+            key = key & "|" & MapAxis(runAx) & "|" & MapAxis(axis)
         End If
         If Not dict.Exists(key) Then dict.Add key, New Collection
-        dict(key).Add Array(p1(0), p1(1), p1(2), p2(0), p2(1), p2(2), faceW, thickH, axis, isPanel)
+        dict(key).Add gN
 Cont:
     Loop
     ts.Close
 
-    If dict.Count = 0 Then
+    If gN = 0 Then
         MsgBox "No members in CSV", vbExclamation
         Exit Sub
     End If
 
+    Set gUsed = CreateObject("Scripting.Dictionary")
+    gUsed.CompareMode = vbTextCompare
+    gDupFixed = 0: gRenameFail = 0: gPropFail = 0
+    midX = (bbLo(0) + bbHi(0)) / 2#
+    midY = (bbLo(1) + bbHi(1)) / 2#
+    NameMembers midX, midY
+
     Set Part = swApp.NewPart
+    If Part Is Nothing Then
+        MsgBox "SolidWorks did not create a new part.", vbExclamation
+        Exit Sub
+    End If
     swApp.Visible = True
     usedFallback = False
     weldOk = 0: boxOk = 0: boxFail = 0: panelOk = 0
+    Set nameIdx = CreateObject("Scripting.Dictionary")
+    nameIdx.CompareMode = vbTextCompare
 
+    ' Must come before the first body: every body feature created after it is a weldment body.
+    Set weldFeat = Nothing
+    On Error Resume Next
+    Set weldFeat = Part.FeatureManager.InsertWeldmentFeature()
+    On Error GoTo 0
+
+    ' Structural Members, only for a profile that has a file in sw_profiles\: one feature per profile + run
+    ' axis + thickness axis group, named "<profile> members <run>-run", all of them (with their 3D sketches)
+    ' in one "Structural members" folder. UNTESTED: no profile files exist on the test PC.
+    Set structFeats = New Collection
     For Each k In dict.keys
         profFile = ""
         If k <> "|panel|" And InStr(CStr(k), "|D|") = 0 Then profFile = ProfileFile(root, Split(CStr(k), "|")(0))
@@ -515,14 +1028,17 @@ Cont:
         If Len(profFile) > 0 Then
             Part.Insert3DSketch2 True
             For Each item In dict(k)
-                x1 = InchToM(CDbl(item(0))): y1 = InchToM(CDbl(item(1))): z1 = InchToM(CDbl(item(2)))
-                x2 = InchToM(CDbl(item(3))): y2 = InchToM(CDbl(item(4))): z2 = InchToM(CDbl(item(5)))
-                Part.SketchManager.CreateLine x1, y1, z1, x2, y2, z2
+                MappedEnds CLng(item), q
+                Part.SketchManager.CreateLine InchToM(q(0)), InchToM(q(1)), InchToM(q(2)), _
+                                              InchToM(q(3)), InchToM(q(4)), InchToM(q(5))
             Next item
             Part.Insert3DSketch2 True
 
             On Error Resume Next
-            sketchName = Part.FeatureByPositionReverse(0).Name
+            Set sketchFeat = Nothing
+            Set sketchFeat = Part.FeatureByPositionReverse(0)
+            sketchName = ""
+            sketchName = sketchFeat.Name
             Part.ClearSelection2 True
             Part.Extension.SelectByID2 sketchName, "SKETCH", 0, 0, 0, False, 0, Nothing, 0
             Set feat = Nothing
@@ -531,26 +1047,51 @@ Cont:
             If feat Is Nothing Then Set feat = Part.FeatureManager.InsertStructuralWeldment3(profFile, 1, True)
             On Error GoTo 0
 
+            If Not sketchFeat Is Nothing Then structFeats.Add sketchFeat
             If Not feat Is Nothing Then
                 weldOk = weldOk + 1
-                GoTo NextProf
+                i = CLng(dict(k).Item(1))
+                RenameFeat feat, UniqueName(gMem(i).prof & " members " & gMem(i).runAx & "-run")
+                structFeats.Add feat
+                For Each item In dict(k)
+                    gMem(CLng(item)).built = BUILT_STRUCT
+                Next item
+            Else
+                usedFallback = True
             End If
-            usedFallback = True
         ElseIf k <> "|panel|" Then
             usedFallback = True
         End If
-
-        For Each item In dict(k)
-            If AddMemberBox(Part, CBool(item(9)), CDbl(item(0)), CDbl(item(1)), CDbl(item(2)), _
-                    CDbl(item(3)), CDbl(item(4)), CDbl(item(5)), CDbl(item(6)), CDbl(item(7)), CStr(item(8))) Then
-                If CBool(item(9)) Then panelOk = panelOk + 1 Else boxOk = boxOk + 1
-            Else
-                boxFail = boxFail + 1
-            End If
-        Next item
-NextProf:
     Next k
 
+    ' Solid boxes in folder order (CSV order inside a folder), so each folder's features are consecutive.
+    For f = 1 To 5
+        Set folderFeats(f) = New Collection
+        For i = 1 To gN
+            If gMem(i).fold = f And gMem(i).built = BUILT_NONE Then
+                MappedEnds i, q
+                Set feat = AddMemberBox(Part, gMem(i).isPanel, q(0), q(1), q(2), q(3), q(4), q(5), _
+                                        gMem(i).faceW, gMem(i).thickH, MapAxis(gMem(i).thickAx))
+                If feat Is Nothing Then
+                    boxFail = boxFail + 1
+                Else
+                    gMem(i).built = BUILT_BOX
+                    If gMem(i).isPanel Then panelOk = panelOk + 1 Else boxOk = boxOk + 1
+                    actual = RenameFeat(feat, gMem(i).nm)
+                    If Len(actual) > 0 Then nameIdx(actual) = i
+                    folderFeats(f).Add feat
+                End If
+            End If
+        Next i
+    Next f
+
+    If structFeats.Count > 0 Then structFolderOk = MakeFolder(Part, structFeats, "Structural members")
+    For f = 1 To 5
+        If folderFeats(f).Count > 0 Then folderOk(f) = MakeFolder(Part, folderFeats(f), FolderName(f))
+    Next f
+    Part.ForceRebuild3 True
+
+    cutTxt = FinishCutList(Part, nameIdx, weldOk)
     Part.ForceRebuild3 True
     outPath = root & "\Exports\Crate_Weldment_" & Format(Now, "yyyymmdd_hhnnss") & ".SLDPRT"
     Part.SaveAs4 outPath, 0, 1, errors, warnings
@@ -560,6 +1101,18 @@ NextProf:
     Next k
     sx = bbHi(0) - bbLo(0): sy = bbHi(1) - bbLo(1): sz = bbHi(2) - bbLo(2)
     MapPoint sx, sy, sz
+
+    foldTxt = "Folders: "
+    For f = 1 To 5
+        If f < 5 Or folderFeats(5).Count > 0 Then
+            foldTxt = foldTxt & IIf(f > 1, ", ", "") & FolderName(f) & " " & folderFeats(f).Count
+            If folderFeats(f).Count > 0 And Not folderOk(f) Then foldTxt = foldTxt & " (folder FAILED)"
+        End If
+    Next f
+    If structFeats.Count > 0 Then
+        foldTxt = foldTxt & ", Structural members " & weldOk & IIf(structFolderOk, "", " (folder FAILED)")
+    End If
+
     msg = "Saved " & outPath & vbCrLf & vbCrLf & _
           "Bodies in the CSV: " & nBodies & " (" & groups & ")" & vbCrLf & _
           "CSV bounding box (" & IIf(MATCH_REFERENCE_AXES, "reference axes X width, Y up, Z length", "X length, Y width, Z up") & "): " & _
@@ -568,8 +1121,17 @@ NextProf:
           "Solid lumber boxes OK: " & boxOk & vbCrLf & _
           "Panels OK: " & panelOk & vbCrLf & _
           "Members failed: " & boxFail & vbCrLf & vbCrLf & _
+          "Weldment: " & IIf(weldFeat Is Nothing, "FAILED", "OK") & vbCrLf & _
+          foldTxt
+    If gDupFixed > 0 Then msg = msg & vbCrLf & "Duplicate names fixed: " & gDupFixed
+    If gRenameFail > 0 Then msg = msg & vbCrLf & "Names SolidWorks did not accept: " & gRenameFail
+    If gPropFail > 0 Then msg = msg & vbCrLf & "Cut-list properties not written: " & gPropFail
+    msg = msg & vbCrLf & vbCrLf & cutTxt & vbCrLf & vbCrLf & _
           "Reference crate (inside 56.125 x 31.125 x 33): 44 bodies, 60 x 35 x 40.9375 in" & _
-          IIf(MATCH_REFERENCE_AXES, " (35 x 40.9375 x 60 in these axes)", "") & " - see SW_REBUILD_STEPS.md."
+          IIf(MATCH_REFERENCE_AXES, " (35 x 40.9375 x 60 in these axes)", "") & "," & vbCrLf & _
+          "folders Base 19, Side walls 10, End walls 10, Lid 5, 11 cut-list items (2x6 x 35: 6," & vbCrLf & _
+          "2x6 x 60: 3, 2x6 x 31.125: 10, 2x4 x 60: 6, 2x4 x 29: 4, 2x4 x 31.125: 4, 2x4 x 27.5: 4," & vbCrLf & _
+          "2x4 x 28: 2, OSB 36x60: 2, OSB 31.125x34.5: 2, OSB 35x60: 1) - see SW_REBUILD_STEPS.md."
     If usedFallback And weldOk = 0 Then
         msg = msg & vbCrLf & vbCrLf & _
               "Lumber built as solid boxes (weldment profiles missing or insert failed)." & vbCrLf & _
@@ -580,5 +1142,5 @@ NextProf:
               "and deck boards lie flat and wall / lid frame members lie flat on the sheathing; fix a group" & vbCrLf & _
               "with its Rotation angle (90) in the Structural Member PropertyManager."
     End If
-    MsgBox msg, vbInformation
+    ShowReport msg
 End Sub
