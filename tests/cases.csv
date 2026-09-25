@@ -1,0 +1,27 @@
+case,K2,M2,K3,M3,K4,M4,K5,M5,K6,K7,N4,N5,D3,K10,M10,K11,M11,expect
+48x40x36 gap 0,48,40,36,0,,,,,,,,,,,,,,
+48x40x36 gap 2,48,40,36,2,,,,,,,,,,,,,,
+24x24x60 lay-down off,24,24,60,0,,,,,,,,,,,No,,,
+24x24x60 lay-down on,24,24,60,0,,,,,,,,,,,Yes,,,laydown
+96x48x48 header spacing 24,96,48,48,0,,,,,,,,,,24,,,,
+150x40x40 splice,150,40,40,0,,,,,,,,,,24,,,,splice
+48x40x36 kerf 0,48,40,36,0,,,,,,,,,0,,,,,
+48x40x36 kerf 0.125,48,40,36,0,,,,,,,,,0.125,,,,,
+40x60x30 W>L,40,60,30,0,,,,,,,,,,,,,,
+walls/lid Plywood 1/4,48,40,36,1,,,,,,,Plywood 1/4,Plywood 1/4,,,,,,
+walls/lid Plywood 3/8,48,40,36,1,,,,,,,Plywood 3/8,Plywood 3/8,,,,,,
+walls/lid Plywood 1/2,48,40,36,1,,,,,,,Plywood 1/2,Plywood 1/2,,,,,,
+walls/lid Plywood 5/8,48,40,36,1,,,,,,,Plywood 5/8,Plywood 5/8,,,,,,
+walls/lid Plywood 3/4,48,40,36,1,,,,,,,Plywood 3/4,Plywood 3/4,,,,,,
+walls/lid OSB 7/16,48,40,36,1,,,,,,,OSB 7/16,OSB 7/16,,,,,,
+walls/lid OSB 1/2,48,40,36,1,,,,,,,OSB 1/2,OSB 1/2,,,,,,
+walls/lid (none) - open frame,48,40,36,1,,,,,,,(none),(none),,,,,,
+floor OSB 23/32 no deck,100,40,30,0,,,(none),,,OSB 23/32,,,,30,,,,
+floor OSB 7/16,48,40,36,0,,,,,,OSB 7/16,,,,,,,,
+floor Plywood 3/4,48,40,36,0,,,,,,Plywood 3/4,,,,,,,,
+floor Plywood 1/2,48,40,36,0,,,,,,Plywood 1/2,,,,,,,,
+deck 1x6 bottom 1x4 skids 4x6,60,48,30,0,4x6,3,1x6,,1x4,,,,,24,,,,
+top gap 3 cushion 2,48,40,36,1,,,,,,,,,,,,3,2,
+48x40 pallet,48,40,0,0,,,,,,,,,,,,,,pallet
+bad input: length -5,-5,40,36,0,,,,,,,,,,,,,,input_error
+bad input: gap 30,48,40,36,30,,,,,,,,,,,,,,input_error

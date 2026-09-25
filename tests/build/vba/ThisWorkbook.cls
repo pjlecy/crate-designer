@@ -12,4 +12,13 @@ Private Sub Workbook_Open()
     ws.Shapes("btnPurchase").OnAction = "'" & Me.Name & "'!OpenPurchaseSummary"
     ws.Shapes("btnGenerate").OnAction = "'" & Me.Name & "'!GenerateCrateFromSize"
     ws.Shapes("btnRecalcTiny").OnAction = "'" & Me.Name & "'!RecalcNestManual"
+    ws.Shapes("btnExportSW").OnAction = "'" & Me.Name & "'!ExportToSolidWorks"
+    ws.Shapes("btnPrintTraveler").OnAction = "'" & Me.Name & "'!PrintTraveler"
+    ws.Shapes("btnSaveJob").OnAction = "'" & Me.Name & "'!SaveJob"
+    ws.Shapes("btnLoadJob").OnAction = "'" & Me.Name & "'!LoadJob"
+End Sub
+
+Private Sub Workbook_BeforePrint(Cancel As Boolean)
+    On Error Resume Next
+    UpdatePrintHeaders
 End Sub

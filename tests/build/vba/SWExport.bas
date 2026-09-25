@@ -569,6 +569,88 @@ Public Sub WritePlacementCsv(ByVal sh As Worksheet)
     On Error GoTo 0
 End Sub
 
+' Empties SW Export, rewrites sw_placement.csv as header-only and clears the Layout, so nothing
+' downstream can use geometry that no longer matches the BOM. reason is shown on Layout and Designer.
+Public Sub ResetSWExport(ByVal reason As String)
+    Dim sh As Worksheet, lay As Worksheet, ws As Worksheet, wasProt As Boolean
+    On Error Resume Next
+    EnsureSWExportSheet sh
+    WritePlacementCsv sh
+    RefreshCrateLayout
+    Set lay = ThisWorkbook.Worksheets("Layout")
+    If Not lay Is Nothing Then
+        lay.Range("B3").Value = reason
+        lay.Range("B3").Font.Color = RGB(185, 28, 28)
+    End If
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    ws.Range("P10:S11").ClearContents
+    ws.Range("P10").Value = reason
+    ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
+' Longest active stock length for a lumber profile on Stock Lumber (0 = not stocked).
+Public Function MaxStockLen(ByVal prof As String) As Double
+    Dim st As Worksheet, r As Long, best As Double, p As String
+    On Error Resume Next
+    Set st = ThisWorkbook.Worksheets("Stock Lumber")
+    If st Is Nothing Then Exit Function
+    p = LCase$(Replace(Replace(Trim$(prof), " ", ""), ChrW(215), "x"))
+    For r = 5 To 104
+        If LCase$(Replace(Trim$(CStr(st.Cells(r, 1).Value & "")), " ", "")) = p And _
+           UCase$(Trim$(CStr(st.Cells(r, 3).Value & ""))) = "YES" Then
+            If Val(st.Cells(r, 2).Value & "") > best Then best = Val(st.Cells(r, 2).Value & "")
+        End If
+    Next r
+    MaxStockLen = best
+End Function
+
+Private Function SpliceLimit(ByVal prof As String) As Double
+    SpliceLimit = MaxStockLen(prof)
+    If SpliceLimit <= 0 Then SpliceLimit = MAX_STOCK_LEN
+End Function
+
+' Number of equal pieces a member must be cut into to fit the longest active stick (1 = fits).
+Public Function SplicePieces(ByVal prof As String, ByVal cut As Double) As Long
+    Dim mx As Double
+    SplicePieces = 1
+    If Len(Trim$(prof)) = 0 Or cut <= 0 Then Exit Function
+    mx = SpliceLimit(prof)
+    If cut > mx + 0.0001 Then SplicePieces = -Int(-cut / mx)
+End Function
+
+' "" when the cut fits the longest active stick of that profile (144 in if the profile is not stocked).
+Public Function SpliceMsg(ByVal desc As String, ByVal prof As String, ByVal cut As Double) As String
+    Dim mx As Double, n As Long
+    If Len(Trim$(prof)) = 0 Or cut <= 0 Then Exit Function
+    mx = SpliceLimit(prof)
+    n = SplicePieces(prof, cut)
+    If n > 1 Then
+        SpliceMsg = desc & " (" & prof & ") is " & NumTxt(cut) & " in, longer than the " & NumTxt(mx) & _
+                    " in stock length - needs a splice (cut list uses " & n & " pieces of " & NumTxt(Round(cut / n, 3)) & " in)"
+    End If
+End Function
+
+' One warning per Designer lumber line whose cut is longer than any active stock stick
+' (such lines are left out of the Cut List and Purchase until they are split).
+Public Function SpliceWarnings(ByVal ws As Worksheet) As String
+    Dim r As Long, prof As String, cut As Double, n As Long, out As String
+    For r = 13 To 42
+        prof = Trim$(CStr(ws.Cells(r, 3).Value & ""))
+        cut = Val(ws.Cells(r, 4).Value & "")
+        n = SplicePieces(prof, cut)
+        If n > 1 Then
+            out = out & IIf(Len(out) > 0, " | ", "") & "Row " & r & " " & CStr(ws.Cells(r, 2).Value & "") & " (" & prof & ") is " & _
+                  NumTxt(cut) & " in, longer than the " & NumTxt(SpliceLimit(prof)) & " in stock length - needs a splice: enter it as " & _
+                  n & " pieces of " & NumTxt(Round(cut / n, 3)) & " in (left out of the Cut List until then)"
+        End If
+    Next r
+    SpliceWarnings = out
+End Function
+
 Public Function SWExportMemberCount() As Long
     Dim sh As Worksheet
     On Error Resume Next
