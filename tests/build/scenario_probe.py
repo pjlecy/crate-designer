@@ -49,16 +49,19 @@ def main() -> None:
                     print("  H", r, ws.Cells(r, 30).Value, ws.Cells(r, 32).Value, ws.Cells(r, 33).Value)
             sw = wb.Worksheets("SW Export")
             last = sw.Cells(sw.Rows.Count, 1).End(-4162).Row
+            groups: dict[str, int] = {}
             for r in range(2, last + 1):
-                sid = sw.Cells(r, 16).Value
                 g = sw.Cells(r, 2).Value
-                if sid or g in ("PanelWall", "Stringer"):
+                if g:
+                    groups[g] = groups.get(g, 0) + 1
+                if sw.Cells(r, 16).Value or "-v" in sys.argv:
                     print("  SW", [sw.Cells(r, c).Value for c in (1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 16)])
+            print("SW groups:", groups, "total", sum(groups.values()))
             cl = wb.Worksheets("Cut List")
             print("Cut List hdr:", [cl.Cells(3, c).Value for c in range(1, 9)])
         finally:
             wb.Close(False)
-    shutil.rmtree(tmp.parent, ignore_errors=True)
+    print("temp copy left in place:", tmp)
 
 
 if __name__ == "__main__":

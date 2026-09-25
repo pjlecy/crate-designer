@@ -232,7 +232,7 @@ Public Sub ShowViewBoth()
     ws.Range("AJ:AN").EntireColumn.Hidden = False
     ws.Range("B8").Value = "View: Both"
     On Error Resume Next
-    ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
@@ -248,7 +248,7 @@ Public Sub ShowViewLumber()
     ws.Range("AJ:AN").EntireColumn.Hidden = True
     ws.Range("B8").Value = "View: Lumber"
     On Error Resume Next
-    ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
@@ -264,7 +264,7 @@ Public Sub ShowViewPanels()
     ws.Range("AJ:AN").EntireColumn.Hidden = False
     ws.Range("B8").Value = "View: Panels"
     On Error Resume Next
-    ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
@@ -322,18 +322,10 @@ Private Sub PutLumber(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As Stri
     If qty <= 0 Or r > 42 Then Exit Sub
     ws.Range("B" & r).Value = desc
     ws.Range("C" & r).Value = prof
-    ws.Range("D" & r).Value = Round(cutIn, 3)
+    ws.Range("D" & r).Value = Round(cutIn, 4)
     ws.Range("E" & r).Value = qty
     If Len(note) > 0 Then ws.Range("F" & r).Value = note
     r = r + 1
-End Sub
-
-Private Sub QueueLine(ByRef lnKey() As String, ByRef lnDesc() As String, ByRef lnProf() As String, ByRef lnCut() As Double, _
-    ByRef lnQty() As Long, ByRef n As Long, ByVal key As String, ByVal desc As String, ByVal prof As String, _
-    ByVal cutIn As Double, ByVal qty As Long)
-    If qty <= 0 Or Len(prof) = 0 Or n >= UBound(lnDesc) Then Exit Sub
-    n = n + 1
-    lnKey(n) = key: lnDesc(n) = desc: lnProf(n) = prof: lnCut(n) = cutIn: lnQty(n) = qty
 End Sub
 
 Private Sub PutPanel(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As String, ByVal mat As String, ByVal w As Double, _
@@ -341,31 +333,27 @@ Private Sub PutPanel(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As Strin
     If qty <= 0 Or r > 42 Then Exit Sub
     ws.Cells(r, 15).Value = desc
     ws.Cells(r, 16).Value = mat
-    ws.Cells(r, 17).Value = Round(w, 3)
-    ws.Cells(r, 18).Value = Round(h, 3)
+    ws.Cells(r, 17).Value = Round(w, 4)
+    ws.Cells(r, 18).Value = Round(h, 4)
     ws.Cells(r, 19).Value = qty
     If Len(note) > 0 Then ws.Cells(r, 20).Value = note
     r = r + 1
 End Sub
 
-' Designer AD27:AH32 fastener lines (item AD:AE, qty AF, note AG:AH); blank qty = shop standard missing.
+' Designer AD27:AH32 fastener lines (item AD:AE, qty AF, note AG:AH). No sheathing fastener line until the
+' house-style fastener schedule (FastType + FastSpacing) is entered (pack 5 D3).
 Private Sub WriteHardwareBom(ByVal ws As Worksheet, ByRef g As CrateGeom)
-    Dim r As Long, perSide As Double, fType As String
+    Dim r As Long, perSide As Double, fType As String, sp As Double, what As String
     ws.Range("AD27:AH32").ClearContents
     r = 27
-    If g.hasWalls And Not g.palletOnly Then
-        If g.lapLong Then
-            ws.Cells(r, 30).Value = "Nails: sheathing to skids (2 walls)"
-            If g.nailSet Then ws.Cells(r, 32).Value = 2 * g.nailsLong
-            ws.Cells(r, 33).Value = IIf(g.nailSet, "@ " & NumTxt(g.nailSp) & " in, " & g.nailsLong & "/wall", "enter base nail spacing")
-            r = r + 1
-        End If
-        If g.lapShort Then
-            ws.Cells(r, 30).Value = "Nails: sheathing to end headers (2 walls)"
-            If g.nailSet Then ws.Cells(r, 32).Value = 2 * g.nailsShort
-            ws.Cells(r, 33).Value = IIf(g.nailSet, "@ " & NumTxt(g.nailSp) & " in, " & g.nailsShort & "/wall", "enter base nail spacing")
-            r = r + 1
-        End If
+    fType = ShopText("FastType")
+    If Not g.palletOnly And (g.hasWalls Or g.hasLid) And Len(fType) > 0 And ShopNum("FastSpacing", sp) And sp > 0 Then
+        If g.hasWalls Then what = "walls"
+        If g.hasLid Then what = what & IIf(Len(what) > 0, " + ", "") & "lid"
+        ws.Cells(r, 30).Value = "Fasteners: sheathing to frame (" & what & ")"
+        ws.Cells(r, 32).Value = SheathingNailCount(g, sp)
+        ws.Cells(r, 33).Value = fType & " @ " & NumTxt(sp) & " in along each frame member"
+        r = r + 1
     End If
     If gSpliceTotal > 0 Then
         fType = ShopText("SpliceFastType")
@@ -378,21 +366,6 @@ Private Sub WriteHardwareBom(ByVal ws As Worksheet, ByRef g As CrateGeom)
         End If
     End If
 End Sub
-
-Private Function WallNote(ByRef g As CrateGeom, ByVal zBot As Double, ByVal isLong As Boolean) As String
-    Dim lapped As Boolean, memb As String, memBot As Double
-    If isLong Then
-        lapped = g.lapLong: memb = "skid": memBot = g.botT
-    Else
-        lapped = g.lapShort: memb = "end header": memBot = g.zSkidTop
-    End If
-    If lapped Then
-        WallNote = "laps " & memb & ", bottom z=" & NumTxt(zBot) & IIf(Abs(zBot - memBot) < 0.001, " flush", " at ground clearance")
-    Else
-        WallNote = "no " & memb & " lap, bottom z=" & NumTxt(zBot)
-    End If
-    If Not isLong Then WallNote = WallNote & ", fork openings clear"
-End Function
 
 ' Hidden workbook names holding text state (BomSource = generated / edited / imported / cleared / loaded).
 Public Sub SetNameText(ByVal nm As String, ByVal txt As String)
@@ -524,25 +497,35 @@ Public Sub MarkGeometryStale(Optional ByVal ws As Worksheet)
     On Error GoTo 0
 End Sub
 
-Private Sub WriteGeometryOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom, ByVal warnText As String)
-    If g.palletOnly Then
-        ws.Range("P10").Value = Format(g.Lo, "0.00") & " x " & Format(g.Wo, "0.00") & " x " & Format(g.Ho, "0.00") & " (pallet)"
-    Else
-        ws.Range("P10").Value = Format(g.Lo, "0.00") & " x " & Format(g.Wo, "0.00") & " x " & Format(g.Ho, "0.00")
-    End If
-    ws.Range("Q10").Value = Round(g.Lo, 4): ws.Range("R10").Value = Round(g.Wo, 4): ws.Range("S10").Value = Round(g.Ho, 4)
-    ws.Range("P11").Value = Format(g.cL, "0.00") & " x " & Format(g.cW, "0.00") & IIf(g.palletOnly, "", " x " & Format(g.cH, "0.00"))
-    ws.Range("Q11").Value = Round(g.cL, 4): ws.Range("R11").Value = Round(g.cW, 4): ws.Range("S11").Value = Round(g.cH, 4)
+' Outside (row 10) and clear (row 11) as long x short x high, plus T10 warnings / notes.
+Private Sub WriteGeometryOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom, ByVal warnText As String, ByVal noteText As String)
+    Dim notes As String
+    ws.Range("P10").Value = NumTxt(g.ODL) & " x " & NumTxt(g.ODW) & " x " & NumTxt(g.ODH) & IIf(g.palletOnly, " (pallet)", "")
+    ws.Range("Q10").Value = Round(g.ODL, 4): ws.Range("R10").Value = Round(g.ODW, 4): ws.Range("S10").Value = Round(g.ODH, 4)
+    ws.Range("P11").Value = NumTxt(g.l) & " x " & NumTxt(g.w) & IIf(g.palletOnly, "", " x " & NumTxt(g.h))
+    ws.Range("Q11").Value = Round(g.l, 4): ws.Range("R11").Value = Round(g.w, 4): ws.Range("S11").Value = Round(g.h, 4)
     ws.Range("P10:S11").Interior.Color = RGB(236, 253, 245)
+    If Len(noteText) > 0 Then notes = "NOTE: " & Replace(noteText, " | ", " | NOTE: ")
     If Len(warnText) = 0 Then
-        ws.Range("T10").Value = "Geometry OK - no warnings"
+        ws.Range("T10").Value = "Geometry OK - " & IIf(Len(notes) > 0, notes, "no warnings")
         ws.Range("T10").Interior.Color = RGB(220, 252, 231)
         ws.Range("T10").Font.Color = RGB(22, 101, 52)
     Else
-        ws.Range("T10").Value = "WARNING: " & warnText
+        ws.Range("T10").Value = "WARNING: " & warnText & IIf(Len(notes) > 0, " | " & notes, "")
         ws.Range("T10").Interior.Color = RGB(254, 226, 226)
         ws.Range("T10").Font.Color = RGB(153, 27, 27)
     End If
+End Sub
+
+' House-style counts in the retired stringer / deck input cells (now locked outputs).
+Private Sub WriteHouseOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom)
+    ws.Range("K4").Value = g.nSkid
+    ws.Range("M4").Value = Round(g.forkGap, 4)
+    ws.Range("K5").Value = g.nStr
+    ws.Range("M5").Value = g.nDeck
+    ws.Range("K6").Value = Round(g.deckGap, 4)
+    ws.Range("M6").Value = Round(g.hSkid, 4)
+    ws.Range("K7").Value = g.tier
 End Sub
 
 Private Function CellNum(ByVal c As Range, ByRef v As Double, ByRef isBlank As Boolean) As Boolean
@@ -577,31 +560,85 @@ Public Function ValidateDesignerInputs(Optional ByVal ws As Worksheet) As String
     CheckRange msg, ws.Range("M2"), "Product width", 0, 480, False, False
     CheckRange msg, ws.Range("K3"), "Product height (0 = pallet)", 0, 240, False, True
     CheckRange msg, ws.Range("M3"), "Air gap per side", 0, 24, True, True
-    CheckRange msg, ws.Range("M4"), "Stringer qty", 2, 20, True, True, True
-    CheckRange msg, ws.Range("M5"), "Top deck qty", 1, 100, True, True, True
-    CheckRange msg, ws.Range("M6"), "Bottom deck qty", 1, 100, True, True, True
-    CheckRange msg, ws.Range("K10"), "Max top header spacing", 1, 240, True, True
     CheckRange msg, ws.Range("K11"), "Top gap", 0, 24, True, True
     CheckRange msg, ws.Range("M11"), "Bottom cushion gap", 0, 24, True, True
     On Error Resume Next
     CheckRange msg, ThisWorkbook.Names("JobWeight").RefersToRange, "Product weight (lb)", 0, 20000, True, True
     On Error GoTo 0
-    CheckShop msg, "GroundClear", "Ground clearance below sheathing", 0, 12, True
-    CheckShop msg, "BaseNailSpacing", "Base nail spacing", 0, 48, False
     CheckShop msg, "ScabLenFactor", "Scab length factor", 0, 20, False
     CheckShop msg, "GussetThick", "Gusset thickness", 0, 1.5, False
     CheckShop msg, "SpliceFastPerSide", "Splice fasteners per side", 1, 50, True, True
     CheckShop msg, "SpliceKeepOut", "Splice keep-out distance", 0, 60, True
     CheckShop msg, "SpliceStagger", "Splice stagger", 0, 120, True
     CheckShop msg, "LiftPoints", "Lift / tie-down points", 0, 240, False
-    Dim lam As String
-    lam = LCase$(Replace(Trim$(CStr(ShopCellValue("LamLayerProf"))), " ", ""))
-    If Len(lam) > 0 Then
-        If MaxStockLen(lam) <= 0 Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "Laminated skid layer profile (" & _
-            ShopCell("LamLayerProf").Address(False, False) & ") """ & lam & """ has no active stock on Stock Lumber"
-    End If
+    ValidateHouseInputs msg
     ValidateDesignerInputs = msg
 End Function
+
+' HOUSE STYLE INPUTS (AH35:AH57). Span limits are required (the reference values are pre-filled);
+' the other numbers may be blank, which the generator reports as a warning or note.
+Private Sub ValidateHouseInputs(ByRef msg As String)
+    Dim c As Range, s As Variant, a As Double, b As Double
+    CheckHouse msg, "PSkidMax", "P_skid_max", 5.5, 240, True, False, "27.25"
+    CheckHouse msg, "SStrMax", "S_str_max", 5.5, 240, True, False, "12.8125"
+    CheckHouse msg, "SVertMax", "S_vert_max", 0, 240, False, False, "53"
+    CheckHouse msg, "HRailMax", "H_rail_max", 0, 240, False, False, "29"
+    CheckHouse msg, "SLidMax", "S_lid_max", 0, 240, False, False, "56.125"
+    CheckHouse msg, "SLidShortMax", "S_lid_short_max", 0, 240, False, False, "28"
+    CheckHouse msg, "DeckGapMin", "Deck g_min", 0, 5, True, False, "0.1"
+    CheckHouse msg, "DeckFit", "Deck fit clearance", 0, 2, True, False, "0"
+    CheckHouse msg, "DeckGapMax", "Deck g_max", 0, 12, False, True
+    CheckHouse msg, "ForkHMin", "fork_h_min", 0, 24, False, True
+    CheckHouse msg, "ForkGapMin", "fork_gap_min", 0, 240, False, True
+    CheckHouse msg, "LidJoistMaxSp", "Lid joist max spacing", 0, 240, False, True
+    CheckHouse msg, "TierWA", "Tier A max weight W_A", 0, 100000, False, True
+    CheckHouse msg, "TierWB", "Tier B max weight W_B", 0, 100000, False, True
+    CheckHouse msg, "TierWC", "Tier C max weight W_C", 0, 100000, False, True
+    CheckHouse msg, "TierTB", "Tier B sheathing t_B", 0, 3, False, True
+    CheckHouse msg, "TierTC", "Tier C sheathing t_C", 0, 3, False, True
+    CheckHouse msg, "FastSpacing", "Fastener spacing", 0, 48, False, True
+    Set c = ShopCell("SkidBuild")
+    If Not c Is Nothing Then
+        If Len(NormSkidBuild(CStr(c.Value & ""))) = 0 Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "Skid build (" & _
+            c.Address(False, False) & ") must be 2-ply 2x6, 3-ply 2x6 or 4x6 flat, not """ & CStr(c.Value & "") & """"
+    End If
+    For Each s In Array("DiagBracing", "StackLid")
+        Set c = ShopCell(CStr(s))
+        If Not c Is Nothing Then
+            Select Case UCase$(Trim$(CStr(c.Value & "")))
+                Case "", "YES", "NO"
+                Case Else: msg = msg & IIf(Len(msg) > 0, " | ", "") & ShopLabel(CStr(s)) & " must be Yes or No, not """ & CStr(c.Value & "") & """"
+            End Select
+        End If
+    Next s
+    If CellPos("TierWA", a) And CellPos("TierWB", b) Then
+        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "W_B (" & ShopCell("TierWB").Address(False, False) & ") must not be below W_A"
+    End If
+    If CellPos("TierWB", a) And CellPos("TierWC", b) Then
+        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "W_C (" & ShopCell("TierWC").Address(False, False) & ") must not be below W_B"
+    End If
+End Sub
+
+Private Function CellPos(ByVal nm As String, ByRef v As Double) As Boolean
+    Dim c As Range
+    Set c = ShopCell(nm)
+    If c Is Nothing Then Exit Function
+    If Len(Trim$(CStr(c.Value & ""))) = 0 Or Not IsNumeric(c.Value) Then Exit Function
+    v = CDbl(c.Value)
+    CellPos = (v > 0)
+End Function
+
+Private Sub CheckHouse(ByRef msg As String, ByVal nm As String, ByVal label As String, ByVal lo As Double, ByVal hi As Double, _
+    ByVal loInclusive As Boolean, ByVal allowBlank As Boolean, Optional ByVal refVal As String = "")
+    Dim c As Range, before As String
+    Set c = ShopCell(nm)
+    If c Is Nothing Then Exit Sub
+    before = msg
+    CheckRange msg, c, label, lo, hi, allowBlank, loInclusive
+    If msg <> before And Len(refVal) > 0 And Len(Trim$(CStr(c.Value & ""))) = 0 Then
+        msg = msg & " - enter it (reference value " & refVal & ", confirm)"
+    End If
+End Sub
 
 Private Function ShopCellValue(ByVal nm As String) As Variant
     Dim c As Range
@@ -625,13 +662,11 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     Dim ws As Worksheet
     Dim g As CrateGeom
     Dim prodL As Double, prodW As Double, prodH As Double, gap As Double, t As Double
-    Dim stringerQtyIn As Double, topQtyIn As Double, botQtyIn As Double
     Dim ans As VbMsgBoxResult
-    Dim modeMsg As String, styleName As String, reorientMsg As String, warnText As String, inputErr As String
+    Dim modeMsg As String, reorientMsg As String, warnText As String, inputErr As String, noteText As String
     Dim lumberRow As Long, panelRow As Long
     Dim layDown As Boolean
-    Dim lnKey(1 To 30) As String, lnDesc(1 To 30) As String, lnProf(1 To 30) As String, lnCut(1 To 30) As Double, lnQty(1 To 30) As Long
-    Dim nLn As Long, i As Long
+    Dim i As Long, sp As Double, grade As String
 
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
@@ -657,27 +692,8 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
 
     g.wallMat = NormNone(Trim$(CStr(ws.Range("N4").Value & "")))
     g.lidMat = NormNone(Trim$(CStr(ws.Range("N5").Value & "")))
-    g.floorMat = NormNone(Trim$(CStr(ws.Range("K7").Value & "")))
-    If Len(Trim$(CStr(ws.Range("N4").Value & ""))) = 0 Then g.wallMat = "Plywood 3/4"
-    If Len(Trim$(CStr(ws.Range("N5").Value & ""))) = 0 Then g.lidMat = "Plywood 1/2"
-    g.topDeck = NormDeck(Trim$(CStr(ws.Range("K5").Value & "")), "2x6")
-    g.botDeck = NormDeck(Trim$(CStr(ws.Range("K6").Value & "")), "(none)")
-    topQtyIn = Val(ws.Range("M5").Value & "")
-    botQtyIn = Val(ws.Range("M6").Value & "")
-    If topQtyIn >= 1 Then g.topQtyIn = CLng(Int(topQtyIn + 0.0000001))
-    If botQtyIn >= 1 Then g.botQtyIn = CLng(Int(botQtyIn + 0.0000001))
-
-    g.stringerProf = Trim$(CStr(ws.Range("K4").Value & ""))
-    If Len(g.stringerProf) = 0 Then g.stringerProf = "4x4"
-    g.stringerProf = Replace(Replace(LCase$(g.stringerProf), " ", ""), ChrW(215), "x")
-    If g.stringerProf <> "4x4" And g.stringerProf <> "2x6" And g.stringerProf <> "2x4" And g.stringerProf <> "4x6" Then g.stringerProf = "4x4"
-    stringerQtyIn = Val(ws.Range("M4").Value & "")
-    If stringerQtyIn >= 2 Then g.stringerQty = CLng(Int(stringerQtyIn + 0.0000001)) Else g.stringerQty = 2
-
-    g.maxHdrSp = 0
-    If IsNumeric(ws.Range("K10").Value) And Len(CStr(ws.Range("K10").Value & "")) > 0 Then
-        If CDbl(ws.Range("K10").Value) > 0 Then g.maxHdrSp = CDbl(ws.Range("K10").Value)
-    End If
+    If Len(Trim$(CStr(ws.Range("N4").Value & ""))) = 0 Then g.wallMat = "OSB 7/16"
+    If Len(Trim$(CStr(ws.Range("N5").Value & ""))) = 0 Then g.lidMat = "OSB 7/16"
     layDown = IsYesCell(ws.Range("M10").Value)
     If IsNumeric(ws.Range("K11").Value) And Len(CStr(ws.Range("K11").Value & "")) > 0 Then
         g.topGap = Application.Max(0, CDbl(ws.Range("K11").Value))
@@ -702,76 +718,48 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     End If
     g.prodL = prodL: g.prodW = prodW: g.prodH = prodH: g.gap = gap
 
-    g.hasWalls = (Len(g.wallMat) > 0)
-    g.hasLid = (Len(g.lidMat) > 0)
-    g.hasFloor = (Len(g.floorMat) > 0)
-    LoadShopInputs g
-    ComputeCrateGeom g
-
-    QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "Stringer", "Stringer " & g.stringerProf, g.stringerProf, g.Ab, g.stringerQty
-    If g.palletOnly Then
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "TopDeck", "Top deck board " & g.topDeck, g.topDeck, g.B, g.topQty
-    Else
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "TopDeck", "Top deck board " & g.topDeck, g.topDeck, g.Ab, g.topQty
+    ComputeHouseGeom g
+    If Len(g.fail) > 0 Then
+        ws.Range("T10").Value = "DESIGN FAIL: " & g.fail & " - nothing generated, the BOM below is from the last good Generate"
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        ws.Range("P10").Value = "DESIGN FAIL - see T10 (BOM not replaced)"
+        ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
+        MarkExportStale "design failed"
+        If Not silent Then MsgBox "DESIGN FAIL - nothing was generated:" & vbCrLf & vbCrLf & _
+            Replace(g.fail, " | ", vbCrLf), vbCritical, "Generate"
+        ProtectDesignerSheet ws
+        Exit Sub
     End If
-    QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "BottomDeck", "Bottom deck board " & g.botDeck, g.botDeck, g.Bb, g.botQty
-    If Not g.palletOnly Then
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "BottomEnd", "Floor header " & g.stringerProf, g.stringerProf, g.Bb, g.nHdr
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "BottomRail", "Bottom rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "BottomStile", "Bottom stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "TopRail", "Top rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "TopStile", "Top stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
-        QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "CornerPost", "Corner post " & FRAME_PROF, FRAME_PROF, g.postCut, 4
-        If g.frameOk Then
-            If Not g.hasWalls Then
-                QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "SideDiag", "Side diagonal " & FRAME_PROF, FRAME_PROF, g.sideDiagCut, 2
-                QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "EndDiag", "End diagonal " & FRAME_PROF, FRAME_PROF, g.endDiagCut, 2
-            Else
-                QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "SideCleat", "Side cleat " & CLEAT_PROF, CLEAT_PROF, g.sideCleatCut, 4
-                QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "EndCleat", "End cleat " & CLEAT_PROF, CLEAT_PROF, g.endCleatCut, 4
-            End If
-        End If
-        If g.hasLid Then QueueLine lnKey, lnDesc, lnProf, lnCut, lnQty, nLn, "LidBrace", "Lid header " & LID_HDR_PROF, LID_HDR_PROF, g.lidHdrCut, g.nLid
-    End If
-
-    SpliceBegin
-    For i = 1 To nLn
-        PlanLine g, lnKey(i), lnDesc(i), lnProf(i), lnCut(i), lnQty(i)
-    Next i
+    BuildHouseMembers g
+    PlanHouseBom g
 
     warnText = reorientMsg
     If Len(g.warn) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & g.warn
     If Len(gSpWarn) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & gSpWarn
     If gOutN > 30 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & _
         "Lumber BOM needs " & gOutN & " lines but the Designer holds 30 - lines after row 42 are missing"
-
-    If g.palletOnly Then
-        styleName = "STRINGER PALLET"
-        modeMsg = styleName & vbCrLf & _
-                  "Footprint " & NumTxt(g.Lo) & " x " & NumTxt(g.Wo) & " (product + 2 x gap)" & vbCrLf & _
-                  "Stringers: " & g.stringerQty & " x " & g.stringerProf & " along the long side" & vbCrLf & _
-                  "Top deck: " & IIf(Len(g.topDeck) > 0, g.topDeck & " x" & g.topQty & " across stringers (cut " & NumTxt(g.B) & ")", "(none)") & vbCrLf & _
-                  "Bottom deck: " & IIf(Len(g.botDeck) > 0, g.botDeck & " x" & g.botQty & " across stringers", "(none) - skid-style") & vbCrLf & _
-                  "Floor sheet: " & IIf(g.hasFloor, g.floorMat, "(none)")
+    If gPanN > 30 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & _
+        "Panel BOM needs " & gPanN & " lines but the Designer holds 30 - lines after row 42 are missing"
+    noteText = g.note
+    If Len(ShopText("FastType")) = 0 Or Not ShopNum("FastSpacing", sp) Then noteText = noteText & IIf(Len(noteText) > 0, " | ", "") & _
+        "Fastener type / spacing (" & ShopCellAddr("FastType") & ", " & ShopCellAddr("FastSpacing") & ") blank: no sheathing fastener line on the BOM"
+    grade = ShopText("SpeciesGrade")
+    If Len(grade) = 0 Then
+        noteText = noteText & IIf(Len(noteText) > 0, " | ", "") & "Lumber species / grade (" & ShopCellAddr("SpeciesGrade") & ") not set"
     Else
-        If g.hasWalls And g.hasLid Then
-            styleName = "SHEATHED / COVERED CRATE"
-        ElseIf g.hasWalls Then
-            styleName = "SHEATHED-SIDE CRATE"
-        ElseIf g.hasLid Then
-            styleName = "OPEN CRATE WITH LID"
-        Else
-            styleName = "OPEN CRATE"
-        End If
-        modeMsg = styleName & vbCrLf & _
-                  "Product " & Dims3(g.prodL, g.prodW, g.prodH) & vbCrLf & _
-                  "Clear inside " & Dims3(g.cL, g.cW, g.cH) & vbCrLf & _
-                  "Outside " & Dims3(g.Lo, g.Wo, g.Ho) & vbCrLf & _
-                  "Skids: " & g.stringerQty & " x " & g.stringerProf & ", floor headers: " & g.nHdr & " across the short side" & vbCrLf & _
-                  "Top deck: " & IIf(Len(g.topDeck) > 0, g.topDeck & " x" & g.topQty & " along the long side", "(none)") & vbCrLf & _
-                  "Walls: " & IIf(g.hasWalls, g.wallMat, "(none) - lumber diagonals") & vbCrLf & _
-                  "Lid: " & IIf(g.hasLid, g.lidMat & " on " & g.nLid & " lid headers", "(none)") & vbCrLf & _
-                  "Floor sheet: " & IIf(g.hasFloor, g.floorMat, "(none)")
+        noteText = noteText & IIf(Len(noteText) > 0, " | ", "") & "Lumber species / grade: " & grade
+    End If
+
+    modeMsg = IIf(g.palletOnly, "HOUSE-STYLE PALLET", "HOUSE-STYLE CRATE") & vbCrLf & _
+              "Clear inside " & Dims3(g.l, g.w, g.h) & " (long x short x high)" & vbCrLf & _
+              "Outside " & Dims3(g.ODL, g.ODW, g.ODH) & vbCrLf & _
+              "Skids: " & g.nSkid & " x " & g.skidBuild & " across the short side, fork gaps " & NumTxt(g.forkGap) & " in" & vbCrLf & _
+              "Stringers: " & g.nStr & " x 2x6 flat along the long side" & vbCrLf & _
+              "Deck: " & g.nDeck & " x 2x6 flat, gap " & NumTxt(g.deckGap) & " in" & IIf(g.hasFiller, " + filler " & NumTxt(g.fillerW) & " in", "")
+    If Not g.palletOnly Then
+        modeMsg = modeMsg & vbCrLf & "Walls: " & IIf(g.hasWalls, g.wallMat & ", 2x4 frames outside", "(none) - open 2x4 frames with diagonals") & vbCrLf & _
+                  "Lid: " & IIf(g.hasLid, g.lidMat & " with 2x4 cleats on top" & IIf(g.nJ > 0, ", " & g.nJ & " joists under", ""), "(none)")
     End If
     If Len(warnText) > 0 Then modeMsg = modeMsg & vbCrLf & vbCrLf & "WARNING: " & Replace(warnText, " | ", vbCrLf & "WARNING: ")
 
@@ -796,25 +784,14 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     Next i
 
     panelRow = 13
-    If Not g.palletOnly Then
-        If g.hasWalls Then
-            PutPanel ws, panelRow, "Side wall", g.wallMat, g.Lo, g.zT - SideWallBottom(g), 2, _
-                WallNote(g, SideWallBottom(g), g.longIsX)
-            PutPanel ws, panelRow, "End wall", g.wallMat, g.Wo - 2# * g.s, g.zT - EndWallBottom(g), 2, _
-                WallNote(g, EndWallBottom(g), Not g.longIsX)
-        End If
-        If g.hasLid Then PutPanel ws, panelRow, "Lid panel", g.lidMat, g.Lo, g.Wo, 1
-        If g.hasFloor Then PutPanel ws, panelRow, "Floor panel", g.floorMat, g.Lo - 2# * g.bOff, g.Wo - 2# * g.bOff, 1
-    Else
-        If g.hasFloor Then PutPanel ws, panelRow, "Top deck panel", g.floorMat, g.Lo, g.Wo, 1
-    End If
     For i = 1 To gPanN
         PutPanel ws, panelRow, gPanDesc(i), gPanMat(i), gPanW(i), gPanH(i), gPanQty(i), gPanNote(i)
     Next i
     WriteHardwareBom ws, g
     SetBomSource "generated"
 
-    WriteGeometryOutputs ws, g, warnText
+    WriteHouseOutputs ws, g
+    WriteGeometryOutputs ws, g, warnText, noteText
 
     gNestRefreshing = False
     Application.EnableEvents = True
@@ -845,45 +822,6 @@ Private Function NormNone(ByVal s As String) As String
         NormNone = ""
     Else
         NormNone = Trim$(s)
-    End If
-End Function
-
-Private Function NormDeck(ByVal s As String, ByVal defaultProf As String) As String
-    Dim u As String
-    u = LCase$(Trim$(s))
-    u = Replace(Replace(u, " ", ""), "×", "x")
-    ' Explicit none from dropdown
-    If u = "(none)" Or u = "none" Or u = "-" Or u = "n/a" Then
-        NormDeck = ""
-        Exit Function
-    End If
-    ' Blank cell -> default
-    If u = "" Then
-        If LCase$(defaultProf) = "(none)" Or LCase$(defaultProf) = "none" Then
-            NormDeck = ""
-        Else
-            NormDeck = defaultProf
-        End If
-        Exit Function
-    End If
-    If u = "2x6" Or u = "1x6" Or u = "1x4" Or u = "2x4" Then
-        NormDeck = u
-    Else
-        If LCase$(defaultProf) = "(none)" Or LCase$(defaultProf) = "none" Then
-            NormDeck = ""
-        Else
-            NormDeck = defaultProf
-        End If
-    End If
-End Function
-
-Private Function DeckFace(ByVal prof As String) As Double
-    If Len(prof) = 0 Then
-        DeckFace = 5.5
-    ElseIf prof = "1x4" Or prof = "2x4" Then
-        DeckFace = 3.5
-    Else
-        DeckFace = 5.5
     End If
 End Function
 
@@ -938,12 +876,7 @@ Public Sub UpdatePalletModeUI(Optional ByVal ws As Worksheet)
         ws.Range("N5").Locked = False
     End If
 
-    ws.Range("K2:K7").Locked = False
-    ws.Range("M2:M6").Locked = False
-    ws.Range("D3").Locked = False
-    ws.Range("K10:K11").Locked = False
-    ws.Range("M10:M11").Locked = False
-    ws.Range("M7").Locked = True
+    LockDesignerInputs ws
     If wasProt Then
         ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
     End If
@@ -951,18 +884,25 @@ Public Sub UpdatePalletModeUI(Optional ByVal ws As Worksheet)
 End Sub
 
 
+' INPUT cells unlocked; retired pack 4 inputs and the house-style outputs in K4:M7 / K10 locked.
+Private Sub LockDesignerInputs(ByVal ws As Worksheet)
+    ws.Range("K2:K3").Locked = False
+    ws.Range("M2:M3").Locked = False
+    ws.Range("D3").Locked = False
+    ws.Range("K11").Locked = False
+    ws.Range("M10:M11").Locked = False
+    ws.Range("K4:K7,M4:M7,K10").Locked = True
+    ws.Range("AH14:AH23").Locked = False
+    ws.Range("AH14,AH15,AH23").Locked = True
+    ws.Range("AH35:AH57").Locked = False
+End Sub
+
 Public Sub ProtectDesignerSheet(Optional ByVal ws As Worksheet)
     On Error Resume Next
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
-    ws.Range("K2:K7").Locked = False
-    ws.Range("M2:M6").Locked = False
+    LockDesignerInputs ws
     ws.Range("B13:F42").Locked = False
     ws.Range("O13:T42").Locked = False
-    ws.Range("D3").Locked = False
-    ws.Range("K10:K11").Locked = False
-    ws.Range("M10:M11").Locked = False
-    ws.Range("AH14:AH23").Locked = False
-    ws.Range("M7").Locked = True
     If Val(ws.Range("K3").Value & "") > 0 Then
         ws.Range("N4:N5").Locked = False
     Else

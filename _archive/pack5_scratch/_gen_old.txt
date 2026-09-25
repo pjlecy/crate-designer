@@ -1,0 +1,81 @@
+def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, expect: set, ov: dict) -> Case:
+
+    if "input_error" in expect:
+        before = designer_bom(ws)
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        c.check("Invalid input rejected with a message", t10.startswith("INPUT ERROR"), t10)
+        c.check("BOM left untouched", designer_bom(ws) == before, f"{len(before)} line(s)")
+        return c
+
+    run_macro(xl, "GenerateCrate", True)
+    xl.Calculate()
+    t10 = str(ws.Range("T10").Value or "")
+    c.check("Generate ran without input error", not t10.startswith("INPUT ERROR") and bool(designer_bom(ws)), t10[:160])
+
+    L, W, H, gap = vals["K2"], vals["M2"], vals["K3"], vals["M3"] or 0
+    top_gap = vals["K11"] if vals["K11"] is not None else gap
+    cushion = vals["M11"] or 0
+    entered = (L, W, H)
+    L, W, H = expected_orientation(L, W, H, str(vals.get("M10") or "").lower() == "yes")
+
+    rows = read_placement(csv_path) if csv_path.exists() else []
+    geo = placement_geometry(rows)
+    c.check("sw_placement.csv rows all nonzero size", rows and not geo["zero_size_rows"] and all(r["Length"] > 0 for r in rows),
+            f"{len(rows)} member(s), zero-size {geo.get('zero_size_rows')}")
+
+    if "pallet" in expect:
+        c.check("Pallet: no walls in the layout", geo.get("clear_L") is None, "")
+    else:
+        need = (L + 2 * gap, W + 2 * gap, H + top_gap + cushion)
+        got = (geo.get("clear_L"), geo.get("clear_W"), geo.get("clear_H"))
+        c.check("Clear opening >= product + 2 x gap (height + top gap + cushion)",
+                None not in got and all(a >= b - TOL for a, b in zip(got, need)),
+                f"clear {g(got)} vs need {g(need)}")
+        exact = None not in got and all(abs(a - b) <= TOL for a, b in zip(got, need))
+        if "laydown" in expect:
+            c.check("Lay-down reorients the part (expected size computed by the test)", exact and (L, W, H) != entered,
+                    f"entered {g(entered)} -> expect {g((L, W, H))}; clear {g(got)} vs {g(need)}")
+        else:
+            c.check("Orientation unchanged (clear box = entered L x W x H + gaps)", exact and (L, W, H) == entered,
+                    f"clear {g(got)} vs {g(need)}")
+        sheet = tuple(num(ws.Range(a).Value) for a in ("Q11", "R11", "S11"))
+        c.check("Designer clear box = measured layout", None not in got and all(abs((a or 0) - (b or 0)) <= TOL for a, b in zip(sheet, got)),
+                f"Designer {g(sheet)}")
+        c.check("Nothing intrudes into the clear box", not geo.get("intrusions"), ", ".join(geo.get("intrusions") or [])[:120])
+
+    if vals["K5"] not in (None, "(none)"):
+        c.check("Every deck board crosses >= 2 headers/stringers", (geo.get("deck_min_supports") or 0) >= 2,
+                f"min supports {geo.get('deck_min_supports')}")
+
+    has_splice = "needs a splice" in t10
+    c.check("Splice warning" if "splice" in expect else "No false splice warning",
+            has_splice == ("splice" in expect), re.search(r"[^|]*needs a splice", t10).group(0).strip() if has_splice else "")
+
+    if "pallet" not in expect:
+        sheathing_checks(c, rows, ws, ov, parse_pairs(row.get("exp_walls")))
+    hardware_checks(c, ws, parse_pairs(row.get("exp_hw")))
+    exp_n = num(row.get("exp_splices"))
+    if exp_n is not None:
+        splice_checks(c, rows, ws, geo, {**ov, "_gap": gap}, exp_n, parse_pairs(row.get("exp_joints")))
+    if exp_n is not None or "longer_stock" in expect:
+        want = "longer_stock" in expect
+        lines = [r[0] for r in lumber_lines(ws) if "[needs longer stock]" in str(r[0])]
+        c.check("'Needs longer stock' flagged" if want else "No 'needs longer stock' line",
+                (bool(lines) and "needs longer stock" in t10) if want else not lines,
+                f"{len(lines)} line(s): {', '.join(lines)[:120]}" if lines else "")
+    if "laminated" in expect:
+        c.check("Laminated skid chosen (no skid splice)", "laminated skid" in t10.lower(), re.search(r"[^|]*laminated skid[^|]*", t10, re.I).group(0)[:140] if "laminated skid" in t10.lower() else t10[:120])
+        lam_checks(c, rows, ov, (row.get("exp_lam") or "").strip())
+
+    board_checks(c, wb, ws)
+    kerf_remnant_check(c, wb, vals["D3"] if vals["D3"] is not None else 0.125)
+    exceeds_check(c, wb, ws)
+    hardcoded_checks(c, wb, ws, geo, row)
+    panel_checks(c, wb, ws)
+    err = error_cells(wb, 10)
+    c.check("No #REF / #NAME / #VALUE (or other error) cells", not err, ", ".join(err))
+    return c
+
+

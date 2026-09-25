@@ -15,44 +15,44 @@ End Function
 
 Private Function GroupColor(ByVal group As String) As Long
     Select Case LCase$(group)
-        Case "stringer", "bottomend": GroupColor = RGB(146, 64, 14)
-        Case "topdeck": GroupColor = RGB(180, 83, 9)
-        Case "bottomdeck": GroupColor = RGB(120, 53, 15)
-        Case "bottomrail", "bottomstile", "toprail", "topstile": GroupColor = RGB(37, 99, 235)
-        Case "cornerpost": GroupColor = RGB(30, 41, 59)
-        Case "sidediag", "enddiag": GroupColor = RGB(124, 58, 237)
-        Case "sidecleat", "endcleat": GroupColor = RGB(22, 163, 74)
-        Case "lidbrace": GroupColor = RGB(234, 88, 12)
-        Case "panelwall": GroupColor = RGB(148, 163, 184)   ' slate panel
+        Case "skid": GroupColor = RGB(120, 53, 15)
+        Case "stringer": GroupColor = RGB(146, 64, 14)
+        Case "deck", "deckfiller": GroupColor = RGB(180, 83, 9)
+        Case "siderail", "endrail": GroupColor = RGB(37, 99, 235)
+        Case "sidevert", "endvert": GroupColor = RGB(30, 64, 175)
+        Case "lidcleat", "lidcross": GroupColor = RGB(22, 163, 74)
+        Case "lidjoist": GroupColor = RGB(234, 88, 12)
+        Case "diag": GroupColor = RGB(124, 58, 237)
+        Case "panelside", "panelend": GroupColor = RGB(148, 163, 184)   ' slate panel
         Case "panellid": GroupColor = RGB(125, 211, 252)    ' light blue lid
-        Case "panelfloor": GroupColor = RGB(167, 243, 208)  ' mint floor
         Case Else: GroupColor = RGB(100, 116, 139)
     End Select
 End Function
 
 Private Function InferStyleFromExport(ByVal sw As Worksheet, ByVal last As Long) As String
     Dim r As Long, g As String
-    Dim hasWall As Boolean, hasLid As Boolean, hasDiag As Boolean, hasPost As Boolean
+    Dim hasWall As Boolean, hasLid As Boolean, hasDiag As Boolean, hasFrame As Boolean, hasJoist As Boolean
     For r = 2 To last
         g = LCase$(CStr(sw.Cells(r, 2).Value & ""))
-        If g = "panelwall" Then hasWall = True
+        If g = "panelside" Or g = "panelend" Then hasWall = True
         If g = "panellid" Then hasLid = True
-        If g = "sidediag" Or g = "enddiag" Then hasDiag = True
-        If g = "cornerpost" Then hasPost = True
+        If g = "diag" Then hasDiag = True
+        If g = "siderail" Then hasFrame = True
+        If g = "lidjoist" Then hasJoist = True
     Next r
-    If Not hasPost Then
-        InferStyleFromExport = "Stringer pallet"
+    If Not hasFrame Then
+        InferStyleFromExport = "House-style pallet (skids, stringers, deck)"
     ElseIf hasWall And hasLid Then
-        InferStyleFromExport = "Sheathed / covered (no lumber diags)"
+        InferStyleFromExport = "House-style crate (sheathed, lid)"
     ElseIf hasWall Then
-        InferStyleFromExport = "Sheathed sides (no lumber diags)"
-    ElseIf hasLid And hasDiag Then
-        InferStyleFromExport = "Open crate + lid + diagonals"
-    ElseIf hasDiag Then
-        InferStyleFromExport = "Open crate + diagonals"
+        InferStyleFromExport = "House-style crate (sheathed, no lid)"
+    ElseIf hasLid Then
+        InferStyleFromExport = "House-style open frame + lid"
     Else
-        InferStyleFromExport = "Open crate"
+        InferStyleFromExport = "House-style open frame"
     End If
+    If hasDiag Then InferStyleFromExport = InferStyleFromExport & " + diagonals"
+    If hasJoist Then InferStyleFromExport = InferStyleFromExport & " + stackable-lid joists"
 End Function
 
 Private Sub ClearLayoutShapes(ByVal ws As Worksheet)
@@ -92,7 +92,7 @@ Private Sub FormatLayoutSheet(ByVal ws As Worksheet)
     ws.Range("A1").Value = "CRATE / PALLET LAYOUT — preview, verify in SolidWorks"
     ws.Range("A1").Font.Size = 16
     ws.Range("A1").Font.Bold = True
-    ws.Range("A2").Value = "Lumber + panel skins from Generate (style follows Wall/Lid/Floor picks). Ply/OSB walls replace lumber diagonals."
+    ws.Range("A2").Value = "House-style crate from Generate: skids across W, stringers along L, deck; side walls wrap the ends; 2x4 frames outside the sheathing; lid cleats on top."
     ws.Range("A2").Font.Size = 9
     ws.Range("A2").Font.Color = RGB(71, 85, 105)
     ws.Range("A3").Value = "Status:"
@@ -102,23 +102,23 @@ Private Sub FormatLayoutSheet(ByVal ws As Worksheet)
     ws.Range("A6").Value = "Style:"
     ws.Range("A7").Value = "Legend"
     ws.Range("A7").Font.Bold = True
-    ws.Range("A8").Value = "Stringer / header"
-    ws.Range("B8").Interior.Color = GroupColor("Stringer")
-    ws.Range("A9").Value = "Deck"
-    ws.Range("B9").Interior.Color = GroupColor("TopDeck")
-    ws.Range("A10").Value = "Frame rails/stiles"
-    ws.Range("B10").Interior.Color = GroupColor("BottomRail")
-    ws.Range("A11").Value = "Corner post"
-    ws.Range("B11").Interior.Color = GroupColor("CornerPost")
-    ws.Range("A12").Value = "Diagonal (open only)"
-    ws.Range("B12").Interior.Color = GroupColor("SideDiag")
-    ws.Range("A13").Value = "Cleat"
-    ws.Range("B13").Interior.Color = GroupColor("SideCleat")
-    ws.Range("A14").Value = "Lid brace"
-    ws.Range("B14").Interior.Color = GroupColor("LidBrace")
+    ws.Range("A8").Value = "Skid (2x6 plies / 4x6)"
+    ws.Range("B8").Interior.Color = GroupColor("Skid")
+    ws.Range("A9").Value = "Stringer"
+    ws.Range("B9").Interior.Color = GroupColor("Stringer")
+    ws.Range("A10").Value = "Deck (+ filler)"
+    ws.Range("B10").Interior.Color = GroupColor("Deck")
+    ws.Range("A11").Value = "Wall rails"
+    ws.Range("B11").Interior.Color = GroupColor("SideRail")
+    ws.Range("A12").Value = "Wall verticals"
+    ws.Range("B12").Interior.Color = GroupColor("SideVert")
+    ws.Range("A13").Value = "Lid cleats"
+    ws.Range("B13").Interior.Color = GroupColor("LidCleat")
+    ws.Range("A14").Value = "Lid joist / diagonal"
+    ws.Range("B14").Interior.Color = GroupColor("LidJoist")
     ws.Range("A15").Value = "Wall panel"
-    ws.Range("B15").Interior.Color = GroupColor("PanelWall")
-    ws.Range("A16").Value = "Lid / floor panel"
+    ws.Range("B15").Interior.Color = GroupColor("PanelSide")
+    ws.Range("A16").Value = "Lid panel"
     ws.Range("B16").Interior.Color = GroupColor("PanelLid")
     ws.Columns("A").ColumnWidth = 22
     ws.Columns("B").ColumnWidth = 6

@@ -21,13 +21,11 @@ Private Function JobFieldSpec() As Variant
         Array("date", "AE5", "d"), Array("designed_by", "AE6", "s"), Array("product_weight_lb", "AE7", "n"), _
         Array("product_length_in", "K2", "n"), Array("product_width_in", "M2", "n"), _
         Array("product_height_in", "K3", "n"), Array("air_gap_in", "M3", "n"), _
-        Array("stringer_profile", "K4", "s"), Array("stringer_qty", "M4", "n"), _
-        Array("top_deck", "K5", "s"), Array("top_deck_qty", "M5", "n"), _
-        Array("bottom_deck", "K6", "s"), Array("bottom_deck_qty", "M6", "n"), _
-        Array("floor_sheet", "K7", "s"), Array("wall_material", "N4", "s"), Array("lid_material", "N5", "s"), _
+        Array("wall_material", "N4", "s"), Array("lid_material", "N5", "s"), _
         Array("kerf_in", "D3", "n"), Array("import_units", "G3", "s"), _
-        Array("max_top_header_spacing_in", "K10", "n"), Array("allow_lay_down", "M10", "s"), _
-        Array("top_gap_in", "K11", "n"), Array("bottom_cushion_gap_in", "M11", "n"))
+        Array("allow_lay_down", "M10", "s"), _
+        Array("top_gap_in", "K11", "n"), Array("bottom_cushion_gap_in", "M11", "n"), _
+        Array("skid_build", "AH35", "s"), Array("diagonal_bracing", "AH47", "s"), Array("stackable_lid", "AH48", "s"))
 End Function
 
 Private Function PrintEsc(ByVal s As String) As String
@@ -93,7 +91,7 @@ Public Sub SetupTravelerPrint()
     Set cl = ThisWorkbook.Worksheets("Cut List")
     lastRow = Application.Max(6, cl.Cells(cl.Rows.Count, 1).End(xlUp).row, cl.Cells(cl.Rows.Count, 10).End(xlUp).row)
     FitWide cl, "$A$1:$S$" & lastRow, "$1:$5", True
-    lastRow = 42: lastCol = 40
+    lastRow = 58: lastCol = 40
     ShapesExtent DesignerWs(), "NestDiag", lastRow, lastCol
     FitWide DesignerWs(), "$A$1:$AN$" & lastRow, "", True
     FitWide ThisWorkbook.Worksheets("Purchase Summary"), "$A$1:$K$36", "$1:$2", False
@@ -144,7 +142,7 @@ Public Function JobToJson() As String
     Dim ws As Worksheet, spec As Variant, f As Variant, v As Variant, out As String, sv As String
     Set ws = DesignerWs()
     spec = JobFieldSpec()
-    out = "{" & vbCrLf & "  ""format"": """ & JOB_FORMAT & """," & vbCrLf & "  ""version"": 2," & vbCrLf & _
+    out = "{" & vbCrLf & "  ""format"": """ & JOB_FORMAT & """," & vbCrLf & "  ""version"": 3," & vbCrLf & _
           "  ""saved"": """ & Format(Now, "yyyy-mm-dd hh:nn:ss") & """," & vbCrLf & "  ""fields"": {"
     For Each f In spec
         v = ws.Range(f(1)).Value
@@ -204,11 +202,12 @@ Private Function BomJson(ByVal ws As Worksheet) As String
     BomJson = out & vbCrLf & "  }"
 End Function
 
-' Shop standards at save time, for the record only (they are shop-wide, so Load does not restore them).
+' Shop standards and house-style limits at save time, for the record only (they are shop-wide, so Load
+' does not restore them; skid build, diagonals and stackable lid are job fields above).
 Private Function ShopJson() As String
     Dim nm As Variant, out As String, c As Range
     out = "  ""shop_standards_at_save"": {"
-    For Each nm In Split(SHOP_NAMES, ",")
+    For Each nm In Split(SHOP_NAMES & "," & HOUSE_NAMES, ",")
         Set c = ShopCell(CStr(nm))
         If Not c Is Nothing Then out = out & vbCrLf & "    ""shop_" & nm & """: " & JsonVal(c.Value, True) & ","
     Next nm
@@ -361,7 +360,7 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
         If d.Exists(f(0)) Then
             v = d(f(0))
             If IsEmpty(v) Then
-                ws.Range(f(1)).ClearContents
+                ws.Range(f(1)).MergeArea.ClearContents
             ElseIf f(2) = "d" And Len(CStr(v)) = 10 Then
                 ws.Range(f(1)).Value = DateSerial(Val(Left$(v, 4)), Val(Mid$(v, 6, 2)), Val(Right$(v, 2)))
             Else
