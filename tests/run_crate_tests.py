@@ -1,11 +1,12 @@
 """Crate Designer regression harness.
 
-Opens a temporary COPY of the Rev S workbook (the original is never saved), runs
+Opens a temporary COPY of the Rev T workbook (the original is never saved), runs
 Generate silently for every row of tests/cases.csv, measures the result from the
 sheets and from the copy's Exports/sw_placement.csv, and writes
-tests/results/<timestamp>.md with a PASS/FAIL table.
+tests/results/<timestamp>.md with a PASS/FAIL table. The temporary copy is left in
+%TEMP% (files are never deleted).
 
-Usage: python tests/run_crate_tests.py [workbook.xlsm]
+Usage: python tests/run_crate_tests.py [workbook.xlsm] [--only regex]
 Exit code 0 = all PASS, 1 = at least one FAIL.
 """
 from __future__ import annotations
@@ -23,23 +24,44 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 from crate_checks import (DES, cut_list_boards, error_cells, fmt_boards, num, panel_nest,  # noqa: E402
-                          placement_geometry, purchase_boards, read_placement, total)
-from pack4_checks import hardware_checks, lam_checks, lumber_lines, sheathing_checks, splice_checks  # noqa: E402
+                          purchase_boards, read_placement, total)
+from pack4_checks import lumber_lines, panel_lines  # noqa: E402
+from pack5_checks import (count_checks, cut_checks, group_checks, house_geometry, house_splice_checks,  # noqa: E402
+                          hw_checks, panel_bom_checks, reference_positions, structure_checks, t10_checks)
 from xl_safe import excel_app, export_modules, run_macro  # noqa: E402
 
 sys.path.insert(0, str(HERE / "build"))
 import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevS.xlsm"
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevT.xlsm"
+REV = "T"
 FIXTURES = HERE / "fixtures"
-INPUTS = ["K2", "M2", "K3", "M3", "K4", "M4", "K5", "M5", "K6", "K7", "N4", "N5", "D3", "K10", "M10", "K11", "M11"]
-BASE = {"K2": 48, "M2": 40, "K3": 36, "M3": 0, "K4": "4x4", "M4": 3, "K5": "2x6", "M5": None, "K6": "(none)",
-        "M6": None, "K7": "(none)", "N4": "Plywood 3/4", "N5": "Plywood 1/2", "D3": 0.125, "K10": None, "M10": "No",
+INPUTS = ["K2", "M2", "K3", "M3", "N4", "N5", "D3", "M10", "K11", "M11"]
+BASE = {"K2": 48, "M2": 40, "K3": 36, "M3": 0, "N4": "OSB 7/16", "N5": "OSB 7/16", "D3": 0.125, "M10": "No",
         "K11": None, "M11": 0}
-LUMBER_DV = ("K4", "K5", "K6")
-SHEET_DV = ("K7", "N4", "N5")
+SHEET_DV = ("N4", "N5")
 TOL = 0.01
+
+# RETIRED (pack 5) harness checks, kept in pack4_checks.py for history and no longer called:
+RETIRED = [
+    ("pack4_checks.sheathing_checks", "wall lap over the base / GroundClear: house-style side sheathing bears on the skids "
+                                      "and end sheathing on the stringers (pack5_checks.structure_checks)"),
+    ("pack4_checks.splice_checks", "2 scabs per splice and 4x4-skid / top-deck / rail layers of the old frame; replaced by "
+                                   "pack5_checks.house_splice_checks (plies, over-support joints, 1 scab on sheathed frames)"),
+    ("pack4_checks.lam_checks", "laminated 2x4 skid layers (LamLayerProf retired; skids are 2x6 plies)"),
+    ("pack4_checks.hardware_checks 'Nails' row", "BaseNailSpacing retired; sheathing fasteners use FastType / FastSpacing"),
+    ("crate_checks.placement_geometry", "clear box from 4x4 skid / header / lid-brace groups; replaced by pack5_checks.house_geometry"),
+    ("K4 / K5 / K6 / K7 dropdowns", "stringer / deck / floor-sheet inputs retired; K4:M7 are house-style outputs"),
+    ("exp_lines / exp_walls / exp_lam columns", "old 4x4 / 1x4 / 2x3 BOM lines and wall-lap panels"),
+]
+HOUSE_DEFAULTS = {"SkidBuild": "2-ply 2x6", "ForkHMin": None, "ForkGapMin": None, "PSkidMax": 27.25, "SStrMax": 12.8125,
+                  "SVertMax": 53, "HRailMax": 29, "SLidMax": 56.125, "SLidShortMax": 28, "DeckGapMin": 0.1,
+                  "DeckGapMax": None, "DeckFit": 0, "DiagBracing": "No", "StackLid": "No", "LidJoistMaxSp": None,
+                  "TierWA": None, "TierWB": None, "TierWC": None, "TierTB": None, "TierTC": None, "FastType": None,
+                  "FastSpacing": None, "SpeciesGrade": None}
+HOUSE_LISTS = {"SkidBuild": ("2-ply 2x6", "3-ply 2x6", "4x6 flat"), "DiagBracing": ("No", "Yes"), "StackLid": ("No", "Yes")}
+RETIRED_INPUTS = ("K4", "M4", "K5", "M5", "K6", "M6", "K7", "K10")
 
 
 class Case:
@@ -175,65 +197,90 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
         c.check("BOM left untouched", designer_bom(ws) == before, f"{len(before)} line(s)")
         return c
 
+    before = (designer_bom(ws), [r for r in panel_lines(ws)])
     run_macro(xl, "GenerateCrate", True)
     xl.Calculate()
     t10 = str(ws.Range("T10").Value or "")
-    c.check("Generate ran without input error", not t10.startswith("INPUT ERROR") and bool(designer_bom(ws)), t10[:160])
+
+    if "design_fail" in expect:
+        c.check("Design rule failure reported (T10 DESIGN FAIL)", t10.startswith("DESIGN FAIL"), t10[:180])
+        c.check("BOM left untouched (lumber and panels)", (designer_bom(ws), [r for r in panel_lines(ws)]) == before,
+                f"{len(before[0])} lumber / {len(before[1])} panel line(s)")
+        p10 = str(ws.Range("P10").Value or "")
+        c.check("Outside cell P10 says DESIGN FAIL", p10.startswith("DESIGN FAIL"), p10)
+        reason = str(run_macro(xl, "ExportStaleReason") or "")
+        c.check("SW export marked stale (design failed)", "design failed" in reason, reason)
+        t10_checks(c, t10, row.get("exp_t10") or "")
+        return c
+
+    c.check("Generate ran (no INPUT ERROR, no DESIGN FAIL)", not t10.startswith(("INPUT ERROR", "DESIGN FAIL")) and bool(designer_bom(ws)),
+            t10[:160])
 
     L, W, H, gap = vals["K2"], vals["M2"], vals["K3"], vals["M3"] or 0
     top_gap = vals["K11"] if vals["K11"] is not None else gap
     cushion = vals["M11"] or 0
     entered = (L, W, H)
     L, W, H = expected_orientation(L, W, H, str(vals.get("M10") or "").lower() == "yes")
+    Lx, Wy = max(L, W), min(L, W)
+    has_walls = "pallet" not in expect and str(vals.get("N4") or "") != "(none)"
+    has_lid = "pallet" not in expect and str(vals.get("N5") or "") != "(none)"
 
     rows = read_placement(csv_path) if csv_path.exists() else []
-    geo = placement_geometry(rows)
-    c.check("sw_placement.csv rows all nonzero size", rows and not geo["zero_size_rows"] and all(r["Length"] > 0 for r in rows),
+    geo = house_geometry(rows)
+    c.check("sw_placement.csv rows all nonzero size", rows and not geo.get("zero_size_rows"),
             f"{len(rows)} member(s), zero-size {geo.get('zero_size_rows')}")
 
     if "pallet" in expect:
-        c.check("Pallet: no walls in the layout", geo.get("clear_L") is None, "")
+        walls = [m["MemberID"] for m in rows if m["group"] not in ("skid", "stringer", "deck", "deckfiller")]
+        c.check("Pallet: skids, stringers and deck only (no walls, no lid)", not walls, ", ".join(walls)[:120])
     else:
-        need = (L + 2 * gap, W + 2 * gap, H + top_gap + cushion)
-        got = (geo.get("clear_L"), geo.get("clear_W"), geo.get("clear_H"))
-        c.check("Clear opening >= product + 2 x gap (height + top gap + cushion)",
-                None not in got and all(a >= b - TOL for a, b in zip(got, need)),
-                f"clear {g(got)} vs need {g(need)}")
-        exact = None not in got and all(abs(a - b) <= TOL for a, b in zip(got, need))
+        need = (Lx + 2 * gap, Wy + 2 * gap, H + top_gap + cushion)
+        got = geo.get("clear")
+        exact = got is not None and all(abs(a - b) <= TOL for a, b in zip(got, need))
+        c.check("Clear inside = product + 2 x gap, long side on X (height + top gap + cushion)", exact,
+                f"clear {g(got) if got else 'not measured'} vs {g(need)}")
         if "laydown" in expect:
             c.check("Lay-down reorients the part (expected size computed by the test)", exact and (L, W, H) != entered,
-                    f"entered {g(entered)} -> expect {g((L, W, H))}; clear {g(got)} vs {g(need)}")
-        else:
-            c.check("Orientation unchanged (clear box = entered L x W x H + gaps)", exact and (L, W, H) == entered,
-                    f"clear {g(got)} vs {g(need)}")
+                    f"entered {g(entered)} -> {g((L, W, H))}")
         sheet = tuple(num(ws.Range(a).Value) for a in ("Q11", "R11", "S11"))
-        c.check("Designer clear box = measured layout", None not in got and all(abs((a or 0) - (b or 0)) <= TOL for a, b in zip(sheet, got)),
+        c.check("Designer clear box Q11:S11 = measured layout", got is not None and all(abs((a or 0) - b) <= TOL for a, b in zip(sheet, got)),
                 f"Designer {g(sheet)}")
-        c.check("Nothing intrudes into the clear box", not geo.get("intrusions"), ", ".join(geo.get("intrusions") or [])[:120])
-
-    if vals["K5"] not in (None, "(none)"):
-        c.check("Every deck board crosses >= 2 headers/stringers", (geo.get("deck_min_supports") or 0) >= 2,
-                f"min supports {geo.get('deck_min_supports')}")
+        c.check("Nothing intrudes into the clear box", got is not None and not geo.get("intrusions"),
+                ", ".join(geo.get("intrusions") or [])[:120])
+    structure_checks(c, rows, geo, has_walls, has_lid)
+    if "ref_positions" in expect:
+        reference_positions(c, rows)
+    if "filler" in expect:
+        filler_check(c, ws, rows, ov)
 
     has_splice = "needs a splice" in t10
     c.check("Splice warning" if "splice" in expect else "No false splice warning",
             has_splice == ("splice" in expect), re.search(r"[^|]*needs a splice", t10).group(0).strip() if has_splice else "")
-
-    if "pallet" not in expect:
-        sheathing_checks(c, rows, ws, ov, parse_pairs(row.get("exp_walls")))
-    hardware_checks(c, ws, parse_pairs(row.get("exp_hw")))
+    hw_checks(c, ws, parse_pairs(row.get("exp_hw")))
     exp_n = num(row.get("exp_splices"))
     if exp_n is not None:
-        splice_checks(c, rows, ws, geo, {**ov, "_gap": gap}, exp_n, parse_pairs(row.get("exp_joints")))
+        house_splice_checks(c, rows, ws, ov, has_walls, exp_n, parse_pairs(row.get("exp_joints")))
     if exp_n is not None or "longer_stock" in expect:
         want = "longer_stock" in expect
         lines = [r[0] for r in lumber_lines(ws) if "[needs longer stock]" in str(r[0])]
         c.check("'Needs longer stock' flagged" if want else "No 'needs longer stock' line",
                 (bool(lines) and "needs longer stock" in t10) if want else not lines,
                 f"{len(lines)} line(s): {', '.join(lines)[:120]}" if lines else "")
-    if "laminated" in expect:
-        c.check("Laminated skid chosen (no skid splice)", "laminated skid" in t10.lower(), re.search(r"[^|]*laminated skid[^|]*", t10, re.I).group(0)[:140] if "laminated skid" in t10.lower() else t10[:120])
-        lam_checks(c, rows, ov, (row.get("exp_lam") or "").strip())
+
+    cut_checks(c, ws, (row.get("exp_cuts") or "").strip())
+    ep = (row.get("exp_panels") or "").strip()
+    if ep == "-":
+        c.check("No panel lines", not panel_lines(ws), f"{len(panel_lines(ws))} line(s)")
+    else:
+        panel_bom_checks(c, ws, ep)
+    count_checks(c, ws, row.get("exp_counts") or "")
+    group_checks(c, rows, row.get("exp_groups") or "")
+    t10_checks(c, t10, row.get("exp_t10") or "", [str(r[0]) for r in lumber_lines(ws)])
+    epc = num(row.get("exp_pieces"))
+    if epc is not None:
+        pcs = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+        c.check("Pieces (lumber C6 + panels P6) = hand calc = SW bodies", pcs == epc and len(rows) == epc,
+                f"C6 {ws.Range('C6').Value} + P6 {ws.Range('P6').Value} = {pcs:g}, SW bodies {len(rows)}, want {epc:g}")
 
     board_checks(c, wb, ws)
     kerf_remnant_check(c, wb, vals["D3"] if vals["D3"] is not None else 0.125)
@@ -322,25 +369,28 @@ def hardcoded_checks(c: Case, wb, ws, geo: dict, row: dict) -> None:
         sheet = tuple(num(ws.Range(a).Value) for a in ("Q10", "R10", "S10"))
         ok = meas and all(abs(a - b) <= TOL for a, b in zip(meas, want)) and all(abs((a or 0) - b) <= TOL for a, b in zip(sheet, want))
         c.check("Outside size = hand calc (layout and Designer Q10:S10)", ok, f"layout {g(meas)}, Designer {g(sheet)}, want {g(want)}")
-    el = parse_eq(row.get("exp_lines"))
-    for prefix, spec in el.items():
-        cut, qty = (float(x) for x in spec.split("x"))
-        hit = [(num(r[2]), num(r[3])) for r in ws.Range("B13:E42").Value if str(r[0] or "").startswith(prefix)]
-        c.check(f"'{prefix}' line = hand calc", hit and abs(hit[0][0] - cut) <= TOL and hit[0][1] == qty,
-                f"got {hit[0][0]:g} x {hit[0][1]:g}" if hit else "no line")
     ee = num(row.get("exp_exceeds"))
     if ee is not None:
         h3 = num(wb.Worksheets("Cut List").Range("H3").Value)
         c.check("Cut List EXCEEDS count = hand calc", h3 == ee, f"H3 {h3}, want {ee:g}")
 
 
-def parse_eq(spec) -> dict:
-    out = {}
-    for part in (spec or "").split(";"):
-        if "=" in part:
-            k, v = part.split("=", 1)
-            out[k.strip()] = v.strip()
-    return out
+def filler_check(c: Case, ws, rows: list[dict], ov: dict) -> None:
+    """g_max set below the deck gap (rules §1.4): gaps drop to g_min with one ripped filler; the boards and the filler
+    cover the clear length exactly, every gap within [g_min, g_max], filler its own BOM line of 1."""
+    gmin, gmax = ov.get("DeckGapMin", 0.1), ov.get("DeckGapMax")
+    deck = sorted((m["box"][0] for m in rows if m["group"] in ("deck", "deckfiller")))
+    ends = [m for m in rows if m["group"] == "panelend"]
+    x0 = max(m["box"][0][1] for m in ends if m["box"][0][0] < 10)
+    x1 = min(m["box"][0][0] for m in ends if m["box"][0][0] > 10)
+    gaps = [b[0] - a[1] for a, b in zip(deck, deck[1:])]
+    ok = deck and abs(deck[0][0] - x0) <= TOL and abs(deck[-1][1] - x1) <= TOL and \
+        all(gmin - TOL <= gp <= (gmax or 99) + TOL for gp in gaps)
+    c.check("Deck + filler cover the clear length, gaps within g_min..g_max", ok,
+            f"x {deck[0][0]:g}..{deck[-1][1]:g} vs {x0:g}..{x1:g}, gaps {min(gaps):g}..{max(gaps):g}" if deck else "no deck")
+    fl = [r for r in lumber_lines(ws) if str(r[0]).startswith("Deck filler ripped to")]
+    c.check("Filler is its own BOM line (qty 1, ripped width in the description)", len(fl) == 1 and num(fl[0][3]) == 1,
+            "; ".join(f"{r[0]} x {r[3]}" for r in fl) or "no line")
 
 
 def stock_rows(wb, sheet: str) -> set[str]:
@@ -358,18 +408,33 @@ def dropdown_case(wb) -> Case:
     c = Case("Dropdowns vs stock tables")
     ws = wb.Worksheets(DES)
     lumber, sheets = stock_rows(wb, "Stock Lumber"), stock_rows(wb, "Stock Sheets")
-    for addr in LUMBER_DV + SHEET_DV:
+    want_sheets = ("Plywood 1/4", "Plywood 3/8", "Plywood 1/2", "Plywood 5/8", "Plywood 3/4", "OSB 7/16", "OSB 1/2", "(none)")
+    for addr in SHEET_DV:
         items = [s.strip() for s in str(ws.Range(addr).Validation.Formula1).split(",")]
-        pool = lumber if addr in LUMBER_DV else sheets
-        missing = [s for s in items if s.lower() != "(none)" and s.lower() not in pool]
+        missing = [s for s in items if s.lower() != "(none)" and s.lower() not in sheets]
         c.check(f"{addr} dropdown items all have active stock", not missing,
                 ("missing: " + ", ".join(missing)) if missing else ", ".join(items))
-        want = {"K4": ("4x4", "4x6"), "K5": ("2x6", "1x6", "(none)"), "K6": ("1x4", "(none)"),
-                "K7": ("OSB 23/32", "OSB 7/16", "Plywood 3/4", "Plywood 1/2", "(none)"),
-                "N4": ("Plywood 1/4", "Plywood 3/8", "Plywood 1/2", "Plywood 5/8", "Plywood 3/4", "OSB 7/16", "OSB 1/2", "(none)"),
-                "N5": ("Plywood 1/4", "Plywood 3/8", "Plywood 1/2", "Plywood 5/8", "Plywood 3/4", "OSB 7/16", "OSB 1/2", "(none)")}[addr]
-        lost = [w for w in want if w.lower() not in {s.lower() for s in items}]
-        c.check(f"{addr} offers the choices the cases use", not lost, ("missing: " + ", ".join(lost)) if lost else ", ".join(want))
+        lost = [w for w in want_sheets if w.lower() not in {s.lower() for s in items}]
+        c.check(f"{addr} offers the choices the cases use", not lost, ("missing: " + ", ".join(lost)) if lost else ", ".join(want_sheets))
+    need = {"2x4", "2x6", "4x6"}
+    c.check("House-style profiles 2x4 / 2x6 / 4x6 have active stock", need <= lumber, ", ".join(sorted(need - lumber)) or "ok")
+    c.check("OSB 7/16 (house sheathing) has active stock", "osb 7/16" in sheets, "")
+    for name, want in HOUSE_LISTS.items():
+        try:
+            rng = wb.Names(name).RefersToRange
+            items = tuple(s.strip() for s in str(rng.Validation.Formula1).split(","))
+        except Exception as e:
+            items = (f"no list ({type(e).__name__})",)
+        c.check(f"{name} dropdown = {', '.join(want)}", items == want, ", ".join(items))
+    live = []
+    for a in RETIRED_INPUTS:
+        try:
+            live.append(f"{a} DV type {ws.Range(a).Validation.Type}")
+        except Exception:
+            pass
+        if not ws.Range(a).Locked:
+            live.append(f"{a} unlocked")
+    c.check("Retired inputs K4:K7, M4:M6, K10 have no dropdown and are locked", not live, "; ".join(live))
     return c
 
 
@@ -377,7 +442,15 @@ def job_roundtrip_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("Job save / load round trip")
     ws = wb.Worksheets(DES)
     job = {"AE2": "T-1001", "AE3": "Test Co & Sons", "AE4": 'Pump "A" skid', "AE6": "harness", "AE7": 1250}
-    vals = dict(BASE, K2=72, M2=30, K3=24, M3=1.5, K10=24)
+    house = {"AH35": "3-ply 2x6", "AH47": "Yes", "AH48": "Yes"}
+    vals = dict(BASE, K2=72, M2=30, K3=24, M3=1.5, N4="Plywood 1/2", **house)
+    try:
+        return _job_roundtrip(c, xl, wb, ws, tmpdir, job, vals)
+    finally:
+        set_inputs(xl, ws, {"AE7": None, "AH35": "2-ply 2x6", "AH47": "No", "AH48": "No"})
+
+
+def _job_roundtrip(c: Case, xl, wb, ws, tmpdir: Path, job: dict, vals: dict) -> Case:
     set_inputs(xl, ws, {**vals, **job})
     ws.Unprotect("")
     ws.Range("AE5").Value = "2026-09-25"
@@ -386,7 +459,7 @@ def job_roundtrip_case(xl, wb, tmpdir: Path) -> Case:
     c.check("Job file written", path.exists(), path.name)
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     c.check("Job file is crate-designer JSON", '"crate-designer-job"' in text, f"{len(text)} bytes")
-    set_inputs(xl, ws, {**BASE, **{k: None for k in job}})
+    set_inputs(xl, ws, {**BASE, **{k: None for k in job}, "AH35": "2-ply 2x6", "AH47": "No", "AH48": "No"})
     ws.Range("AE5").Value = ""
     n = run_macro(xl, "LoadJobFromFile", str(path))
     ws.Unprotect("")
@@ -425,9 +498,10 @@ def job_edited_bom_case(xl, wb, tmpdir: Path) -> Case:
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     c.check("Job file stores the BOM and its source", '"bom_source": "edited"' in text and '"L14_qty": 9' in text
             and f'"L{r}_desc": "Manual brace"' in text, f"{len(text)} bytes")
+    c.check("Job file has a blank (null) header field in a merged cell (AE7:AH7)", '"product_weight_lb": null' in text, "")
     run_macro(xl, "ClearDesignerBOMSilent")
     c.check("BOM cleared before load", not designer_bom(ws), "")
-    run_macro(xl, "LoadJobFromFile", str(path))
+    run_macro(xl, "LoadJobFromFile", str(path), timeout=60)
     xl.Calculate()
     c.check("Loaded lumber BOM = saved (edited) BOM", ws.Range("B13:F42").Value == lum,
             f"E14={ws.Range('E14').Value}, row {r}: {ws.Range(f'B{r}:F{r}').Value[0]}")
@@ -470,18 +544,18 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
         ref = wb.Names("AppRev").RefersTo
     except Exception:
         ref = ""
-    c.check("AppRev name = \"Rev S\"", ref == '="Rev S"', ref)
+    c.check(f"AppRev name = \"Rev {REV}\"", ref == f'="Rev {REV}"', ref)
     hits = rev_scan.scan(wb)
-    stale = rev_scan.stale_hits(hits, "S")
-    c.check("No other Rev letter in cells, formulas, shapes, headers or VBA", not stale, "; ".join(stale)[:220] or f"{len(hits)} Rev S hit(s)")
+    stale = rev_scan.stale_hits(hits, REV)
+    c.check("No other Rev letter in cells, formulas, shapes, headers or VBA", not stale, "; ".join(stale)[:220] or f"{len(hits)} Rev {REV} hit(s)")
     xl.Calculate()
     ws = wb.Worksheets(DES)
-    want = {(DES, "J8"): "Rev S: Generate, then Export to SolidWorks",
-            ("Cut List", "J1"): "Panel Cut List \u2014 Rev S (sheets)"}
+    want = {(DES, "J8"): f"Rev {REV}: Generate, then Export to SolidWorks",
+            ("Cut List", "J1"): f"Panel Cut List \u2014 Rev {REV} (sheets)"}
     for (sh, a), w in want.items():
         v = str(wb.Worksheets(sh).Range(a).Value or "")
         c.check(f"{sh}!{a} title", v == w, v)
-    c.check("Designer title built from AppRev", "AppRev" in str(ws.Range("A1").Formula) and "Rev S" in str(ws.Range("A1").Value), str(ws.Range("A1").Value)[:80])
+    c.check("Designer title built from AppRev", "AppRev" in str(ws.Range("A1").Formula) and f"Rev {REV}" in str(ws.Range("A1").Value), str(ws.Range("A1").Value)[:80])
     a58 = str(ws.Range("A58").Value or "")
     c.check("A58 no longer points to a missing Instructions sheet", "Instructions sheet" not in a58 and "README" in a58, a58[:100])
     dv = []
@@ -499,15 +573,16 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
 
 
 def kerf_validation_case(xl, wb, tmpdir: Path) -> Case:
-    """Type kerf values with events and validation ON (as a user would). K13 = waste % of the 4x4 stringer line:
-    3 x 51 + 2 x 43 on two 144 in boards; remnant = 288 - (239 + 3 x kerf) (3 kerfs: 5 pieces on 2 boards)."""
+    """Type kerf values with events and validation ON (as a user would). K13 = waste % of the 2x6 pool of case (b)
+    (skid plies 43.875 x 6, stringers 51.875 x 4, deck 40 x 8) on seven 144 in boards, next-fit longest first:
+    [51.875x2] x 2, [43.875x3] x 2, [40x3] x 2, [40x2]; 11 kerfs -> remnant = 1008 - 790.75 - 11 x kerf."""
     c = Case("Kerf validation (D3) with events on, and K13")
     ws = wb.Worksheets(DES)
     set_inputs(xl, ws, BASE)
     run_macro(xl, "GenerateCrate", True)
     ws.Unprotect("")
     xl.EnableEvents = True
-    k13_want = {0: 49 / 288, 0.125: 48.625 / 288, 0.5: 47.5 / 288}
+    k13_want = {k: (1008 - 790.75 - 11 * k) / 1008 for k in (0, 0.125, 0.5)}
     ws.Range("D3").Value = 0.125
     for v in (-0.1, 0.51, "abc"):
         ws.Range("D3").Value = v
@@ -572,6 +647,18 @@ def shop_inputs_case(wb, when: str) -> Case:
         except Exception as e:
             ok, detail = False, f"name missing ({type(e).__name__})"
         c.check(f"{name} at {DES}!{addr} and blank", ok, detail)
+    for k, (name, want) in enumerate(HOUSE_DEFAULTS.items()):
+        addr = f"$AH${35 + k}"
+        try:
+            rng = wb.Names(name).RefersToRange
+            v = rng.Value
+            same = (v in (None, "")) if want is None else (v == want or (num(v) is not None and num(want) is not None
+                                                                          and abs(num(v) - num(want)) < 1e-9))
+            ok = rng.Worksheet.Name == DES and rng.Address == addr and same and not rng.Locked
+            detail = f"'{rng.Worksheet.Name}'!{rng.Address} = {v!r}"
+        except Exception as e:
+            ok, detail = False, f"name missing ({type(e).__name__})"
+        c.check(f"HOUSE STYLE INPUT {name} at {DES}!{addr} = {'blank' if want is None else want} (unlocked)", ok, detail)
     return c
 
 
@@ -684,6 +771,11 @@ def headline(wb, wb_path: Path) -> list[tuple[str, str]]:
         ("Product L x W x H (K2, M2, K3)", f"{t(ws, 'K2')} x {t(ws, 'M2')} x {t(ws, 'K3')}"),
         ("Clear inside (P11)", t(ws, "P11")),
         ("Outside (P10)", t(ws, "P10")),
+        ("Skids / fork gap / stringers / deck boards / deck gap / skid height / tier (K4, M4, K5, M5, K6, M6, K7)",
+         " / ".join(t(ws, a) for a in ("K4", "M4", "K5", "M5", "K6", "M6", "K7"))),
+        ("SW Export sheet bodies (rows below the header)",
+         str(int(wb.Application.WorksheetFunction.CountA(wb.Worksheets("SW Export").Range("A:A"))) - 1)),
+        ("T10", t(ws, "T10")[:300]),
         ("Lumber: BOM lines / pieces / boards (A6, C6, E6)", f"{t(ws, 'A6')} / {t(ws, 'C6')} / {t(ws, 'E6')}"),
         ("Lumber waste / efficiency (G6, I6)", f"{t(ws, 'G6')} in / {t(ws, 'I6')}"),
         ("K13 (first line waste %)", t(ws, "K13")),
@@ -712,6 +804,9 @@ def write_report(cases: list[Case], wb_path: Path, started: datetime, partial: b
     for c in cases:
         failed = "; ".join(f"{l} ({d})" if d else l for l, ok, d in c.checks if not ok)
         lines.append(f"| {c.name} | {'PASS' if c.ok else 'FAIL'} | {failed.replace('|', '/')} |")
+    lines += ["", "## RETIRED (pack 5) harness checks (not run)", "", "| Check | Reason |", "|---|---|"]
+    lines += [f"| {n} | {r} |" for n, r in RETIRED]
+    lines += ["", "Retired cases.csv rows are kept under `# RETIRED (pack 5)` comment rows.", ""]
     lines += ["", "## Details", ""]
     for c in cases:
         lines += [f"### {c.name} - {'PASS' if c.ok else 'FAIL'}", "", "| Check | Result | Detail |", "|---|---|---|"]
@@ -747,6 +842,7 @@ def main() -> int:
             for row in load_cases():
                 if only and not only.search(row["case"]):
                     continue
+                print(f"running {row['case']}", flush=True)
                 try:
                     cases.append(generate_case(xl, wb, tmpdir / "Exports" / "sw_placement.csv", row))
                 except Exception as e:  # keep going; record the crash as a FAIL
@@ -757,6 +853,7 @@ def main() -> int:
                        job_roundtrip_case, job_edited_bom_case, import_clear_case, rev_case, vba_master_case):
                 if only and not only.search(fn.__name__):
                     continue
+                print(f"running {fn.__name__}", flush=True)
                 try:
                     cases.append(fn(xl, wb, tmpdir))
                 except Exception as e:
@@ -764,11 +861,20 @@ def main() -> int:
                     c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                     cases.append(c)
                 finally:
-                    xl.EnableEvents = True
-            cases.append(shop_inputs_case(wb, "end of run"))
+                    try:
+                        xl.EnableEvents = True
+                    except Exception as e:
+                        c = Case(f"Excel still alive after {fn.__name__}")
+                        c.check("Excel responds", False, f"{type(e).__name__}: {e}"[:200])
+                        cases.append(c)
+                        break
+            else:
+                cases.append(shop_inputs_case(wb, "end of run"))
         finally:
-            wb.Close(False)
-    shutil.rmtree(tmpdir, ignore_errors=True)
+            try:
+                wb.Close(False)
+            except Exception:
+                pass
     path = write_report(cases, wb_path, started, partial=only is not None, head=head)
     sys.stdout.reconfigure(encoding="utf-8")
     for c in cases:

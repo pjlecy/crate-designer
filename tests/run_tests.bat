@@ -1,6 +1,7 @@
 @echo off
-rem Crate Designer regression tests: opens a temporary copy of the Rev S workbook,
-rem runs every case in tests\cases.csv and writes tests\results\<timestamp>.md.
+rem Crate Designer regression tests: opens a temporary copy of the Rev T workbook,
+rem runs every case in tests\cases.csv (house-style hand calculations in its # rows)
+rem and writes tests\results\<timestamp>.md.
 rem Needs Windows, desktop Excel (Microsoft 365 / 2024) and Python 3 with pywin32.
 setlocal
 cd /d "%~dp0.."
