@@ -42,8 +42,7 @@ def diff_against_master(export_dir: Path) -> list[str]:
 
 
 def check(xlsm: str) -> list[str]:
-    if GENERATED.exists():
-        shutil.rmtree(GENERATED)
+    # Files are overwritten in place (never deleted); only modules present in vba/ are compared.
     with open_readonly(xlsm, need_vbom=True) as (xl, wb):
         export_modules(wb, GENERATED)
     return diff_against_master(GENERATED)

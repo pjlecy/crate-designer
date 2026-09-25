@@ -1,26 +1,33 @@
 Option Explicit
 
-' Shop-standard INPUT cells (Designer, names below) and the planner for members longer than stock:
-' longer stock first, then (skids) a laminated built-up skid, then one scabbed butt splice per member.
-' A blank INPUT cell is never guessed: the design shows a warning until the shop standard is entered.
+' Shop-standard INPUT cells (Designer, names below) and the planner for members longer than stock.
+' House style (pack 5): a multi-ply skid staggers one butt joint per ply (plies overlap the joints, no
+' scab); a 4x6 skid takes one butt joint with solid scabs on both faces; stringers and deck boards take
+' one butt joint centred over a support (skid / stringer) with adjacent joints staggered; frame members
+' (rails, lid cleats) take one scabbed butt joint - one scab on the outer face when the sheathing covers
+' the inner face. A blank INPUT cell is never guessed: the design shows a warning until it is entered.
 
-Public Const SHOP_NAMES As String = "GroundClear,BaseNailSpacing,ScabLenFactor,GussetThick,SpliceFastPerSide," & _
-    "SpliceFastType,SpliceKeepOut,SpliceStagger,LiftPoints,LamLayerProf"
+Public Const SHOP_NAMES As String = "ScabLenFactor,GussetThick,SpliceFastPerSide,SpliceFastType,SpliceKeepOut," & _
+    "SpliceStagger,LiftPoints"
+Public Const RETIRED_SHOP_NAMES As String = "GroundClear,BaseNailSpacing,LamLayerProf"
 
 Public gOutN As Long
-Public gOutDesc(1 To 90) As String
-Public gOutProf(1 To 90) As String
-Public gOutCut(1 To 90) As Double
-Public gOutQty(1 To 90) As Long
-Public gOutNote(1 To 90) As String
+Public gOutDesc(1 To 120) As String
+Public gOutBase(1 To 120) As String
+Public gOutProf(1 To 120) As String
+Public gOutCut(1 To 120) As Double
+Public gOutQty(1 To 120) As Long
+Public gOutNote(1 To 120) As String
+Public gOutPlain(1 To 120) As Boolean
 Public gPanN As Long
-Public gPanDesc(1 To 12) As String
-Public gPanMat(1 To 12) As String
-Public gPanW(1 To 12) As Double
-Public gPanH(1 To 12) As Double
-Public gPanQty(1 To 12) As Long
-Public gPanNote(1 To 12) As String
+Public gPanDesc(1 To 40) As String
+Public gPanMat(1 To 40) As String
+Public gPanW(1 To 40) As Double
+Public gPanH(1 To 40) As Double
+Public gPanQty(1 To 40) As Long
+Public gPanNote(1 To 40) As String
 Public gSpliceTotal As Long
+Public gJointTotal As Long
 Public gSpWarn As String
 
 Private gOvr As Object
@@ -29,13 +36,13 @@ Private gSpNo As Long
 Private gScabF As Double, gScabSet As Boolean
 Private gGusT As Double, gGusSet As Boolean, gGusMat As String
 Private gLift As Double, gLiftSet As Boolean
-Private gLamLen(1 To 8, 1 To 12) As Double
-Private gLamM As Long, gLamN As Long
+Private gKo As Double, gKoSet As Boolean
+Private gStag As Double, gStagSet As Boolean
 
 ' ---------------------------------------------------------------- INPUT cells
 
-' Test-only values used while an INPUT cell is blank ("Name=value;Name=value"). Held in memory only,
-' never written to the workbook; SetTestInputOverrides "" clears them.
+' Test-only INPUT values ("Name=value;Name=value"), held in memory only and never written to the
+' workbook; while set they take precedence over the cell. SetTestInputOverrides "" clears them.
 Public Sub SetTestInputOverrides(ByVal spec As String)
     Dim parts As Variant, i As Long, p As Long
     Set gOvr = CreateObject("Scripting.Dictionary")
@@ -55,13 +62,12 @@ Public Function ShopCell(ByVal nm As String) As Range
 End Function
 
 Public Function ShopText(ByVal nm As String) As String
-    Dim c As Range, v As String
-    Set c = ShopCell(nm)
-    If Not c Is Nothing Then v = Trim$(CStr(c.Value & ""))
-    If Len(v) = 0 And Not gOvr Is Nothing Then
-        If gOvr.Exists(nm) Then v = CStr(gOvr(nm))
+    Dim c As Range
+    If Not gOvr Is Nothing Then
+        If gOvr.Exists(nm) Then ShopText = CStr(gOvr(nm)): Exit Function
     End If
-    ShopText = v
+    Set c = ShopCell(nm)
+    If Not c Is Nothing Then ShopText = Trim$(CStr(c.Value & ""))
 End Function
 
 Public Function ShopNum(ByVal nm As String, ByRef v As Double) As Boolean
@@ -82,100 +88,10 @@ Public Function ShopLabel(ByVal nm As String) As String
     End If
 End Function
 
-Public Sub LoadShopInputs(ByRef g As CrateGeom)
-    g.gcSet = ShopNum("GroundClear", g.gc)
-    If g.gc < 0 Then g.gcSet = False
-    g.nailSet = ShopNum("BaseNailSpacing", g.nailSp)
-    If g.nailSp <= 0 Then g.nailSet = False
-    g.koSet = ShopNum("SpliceKeepOut", g.ko)
-    If g.ko < 0 Then g.koSet = False
-    g.stagSet = ShopNum("SpliceStagger", g.stag)
-    If g.stag < 0 Then g.stagSet = False
-    g.lamProf = LCase$(Replace(ShopText("LamLayerProf"), " ", ""))
-End Sub
-
-' ---------------------------------------------------------------- laminated skid
-
-' Called from ComputeCrateGeom once the base length Ab is known. A skid longer than its longest stock is
-' built up from LamLayerProf layers on edge (layer face = skid height), layers side by side until at
-' least as wide as the skid, each layer cut into equal pieces with the joints of adjacent layers
-' staggered by SpliceStagger. Needs LamLayerProf and SpliceStagger; otherwise the skid is spliced.
-Public Sub PlanLaminatedSkid(ByRef g As CrateGeom)
-    Dim ls As Double, lp As Double, t As Double, n As Long
-    g.lamSkid = False: g.lamN = 0: g.lamT = 0
-    gLamM = 0: gLamN = 0
-    ls = MaxStockLen(g.stringerProf)
-    If ls <= 0 Then ls = MAX_STOCK_LEN
-    If g.Ab <= ls + 0.0001 Then Exit Sub
-    If Len(g.lamProf) = 0 Then Exit Sub
-    lp = MaxStockLen(g.lamProf)
-    If lp <= 0 Then
-        AddWarn g, "Laminated skid layer profile " & g.lamProf & " has no active stock - skids are spliced instead"
-        Exit Sub
-    End If
-    t = ProfThick(g.lamProf)
-    If Abs(ProfFace(g.lamProf) - g.strT) > 0.01 Then
-        AddWarn g, "Laminated skid layer " & g.lamProf & " (" & NumTxt(ProfFace(g.lamProf)) & " in on edge) does not match the " & _
-            g.stringerProf & " skid height " & NumTxt(g.strT) & " in - skids are spliced instead"
-        Exit Sub
-    End If
-    If Not g.stagSet Then
-        AddWarn g, "Laminated skid needs " & ShopLabel("SpliceStagger") & " for the layer joints - enter the shop standard; skids are spliced instead"
-        Exit Sub
-    End If
-    n = -Int(-(ProfFace(g.stringerProf) / t) + 0.000001)
-    If n < 2 Then n = 2
-    If n > 8 Then n = 8
-    If Not LamLayout(g.Ab, lp, n, g.stag, IIf(g.koSet, g.ko, 0)) Then
-        AddWarn g, "Skid " & NumTxt(g.Ab) & " in cannot be laminated from " & NumTxt(lp) & " in " & g.lamProf & _
-            " with joints staggered " & NumTxt(g.stag) & " in - skids are spliced instead"
-        Exit Sub
-    End If
-    g.lamSkid = True: g.lamN = n: g.lamT = t
-    g.strF = n * t
-    AddWarn g, "Skid " & NumTxt(g.Ab) & " in is longer than the " & NumTxt(ls) & " in " & g.stringerProf & _
-        " stock: laminated skid, " & n & " x " & g.lamProf & " on edge (" & NumTxt(g.strF) & " x " & NumTxt(g.strT) & _
-        " in), " & gLamM & " pieces per layer, layer joints staggered " & NumTxt(g.stag) & " in"
-End Sub
-
-Private Function LamLayout(ByVal L As Double, ByVal lp As Double, ByVal n As Long, ByVal st As Double, ByVal ko As Double) As Boolean
-    Dim m As Long, m0 As Long, j As Long, k As Long, off As Double, u As Double, prevU As Double, ok As Boolean
-    m0 = -Int(-L / lp)
-    If m0 < 2 Then m0 = 2
-    For m = m0 To m0 + 3
-        If m > 12 Then Exit For
-        ok = (L / m >= 2# * st - 0.0001)
-        For j = 1 To n
-            off = (j - (n + 1) / 2#) * st
-            prevU = 0
-            For k = 1 To m
-                If k < m Then u = Round((k * L / m + off) * 8, 0) / 8 Else u = L
-                If u - prevU > lp + 0.0001 Or u - prevU <= 0 Then ok = False
-                If k < m And (u < ko - 0.0001 Or u > L - ko + 0.0001) Then ok = False
-                gLamLen(j, k) = u - prevU
-                prevU = u
-            Next k
-        Next j
-        If ok Then
-            gLamM = m: gLamN = n
-            LamLayout = True
-            Exit Function
-        End If
-    Next m
-End Function
-
-Public Function LamPieceCount() As Long
-    LamPieceCount = gLamM
-End Function
-
-Public Function LamPieceLen(ByVal layer As Long, ByVal k As Long) As Double
-    LamPieceLen = gLamLen(layer, k)
-End Function
-
 ' ---------------------------------------------------------------- BOM planner
 
 Public Sub SpliceBegin()
-    gOutN = 0: gPanN = 0: gSpliceTotal = 0: gSpWarn = "": gSpNo = 0
+    gOutN = 0: gPanN = 0: gSpliceTotal = 0: gJointTotal = 0: gSpWarn = "": gSpNo = 0
     Set gJoint = CreateObject("Scripting.Dictionary")
     gScabSet = ShopNum("ScabLenFactor", gScabF)
     If gScabF <= 0 Then gScabSet = False
@@ -183,11 +99,15 @@ Public Sub SpliceBegin()
     If gGusT <= 0 Then gGusSet = False
     gLiftSet = ShopNum("LiftPoints", gLift)
     If gLift <= 0 Then gLiftSet = False
+    gKoSet = ShopNum("SpliceKeepOut", gKo)
+    If gKo < 0 Then gKoSet = False
+    gStagSet = ShopNum("SpliceStagger", gStag)
+    If gStag < 0 Then gStagSet = False
     gGusMat = ""
     If gGusSet Then gGusMat = GussetMaterial(gGusT)
 End Sub
 
-' True when member idx of BOM line key was spliced; u = joint distance from the member start.
+' True when member idx of line key was spliced; u = joint distance from the member start.
 Public Function SpliceJoint(ByVal key As String, ByVal idx As Long, ByRef u As Double, ByRef id As String) As Boolean
     Dim v As Variant
     If gJoint Is Nothing Or Len(key) = 0 Then Exit Function
@@ -201,16 +121,63 @@ Private Sub AddSpWarn(ByVal msg As String)
     gSpWarn = gSpWarn & IIf(Len(gSpWarn) > 0, " | ", "") & msg
 End Sub
 
-Private Sub OutL(ByVal desc As String, ByVal prof As String, ByVal cut As Double, ByVal qty As Long, ByVal note As String)
-    If qty <= 0 Or gOutN >= UBound(gOutDesc) Then Exit Sub
+Private Sub OutL(ByVal base As String, ByVal desc As String, ByVal prof As String, ByVal cut As Double, ByVal qty As Long, _
+    ByVal note As String, Optional ByVal plain As Boolean = False)
+    Dim i As Long
+    If qty <= 0 Then Exit Sub
+    For i = 1 To gOutN
+        If gOutDesc(i) = desc And gOutProf(i) = prof And Abs(gOutCut(i) - cut) < 0.00005 And gOutNote(i) = note Then
+            gOutQty(i) = gOutQty(i) + qty
+            Exit Sub
+        End If
+    Next i
+    If gOutN >= UBound(gOutDesc) Then Exit Sub
     gOutN = gOutN + 1
-    gOutDesc(gOutN) = desc: gOutProf(gOutN) = prof: gOutCut(gOutN) = cut: gOutQty(gOutN) = qty: gOutNote(gOutN) = note
+    gOutBase(gOutN) = base: gOutDesc(gOutN) = desc: gOutProf(gOutN) = prof: gOutCut(gOutN) = cut
+    gOutQty(gOutN) = qty: gOutNote(gOutN) = note: gOutPlain(gOutN) = plain
 End Sub
 
 Public Sub OutPanel(ByVal desc As String, ByVal mat As String, ByVal w As Double, ByVal h As Double, ByVal qty As Long, ByVal note As String)
-    If qty <= 0 Or gPanN >= UBound(gPanDesc) Then Exit Sub
+    Dim i As Long
+    If qty <= 0 Then Exit Sub
+    For i = 1 To gPanN
+        If gPanDesc(i) = desc And gPanMat(i) = mat And Abs(gPanW(i) - w) < 0.00005 And Abs(gPanH(i) - h) < 0.00005 And gPanNote(i) = note Then
+            gPanQty(i) = gPanQty(i) + qty
+            Exit Sub
+        End If
+    Next i
+    If gPanN >= UBound(gPanDesc) Then Exit Sub
     gPanN = gPanN + 1
     gPanDesc(gPanN) = desc: gPanMat(gPanN) = mat: gPanW(gPanN) = w: gPanH(gPanN) = h: gPanQty(gPanN) = qty: gPanNote(gPanN) = note
+End Sub
+
+' Plain (unspliced, no note) lines of the same profile and cut become one line: "Side rail + lid long cleat 2x4".
+Public Sub MergeOutLines()
+    Dim i As Long, j As Long, k As Long, b As String
+    i = 1
+    Do While i <= gOutN
+        If gOutPlain(i) Then
+            j = i + 1
+            Do While j <= gOutN
+                If gOutPlain(j) And gOutProf(j) = gOutProf(i) And Abs(gOutCut(j) - gOutCut(i)) < 0.0005 Then
+                    b = gOutBase(j)
+                    If Len(b) > 0 Then b = LCase$(Left$(b, 1)) & Mid$(b, 2)
+                    gOutBase(i) = gOutBase(i) & " + " & b
+                    gOutDesc(i) = gOutBase(i) & " " & gOutProf(i)
+                    gOutQty(i) = gOutQty(i) + gOutQty(j)
+                    For k = j To gOutN - 1
+                        gOutBase(k) = gOutBase(k + 1): gOutDesc(k) = gOutDesc(k + 1): gOutProf(k) = gOutProf(k + 1)
+                        gOutCut(k) = gOutCut(k + 1): gOutQty(k) = gOutQty(k + 1): gOutNote(k) = gOutNote(k + 1)
+                        gOutPlain(k) = gOutPlain(k + 1)
+                    Next k
+                    gOutN = gOutN - 1
+                Else
+                    j = j + 1
+                End If
+            Loop
+        End If
+        i = i + 1
+    Loop
 End Sub
 
 Private Function GussetMaterial(ByVal t As Double) As String
@@ -231,82 +198,8 @@ Private Function GussetMaterial(ByVal t As Double) As String
     GussetMaterial = alt
 End Function
 
-' Skids and floor headers always take solid-lumber scabs; lighter members take plywood gussets when
-' GussetThick is set.
-Private Function IsHeavy(ByVal key As String) As Boolean
-    IsHeavy = (key = "Stringer" Or key = "BottomEnd")
-End Function
-
-' The outer face of these members is covered by the wall sheathing lap, so no side scab can go there.
-Private Function IsPerimeter(ByRef g As CrateGeom, ByVal key As String, ByVal i As Long, ByVal n As Long) As Boolean
-    If i <> 1 And i <> n Then Exit Function
-    If g.palletOnly Or Not g.hasWalls Then Exit Function
-    Select Case key
-        Case "Stringer": IsPerimeter = g.lapLong
-        Case "BottomEnd": IsPerimeter = g.lapShort
-        Case "TopDeck": IsPerimeter = True
-    End Select
-End Function
-
-' Axis and start position of a BOM line's members, used to map keep-out features onto the member.
-Private Sub MemberAxis(ByRef g As CrateGeom, ByVal key As String, ByRef ax As String, ByRef st As Double, ByRef isBase As Boolean)
-    ax = "": st = 0: isBase = False
-    Select Case key
-        Case "Stringer": ax = "A": st = g.bOff: isBase = True
-        Case "TopDeck"
-            isBase = True
-            If g.palletOnly Then ax = "B": st = 0 Else ax = "A": st = g.bOff
-        Case "BottomDeck", "BottomEnd": ax = "B": st = g.bOff: isBase = True
-        Case "BottomRail", "TopRail": ax = IIf(g.longIsX, "A", "B"): st = g.s + g.d
-        Case "BottomStile", "TopStile", "EndCleat": ax = IIf(g.longIsX, "B", "A"): st = g.s + g.f
-        Case "LidBrace": ax = "B": st = g.s + g.d
-    End Select
-End Sub
-
-Private Sub AddKO(ByRef lo() As Double, ByRef hi() As Double, ByRef n As Long, ByVal a As Double, ByVal b As Double)
-    n = n + 1
-    ReDim Preserve lo(1 To n): ReDim Preserve hi(1 To n)
-    lo(n) = a: hi(n) = b
-End Sub
-
-' Keep-out intervals along the member (distance from its start): load points (product edges, base
-' members), lift / tie-down points (members along the long axis) and fork-entry openings (gaps between
-' skids, base members across them); each widened by the keep-out distance.
-Private Function BuildKeepOuts(ByRef g As CrateGeom, ByVal key As String, ByVal ko As Double, _
-    ByRef lo() As Double, ByRef hi() As Double, ByRef why As String) As Long
-    Dim ax As String, st As Double, isBase As Boolean, n As Long, j As Long
-    Dim c0 As Double, pa As Double, pb As Double, bj As Double, bk As Double
-    MemberAxis g, key, ax, st, isBase
-    If Len(ax) = 0 Then Exit Function
-    If g.palletOnly Then c0 = 0 Else c0 = g.s + g.d
-    If isBase Then
-        pa = IIf(g.longIsX, g.prodL, g.prodW): pb = IIf(g.longIsX, g.prodW, g.prodL)
-        If ax = "A" Then
-            AddKO lo, hi, n, c0 + g.gap - st - ko, c0 + g.gap - st + ko
-            AddKO lo, hi, n, c0 + g.gap + pa - st - ko, c0 + g.gap + pa - st + ko
-        Else
-            AddKO lo, hi, n, c0 + g.gap - st - ko, c0 + g.gap - st + ko
-            AddKO lo, hi, n, c0 + g.gap + pb - st - ko, c0 + g.gap + pb - st + ko
-        End If
-        why = "load points"
-    End If
-    If ax = "A" And gLiftSet Then
-        AddKO lo, hi, n, gLift - st - ko, gLift - st + ko
-        AddKO lo, hi, n, g.A - gLift - st - ko, g.A - gLift - st + ko
-        why = why & IIf(Len(why) > 0, ", ", "") & "lift / tie-down points"
-    End If
-    If isBase And ax = "B" And g.stringerQty >= 2 Then
-        For j = 1 To g.stringerQty - 1
-            bj = g.bOff + SpacedY(j, g.stringerQty, g.Bb, g.strF) + g.strF / 2#
-            bk = g.bOff + SpacedY(j + 1, g.stringerQty, g.Bb, g.strF) - g.strF / 2#
-            AddKO lo, hi, n, bj - st - ko, bk - st + ko
-        Next j
-        why = why & IIf(Len(why) > 0, ", ", "") & "fork openings"
-    End If
-    BuildKeepOuts = n
-End Function
-
-' Legal joint nearest the member center on a 1/8 in grid; avoid >= 0 also demands |u - avoid| >= minDist.
+' Legal joint nearest the member centre on a 1/8 in grid, outside the keep-out intervals;
+' avoid >= 0 also demands |u - avoid| >= minDist.
 Private Function FindJoint(ByVal lo As Double, ByVal hi As Double, ByVal center As Double, _
     ByRef klo() As Double, ByRef khi() As Double, ByVal nK As Long, _
     ByVal avoid As Double, ByVal minDist As Double, ByRef best As Double) As Boolean
@@ -324,133 +217,239 @@ Private Function FindJoint(ByVal lo As Double, ByVal hi As Double, ByVal center 
     Loop
 End Function
 
-' One Designer lumber line: fits stock -> unchanged; laminated skid; else one splice per member.
-Public Sub PlanLine(ByRef g As CrateGeom, ByVal key As String, ByVal desc As String, ByVal prof As String, _
-    ByVal cut As Double, ByVal qty As Long)
-    Dim ls As Double
+' One BOM line (qty identical members). mode: "PLY" (skid plies, nPly per skid, members in skid order),
+' "SCAB2" (4x6 skid), "OVER" (joint over a support; sup() = support centres from the member start),
+' "SCAB" (frame member; scabs = 1 or 2 faces). liftLen > 0: the member runs the long axis over that
+' length from its start, so the LiftPoints keep-outs apply.
+Public Sub PlanLine(ByVal key As String, ByVal base As String, ByVal prof As String, ByVal cut As Double, ByVal qty As Long, _
+    ByVal mode As String, ByVal scabs As Long, ByRef sup() As Double, ByVal nSup As Long, ByVal supName As String, _
+    ByVal liftLen As Double, ByVal nPly As Long, Optional ByVal mergeable As Boolean = True)
+    Dim ls As Double, desc As String, missing As String, n As Long
     If qty <= 0 Or Len(prof) = 0 Then Exit Sub
+    desc = base & " " & prof
     ls = MaxStockLen(prof)
     If ls <= 0 Then ls = MAX_STOCK_LEN
     If cut <= ls + 0.0001 Then
-        OutL desc, prof, cut, qty, ""
-    ElseIf key = "Stringer" And g.lamSkid Then
-        EmitLaminated g, desc, qty
-    Else
-        PlanSplice g, key, desc, prof, cut, qty, ls
+        OutL base, desc, prof, cut, qty, "", mergeable
+        Exit Sub
     End If
-End Sub
-
-Private Sub EmitLaminated(ByRef g As CrateGeom, ByVal desc As String, ByVal qty As Long)
-    Dim lens As Object, j As Long, k As Long, kk As Variant, key As String, arr() As Double, i As Long, t As Double
-    Set lens = CreateObject("Scripting.Dictionary")
-    For j = 1 To gLamN
-        For k = 1 To gLamM
-            key = Format(gLamLen(j, k), "0.000")
-            lens(key) = lens(key) + 1
-        Next k
-    Next j
-    ReDim arr(0 To lens.Count - 1)
-    i = 0
-    For Each kk In lens.Keys
-        arr(i) = Val(kk): i = i + 1
-    Next kk
-    For i = 0 To UBound(arr) - 1
-        For j = i + 1 To UBound(arr)
-            If arr(j) > arr(i) Then t = arr(i): arr(i) = arr(j): arr(j) = t
-        Next j
-    Next i
-    For i = 0 To UBound(arr)
-        OutL "Laminated skid layer " & g.lamProf & " (" & gLamN & "-ply, replaces " & g.stringerProf & ")", g.lamProf, arr(i), _
-            lens(Format(arr(i), "0.000")) * qty, "LAM: " & gLamM & " pcs/layer, joints staggered " & NumTxt(g.stag) & " in"
-    Next i
-End Sub
-
-Private Sub PlanSplice(ByRef g As CrateGeom, ByVal key As String, ByVal desc As String, ByVal prof As String, _
-    ByVal cut As Double, ByVal qty As Long, ByVal ls As Double)
-    Dim missing As String, depth As Double, scab As Double, solid As Boolean, n As Long
-    Dim lo As Double, hi As Double, a As Double, b As Double, haveA As Boolean, haveB As Boolean
-    Dim klo() As Double, khi() As Double, nK As Long, why As String
-    Dim i As Long, rank As Long, nA As Long, nB As Long, nF As Long, idsA As String, idsB As String, u As Double
-    Dim failWhy As String, nPer As Long
-
-    If Not gScabSet Then missing = missing & ", " & ShopLabel("ScabLenFactor")
-    If Not g.koSet Then missing = missing & ", " & ShopLabel("SpliceKeepOut")
-    If qty > 1 And Not g.stagSet Then missing = missing & ", " & ShopLabel("SpliceStagger")
+    If (mode = "SCAB" Or mode = "SCAB2") And Not gScabSet Then missing = missing & ", " & ShopLabel("ScabLenFactor")
+    If Not gKoSet Then missing = missing & ", " & ShopLabel("SpliceKeepOut")
+    If (qty > 1 Or mode = "PLY") And Not gStagSet Then missing = missing & ", " & ShopLabel("SpliceStagger")
     If Len(missing) > 0 Then
         n = SplicePieces(prof, cut)
-        OutL desc & " (splice: " & n & " pcs each)", prof, Round(cut / n, 3), qty * n, "splice not designed"
+        OutL base, desc & " (splice: " & n & " pcs each)", prof, Round(cut / n, 4), qty * n, "splice not designed"
         AddSpWarn SpliceMsg(desc, prof, cut) & " - splice detail not designed: enter " & Mid$(missing, 3)
         Exit Sub
     End If
     If cut > 2# * ls + 0.0001 Then
-        OutL desc & " [needs longer stock]", prof, cut, qty, "over 2 x stock: one splice cannot cover it"
-        AddSpWarn desc & " (" & prof & ") is " & NumTxt(cut) & " in: needs longer stock - one splice per member covers at most 2 x " & NumTxt(ls) & " in"
+        OutL base, desc & " [needs longer stock]", prof, cut, qty, "over 2 x stock: one joint cannot cover it"
+        AddSpWarn desc & " is " & NumTxt(cut) & " in: needs longer stock - one joint per member covers at most 2 x " & NumTxt(ls) & " in"
         Exit Sub
     End If
+    Select Case mode
+        Case "PLY": PlanPly key, base, prof, cut, qty, ls, nPly
+        Case "OVER": PlanOver key, base, prof, cut, qty, ls, sup, nSup, supName
+        Case Else: PlanScab key, base, prof, cut, qty, ls, IIf(mode = "SCAB2", 2, scabs), (mode = "SCAB2"), liftLen
+    End Select
+End Sub
 
-    depth = ProfFace(prof)
-    solid = IsHeavy(key) Or Not gGusSet Or Len(gGusMat) = 0
-    scab = Round(gScabF * depth * 8, 0) / 8
+Private Function NewId() As String
+    gSpNo = gSpNo + 1
+    NewId = "SP" & gSpNo
+End Function
+
+' Multi-ply skid: ply p of every skid has its joint at u(p); joints of the plies are SpliceStagger apart,
+' symmetric about the centre, so each joint is bridged by the other plies (no scab).
+Private Sub PlanPly(ByVal key As String, ByVal base As String, ByVal prof As String, ByVal cut As Double, _
+    ByVal qty As Long, ByVal ls As Double, ByVal nPly As Long)
+    Dim lo As Double, hi As Double, u0 As Double, p As Long, q As Long, ok As Boolean, found As Boolean
+    Dim u() As Double, stepN As Long, i As Long, desc As String, ids() As String, cnt() As Long, s As Long, nSk As Long
+    If nPly < 2 Then nPly = 2
+    ReDim u(1 To nPly): ReDim ids(1 To nPly): ReDim cnt(1 To nPly)
+    desc = base & " " & prof
     lo = cut - ls
-    If g.ko > lo Then lo = g.ko
-    If scab / 2# > lo Then lo = scab / 2#
+    If gKo > lo Then lo = gKo
     hi = ls
-    If cut - g.ko < hi Then hi = cut - g.ko
-    If cut - scab / 2# < hi Then hi = cut - scab / 2#
-    nK = BuildKeepOuts(g, key, g.ko, klo, khi, why)
-    haveA = FindJoint(lo, hi, cut / 2#, klo, khi, nK, -1, 0, a)
-    If haveA And qty > 1 Then haveB = FindJoint(lo, hi, cut / 2#, klo, khi, nK, a, g.stag, b)
-
-    rank = 0
+    If cut - gKo < hi Then hi = cut - gKo
+    For stepN = 0 To CLng(cut * 8)
+        For s = -1 To 1 Step 2
+            u0 = Round(cut / 2# * 8, 0) / 8 + s * stepN * 0.125
+            ok = True
+            For p = 1 To nPly
+                u(p) = Round((u0 + (p - (nPly + 1) / 2#) * gStag) * 8, 0) / 8
+                If u(p) < lo - 0.000001 Or u(p) > hi + 0.000001 Then ok = False
+            Next p
+            For p = 1 To nPly - 1
+                For q = p + 1 To nPly
+                    If Abs(u(p) - u(q)) < gStag - 0.0625 - 0.000001 Then ok = False
+                Next q
+            Next p
+            If ok Then found = True: Exit For
+            If stepN = 0 Then Exit For
+        Next s
+        If found Then Exit For
+    Next stepN
+    If Not found Then
+        OutL base, desc & " [needs longer stock]", prof, cut, qty, "no legal ply joints"
+        AddSpWarn desc & " is " & NumTxt(cut) & " in, longer than the " & NumTxt(ls) & " in stock: no staggered ply joints fit within " & _
+            NumTxt(gKo) & " in of the ends with " & NumTxt(gStag) & " in stagger - needs longer stock"
+        Exit Sub
+    End If
+    nSk = -Int(-qty / nPly)
     For i = 1 To qty
-        If IsPerimeter(g, key, i, qty) Then
-            nF = nF + 1: nPer = nPer + 1
-        Else
-            rank = rank + 1
-            If rank Mod 2 = 1 And haveA Then
-                gSpNo = gSpNo + 1: nA = nA + 1
-                idsA = idsA & IIf(Len(idsA) > 0, ",", "") & "SP" & gSpNo
-                gJoint(key & "#" & i) = Array(a, "SP" & gSpNo)
-            ElseIf rank Mod 2 = 0 And haveB Then
-                gSpNo = gSpNo + 1: nB = nB + 1
-                idsB = idsB & IIf(Len(idsB) > 0, ",", "") & "SP" & gSpNo
-                gJoint(key & "#" & i) = Array(b, "SP" & gSpNo)
-            Else
-                nF = nF + 1
+        p = ((i - 1) Mod nPly) + 1
+        gJoint(key & "#" & i) = Array(u(p), NewId())
+        ids(p) = ids(p) & IIf(Len(ids(p)) > 0, ",", "") & "SP" & gSpNo
+        cnt(p) = cnt(p) + 1
+        gJointTotal = gJointTotal + 1
+    Next i
+    For p = 1 To nPly
+        OutL base, desc & " ply " & p & " pc 1/2 (spliced)", prof, u(p), cnt(p), "ply joint @ " & NumTxt(u(p)) & " in, staggered " & NumTxt(gStag) & " in"
+        OutL base, desc & " ply " & p & " pc 2/2 (spliced)", prof, cut - u(p), cnt(p), "ply joint @ " & NumTxt(u(p)) & " in, staggered " & NumTxt(gStag) & " in"
+    Next p
+    AddSpWarn desc & " is " & NumTxt(cut) & " in, longer than the " & NumTxt(ls) & " in stock - " & nSk & " skid(s) with one butt joint per ply at " & _
+        JoinNums(u, nPly) & " in (staggered " & NumTxt(gStag) & " in; the other plies bridge each joint, no scab)"
+End Sub
+
+Private Function JoinNums(ByRef u() As Double, ByVal n As Long) As String
+    Dim i As Long
+    For i = 1 To n
+        JoinNums = JoinNums & IIf(i > 1, " / ", "") & NumTxt(u(i))
+    Next i
+End Function
+
+' Stringer / deck board: one butt joint centred over a support, adjacent members' joints at different
+' supports at least SpliceStagger apart.
+Private Sub PlanOver(ByVal key As String, ByVal base As String, ByVal prof As String, ByVal cut As Double, _
+    ByVal qty As Long, ByVal ls As Double, ByRef sup() As Double, ByVal nSup As Long, ByVal supName As String)
+    Dim lo As Double, hi As Double, k As Long, a As Double, b As Double, haveA As Boolean, haveB As Boolean
+    Dim i As Long, nA As Long, nB As Long, nF As Long, idsA As String, idsB As String, desc As String
+    desc = base & " " & prof
+    lo = cut - ls
+    If gKo > lo Then lo = gKo
+    hi = ls
+    If cut - gKo < hi Then hi = cut - gKo
+    ' Joints on the 1/8 in cut grid: within 1/16 in of the support centre, still over the support.
+    ' A centre exactly between two grid points goes to the lower one, as FindJoint does.
+    For k = 1 To nSup
+        sup(k) = Int(sup(k) * 8 + 0.5 - 0.000001) / 8
+    Next k
+    For k = 1 To nSup
+        If sup(k) >= lo - 0.000001 And sup(k) <= hi + 0.000001 Then
+            If Not haveA Then
+                a = sup(k): haveA = True
+            ElseIf Abs(sup(k) - cut / 2#) < Abs(a - cut / 2#) - 0.000001 Then
+                a = sup(k)
             End If
         End If
+    Next k
+    If haveA And qty > 1 Then
+        For k = 1 To nSup
+            If sup(k) >= lo - 0.000001 And sup(k) <= hi + 0.000001 And Abs(sup(k) - a) >= gStag - 0.000001 Then
+                If Not haveB Then
+                    b = sup(k): haveB = True
+                ElseIf Abs(sup(k) - cut / 2#) < Abs(b - cut / 2#) - 0.000001 Then
+                    b = sup(k)
+                End If
+            End If
+        Next k
+    End If
+    For i = 1 To qty
+        If i Mod 2 = 1 And haveA Then
+            gJoint(key & "#" & i) = Array(a, NewId())
+            idsA = idsA & IIf(Len(idsA) > 0, ",", "") & "SP" & gSpNo: nA = nA + 1
+        ElseIf i Mod 2 = 0 And haveB Then
+            gJoint(key & "#" & i) = Array(b, NewId())
+            idsB = idsB & IIf(Len(idsB) > 0, ",", "") & "SP" & gSpNo: nB = nB + 1
+        Else
+            nF = nF + 1
+        End If
     Next i
-
+    gJointTotal = gJointTotal + nA + nB
     If nA > 0 Then
-        OutL desc & " pc 1/2 (spliced)", prof, a, nA, idsA & " joint @ " & NumTxt(a) & " in"
-        OutL desc & " pc 2/2 (spliced)", prof, cut - a, nA, idsA & " joint @ " & NumTxt(a) & " in"
+        OutL base, desc & " pc 1/2 (spliced)", prof, a, nA, idsA & " joint over " & supName & " @ " & NumTxt(a) & " in"
+        OutL base, desc & " pc 2/2 (spliced)", prof, cut - a, nA, idsA & " joint over " & supName & " @ " & NumTxt(a) & " in"
     End If
     If nB > 0 Then
-        OutL desc & " pc 1/2 (spliced)", prof, b, nB, idsB & " joint @ " & NumTxt(b) & " in"
-        OutL desc & " pc 2/2 (spliced)", prof, cut - b, nB, idsB & " joint @ " & NumTxt(b) & " in"
+        OutL base, desc & " pc 1/2 (spliced)", prof, b, nB, idsB & " joint over " & supName & " @ " & NumTxt(b) & " in"
+        OutL base, desc & " pc 2/2 (spliced)", prof, cut - b, nB, idsB & " joint over " & supName & " @ " & NumTxt(b) & " in"
     End If
     If nA + nB > 0 Then
-        If solid Then
-            OutL "Splice scab " & prof & " (" & desc & ")", prof, scab, 2 * (nA + nB), "both faces, centered on joint " & _
-                idsA & IIf(Len(idsA) > 0 And Len(idsB) > 0, ",", "") & idsB
-        Else
-            OutPanel "Splice gusset (" & desc & ")", gGusMat, scab, depth, 2 * (nA + nB), "both faces, centered on joint " & _
-                idsA & IIf(Len(idsA) > 0 And Len(idsB) > 0, ",", "") & idsB
-        End If
-        gSpliceTotal = gSpliceTotal + nA + nB
-        AddSpWarn desc & " (" & prof & ") is " & NumTxt(cut) & " in, longer than the " & NumTxt(ls) & " in stock - spliced: " & _
-            (nA + nB) & " member(s), one butt joint each at " & NumTxt(a) & IIf(nB > 0, " / " & NumTxt(b), "") & " in (" & _
-            idsA & IIf(nB > 0, "," & idsB, "") & "), " & IIf(solid, "solid " & prof & " scabs", gGusMat & " gussets") & _
-            " " & NumTxt(scab) & " in long on both faces"
+        AddSpWarn desc & " is " & NumTxt(cut) & " in, longer than the " & NumTxt(ls) & " in stock - spliced: " & (nA + nB) & _
+            " member(s), one butt joint each centred over a " & supName & " at " & NumTxt(a) & IIf(nB > 0, " / " & NumTxt(b), "") & _
+            " in (" & idsA & IIf(nB > 0, "," & idsB, "") & "), no scab"
     End If
     If nF > 0 Then
-        If nPer > 0 Then failWhy = nPer & " perimeter member(s) have their outer face under the sheathing lap"
-        If nF > nPer Then
-            failWhy = failWhy & IIf(Len(failWhy) > 0, "; ", "") & (nF - nPer) & " member(s) have no joint spot " & _
-                IIf(Len(why) > 0, "clear of " & why & " and ", "") & "within the keep-out (" & NumTxt(g.ko) & " in)" & _
-                IIf(qty > 1, " with " & NumTxt(g.stag) & " in stagger", "")
+        OutL base, desc & " [needs longer stock]", prof, cut, nF, "no legal joint over a " & supName
+        AddSpWarn desc & " is " & NumTxt(cut) & " in: " & nF & " of " & qty & " member(s) needs longer stock - no " & supName & _
+            " centre within " & NumTxt(gKo) & " in of the ends" & IIf(qty > 1, " and " & NumTxt(gStag) & " in from the neighbour's joint", "")
+    End If
+End Sub
+
+' Frame member (or 4x6 skid): one butt joint with scabs; lift points on long-axis members are kept clear.
+Private Sub PlanScab(ByVal key As String, ByVal base As String, ByVal prof As String, ByVal cut As Double, _
+    ByVal qty As Long, ByVal ls As Double, ByVal scabs As Long, ByVal heavy As Boolean, ByVal liftLen As Double)
+    Dim depth As Double, scab As Double, solid As Boolean, lo As Double, hi As Double
+    Dim klo() As Double, khi() As Double, nK As Long, a As Double, b As Double, haveA As Boolean, haveB As Boolean
+    Dim i As Long, nA As Long, nB As Long, nF As Long, idsA As String, idsB As String, desc As String, faces As String, ids As String
+    desc = base & " " & prof
+    depth = ProfFace(prof)
+    solid = heavy Or Not gGusSet Or Len(gGusMat) = 0
+    scab = Round(gScabF * depth * 8, 0) / 8
+    lo = cut - ls
+    If gKo > lo Then lo = gKo
+    If scab / 2# > lo Then lo = scab / 2#
+    hi = ls
+    If cut - gKo < hi Then hi = cut - gKo
+    If cut - scab / 2# < hi Then hi = cut - scab / 2#
+    If liftLen > 0 And gLiftSet Then
+        ReDim klo(1 To 2): ReDim khi(1 To 2)
+        klo(1) = gLift - gKo: khi(1) = gLift + gKo
+        klo(2) = liftLen - gLift - gKo: khi(2) = liftLen - gLift + gKo
+        nK = 2
+    Else
+        ReDim klo(1 To 1): ReDim khi(1 To 1)
+    End If
+    haveA = FindJoint(lo, hi, cut / 2#, klo, khi, nK, -1, 0, a)
+    If haveA And qty > 1 Then haveB = FindJoint(lo, hi, cut / 2#, klo, khi, nK, a, gStag, b)
+    For i = 1 To qty
+        If i Mod 2 = 1 And haveA Then
+            gJoint(key & "#" & i) = Array(a, NewId())
+            idsA = idsA & IIf(Len(idsA) > 0, ",", "") & "SP" & gSpNo: nA = nA + 1
+        ElseIf i Mod 2 = 0 And haveB Then
+            gJoint(key & "#" & i) = Array(b, NewId())
+            idsB = idsB & IIf(Len(idsB) > 0, ",", "") & "SP" & gSpNo: nB = nB + 1
+        Else
+            nF = nF + 1
         End If
-        OutL desc & " [needs longer stock]", prof, cut, nF, "no legal splice"
-        AddSpWarn desc & " (" & prof & ") is " & NumTxt(cut) & " in: " & nF & " of " & qty & " member(s) needs longer stock - " & failWhy
+    Next i
+    If nA > 0 Then
+        OutL base, desc & " pc 1/2 (spliced)", prof, a, nA, idsA & " joint @ " & NumTxt(a) & " in"
+        OutL base, desc & " pc 2/2 (spliced)", prof, cut - a, nA, idsA & " joint @ " & NumTxt(a) & " in"
+    End If
+    If nB > 0 Then
+        OutL base, desc & " pc 1/2 (spliced)", prof, b, nB, idsB & " joint @ " & NumTxt(b) & " in"
+        OutL base, desc & " pc 2/2 (spliced)", prof, cut - b, nB, idsB & " joint @ " & NumTxt(b) & " in"
+    End If
+    If nA + nB > 0 Then
+        ids = idsA & IIf(Len(idsA) > 0 And Len(idsB) > 0, ",", "") & idsB
+        If scabs >= 2 Then faces = "both faces" Else faces = "outer face (sheathing on the inner face)"
+        If solid Then
+            OutL "Splice scab", "Splice scab " & prof & " (" & base & ")", prof, scab, scabs * (nA + nB), faces & ", centred on joint " & ids
+        Else
+            OutPanel "Splice gusset (" & base & ")", gGusMat, scab, depth, scabs * (nA + nB), faces & ", centred on joint " & ids
+        End If
+        gSpliceTotal = gSpliceTotal + nA + nB
+        gJointTotal = gJointTotal + nA + nB
+        AddSpWarn desc & " is " & NumTxt(cut) & " in, longer than the " & NumTxt(ls) & " in stock - spliced: " & (nA + nB) & _
+            " member(s), one butt joint each at " & NumTxt(a) & IIf(nB > 0, " / " & NumTxt(b), "") & " in (" & ids & "), " & _
+            IIf(solid, "solid " & prof & " scabs", gGusMat & " gussets") & " " & NumTxt(scab) & " in long on the " & faces
+    End If
+    If nF > 0 Then
+        OutL base, desc & " [needs longer stock]", prof, cut, nF, "no legal splice"
+        AddSpWarn desc & " is " & NumTxt(cut) & " in: " & nF & " of " & qty & " member(s) needs longer stock - no joint spot " & _
+            IIf(nK > 0, "clear of the lift / tie-down points and ", "") & "within the keep-out (" & NumTxt(gKo) & " in)" & _
+            IIf(qty > 1, " with " & NumTxt(gStag) & " in stagger", "")
     End If
 End Sub

@@ -12,8 +12,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from xl_safe import excel_app, excel_pid, set_module_code  # noqa: E402
-from pack4_build import MODULES, VBA  # noqa: E402
+from xl_safe import ROOT, excel_app, excel_pid, set_module_code  # noqa: E402
+
+VBA = ROOT / "vba"
+MODULES = [(m.stem, m.name) for m in sorted(VBA.iterdir()) if m.suffix.lower() in (".bas", ".cls")]
 
 
 def dialog_watch(pid: int, stop: threading.Event, found: list) -> None:
@@ -94,7 +96,7 @@ def main() -> None:
                 print("COMPILE OK")
         finally:
             wb.Close(False)
-    shutil.rmtree(tmp.parent, ignore_errors=True)
+    print("temp copy left in place:", tmp)
 
 
 if __name__ == "__main__":

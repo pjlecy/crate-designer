@@ -169,7 +169,7 @@ Done:
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     On Error Resume Next
-    ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
@@ -333,7 +333,7 @@ Public Sub ClearEntireDesignerBOM()
     ResetSWExport "Cleared - press Generate to rebuild the layout"
     Application.CalculateFullRebuild
     On Error Resume Next
-    ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
