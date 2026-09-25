@@ -38,12 +38,15 @@ End Sub
 
 
 Public Sub ExportToSolidWorks()
+    ExportToSolidWorksEx False
+End Sub
+
+Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     Dim ws As Worksheet
     Dim swApp As Object
     Dim n As Long
     Dim root As String, csvPath As String, macroPath As String, exePath As String
     Dim fso As Object
-    Dim silent As Boolean
     Dim i As Long, j As Long
     Dim statusCell As Range
     Dim runErr As Long
@@ -52,7 +55,6 @@ Public Sub ExportToSolidWorks()
 
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     Set statusCell = ws.Range("P8")
-    silent = (UCase$(Trim$(CStr(ws.Range("AI2").Value & ""))) = "SILENT") Or (Not Application.UserControl)
 
     On Error Resume Next
     ws.Unprotect Password:=""
@@ -84,6 +86,18 @@ Public Sub ExportToSolidWorks()
     statusCell.Value = "Export: " & n & " members written to sw_placement.csv"
     statusCell.Font.Color = RGB(22, 101, 52)
     statusCell.Font.Size = 8
+
+    If Not fso.FileExists(macroPath) Then
+        statusCell.Value = "CSV ready — build ExportCrateWeldment.swp first (sw_macros\SW_REBUILD_STEPS.md)"
+        If Not silent Then
+            MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & csvPath & vbCrLf & vbCrLf & _
+                   "The SolidWorks macro has not been built yet:" & vbCrLf & _
+                   "import sw_macros\ExportCrateWeldment.bas in SolidWorks and save it as" & vbCrLf & _
+                   "sw_macros\ExportCrateWeldment.swp (see sw_macros\SW_REBUILD_STEPS.md).", _
+                   vbInformation, "Export to SolidWorks"
+        End If
+        GoTo Finish
+    End If
 
     On Error Resume Next
     Set swApp = GetObject(, "SldWorks.Application")
@@ -207,7 +221,7 @@ Public Sub ShowViewBoth()
     ws.Unprotect Password:=""
     ws.Range("A:L").EntireColumn.Hidden = False
     ws.Range("N:AA").EntireColumn.Hidden = False
-    ws.Range("AD:AH").EntireColumn.Hidden = False
+    ws.Range("AJ:AN").EntireColumn.Hidden = False
     ws.Range("B8").Value = "View: Both"
     On Error Resume Next
     ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
@@ -223,7 +237,7 @@ Public Sub ShowViewLumber()
     ws.Unprotect Password:=""
     ws.Range("A:L").EntireColumn.Hidden = False
     ws.Range("N:AA").EntireColumn.Hidden = True
-    ws.Range("AD:AH").EntireColumn.Hidden = True
+    ws.Range("AJ:AN").EntireColumn.Hidden = True
     ws.Range("B8").Value = "View: Lumber"
     On Error Resume Next
     ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
@@ -239,7 +253,7 @@ Public Sub ShowViewPanels()
     ws.Unprotect Password:=""
     ws.Range("A:L").EntireColumn.Hidden = True
     ws.Range("N:AA").EntireColumn.Hidden = False
-    ws.Range("AD:AH").EntireColumn.Hidden = False
+    ws.Range("AJ:AN").EntireColumn.Hidden = False
     ws.Range("B8").Value = "View: Panels"
     On Error Resume Next
     ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
@@ -304,6 +318,13 @@ Private Sub PutLumber(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As Stri
     r = r + 1
 End Sub
 
+Private Sub QueueLine(ByRef lnDesc() As String, ByRef lnProf() As String, ByRef lnCut() As Double, ByRef lnQty() As Long, _
+    ByRef n As Long, ByVal desc As String, ByVal prof As String, ByVal cutIn As Double, ByVal qty As Long)
+    If qty <= 0 Or Len(prof) = 0 Or n >= UBound(lnDesc) Then Exit Sub
+    n = n + 1
+    lnDesc(n) = desc: lnProf(n) = prof: lnCut(n) = cutIn: lnQty(n) = qty
+End Sub
+
 Private Sub PutPanel(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As String, ByVal mat As String, ByVal w As Double, ByVal h As Double, ByVal qty As Long)
     If qty <= 0 Or r > 42 Then Exit Sub
     ws.Cells(r, 15).Value = desc
@@ -360,20 +381,82 @@ Private Sub WriteGeometryOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom, By
     End If
 End Sub
 
+Private Function CellNum(ByVal c As Range, ByRef v As Double, ByRef isBlank As Boolean) As Boolean
+    Dim s As String
+    s = Trim$(CStr(c.Value & ""))
+    isBlank = (Len(s) = 0)
+    If isBlank Then v = 0: CellNum = True: Exit Function
+    If IsNumeric(c.Value) Then v = CDbl(c.Value): CellNum = True Else CellNum = False
+End Function
+
+Private Sub CheckRange(ByRef msg As String, ByVal c As Range, ByVal label As String, ByVal lo As Double, ByVal hi As Double, _
+    ByVal allowBlank As Boolean, ByVal loInclusive As Boolean, Optional ByVal wholeNumber As Boolean = False)
+    Dim v As Double, b As Boolean, bad As String
+    If Not CellNum(c, v, b) Then
+        bad = label & " (" & c.Address(False, False) & ") must be a number, not """ & CStr(c.Value & "") & """"
+    ElseIf b Then
+        If Not allowBlank Then bad = label & " (" & c.Address(False, False) & ") is blank"
+    ElseIf (loInclusive And v < lo) Or (Not loInclusive And v <= lo) Or v > hi Then
+        bad = label & " (" & c.Address(False, False) & ") = " & NumTxt(v) & " is out of range: must be " & _
+              IIf(loInclusive, "from " & NumTxt(lo), "more than " & NumTxt(lo)) & " up to " & NumTxt(hi)
+    ElseIf wholeNumber And v <> Int(v) Then
+        bad = label & " (" & c.Address(False, False) & ") must be a whole number"
+    End If
+    If Len(bad) > 0 Then msg = msg & IIf(Len(msg) > 0, " | ", "") & bad
+End Sub
+
+' Positive numbers with sane shop maximums; returns "" when every input is usable.
+Public Function ValidateDesignerInputs(Optional ByVal ws As Worksheet) As String
+    Dim msg As String
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    CheckRange msg, ws.Range("K2"), "Product length", 0, 480, False, False
+    CheckRange msg, ws.Range("M2"), "Product width", 0, 480, False, False
+    CheckRange msg, ws.Range("K3"), "Product height (0 = pallet)", 0, 240, False, True
+    CheckRange msg, ws.Range("M3"), "Air gap per side", 0, 24, True, True
+    CheckRange msg, ws.Range("M4"), "Stringer qty", 2, 20, True, True, True
+    CheckRange msg, ws.Range("M5"), "Top deck qty", 1, 100, True, True, True
+    CheckRange msg, ws.Range("M6"), "Bottom deck qty", 1, 100, True, True, True
+    CheckRange msg, ws.Range("K10"), "Max top header spacing", 1, 240, True, True
+    CheckRange msg, ws.Range("K11"), "Top gap", 0, 24, True, True
+    CheckRange msg, ws.Range("M11"), "Bottom cushion gap", 0, 24, True, True
+    On Error Resume Next
+    CheckRange msg, ThisWorkbook.Names("JobWeight").RefersToRange, "Product weight (lb)", 0, 20000, True, True
+    On Error GoTo 0
+    ValidateDesignerInputs = msg
+End Function
+
 Public Sub GenerateCrateFromSize()
+    GenerateCrate False
+End Sub
+
+' silent = True is for the test harness only (no confirm / result dialogs).
+Public Sub GenerateCrate(ByVal silent As Boolean)
     Dim ws As Worksheet
     Dim g As CrateGeom
     Dim prodL As Double, prodW As Double, prodH As Double, gap As Double, t As Double
     Dim stringerQtyIn As Double, topQtyIn As Double, botQtyIn As Double
-    Dim silent As Boolean, ans As VbMsgBoxResult
-    Dim modeMsg As String, styleName As String, reorientMsg As String, warnText As String
+    Dim ans As VbMsgBoxResult
+    Dim modeMsg As String, styleName As String, reorientMsg As String, warnText As String, inputErr As String
     Dim lumberRow As Long, panelRow As Long
     Dim layDown As Boolean
+    Dim lnDesc(1 To 30) As String, lnProf(1 To 30) As String, lnCut(1 To 30) As Double, lnQty(1 To 30) As Long
+    Dim nLn As Long, i As Long, sp As String, nSp As Long
 
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
     On Error GoTo 0
+
+    inputErr = ValidateDesignerInputs(ws)
+    If Len(inputErr) > 0 Then
+        ws.Range("T10").Value = "INPUT ERROR: " & inputErr
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        If Not silent Then MsgBox "Fix these inputs, then Generate again:" & vbCrLf & vbCrLf & _
+            Replace(inputErr, " | ", vbCrLf), vbExclamation, "Generate"
+        ProtectDesignerSheet ws
+        Exit Sub
+    End If
 
     prodL = Val(ws.Range("K2").Value & "")
     prodW = Val(ws.Range("M2").Value & "")
@@ -412,25 +495,7 @@ Public Sub GenerateCrateFromSize()
     End If
     g.botGap = Application.Max(0, Val(ws.Range("M11").Value & ""))
 
-    silent = (Not Application.UserControl)
-    If UCase$(Trim$(CStr(ws.Range("AI2").Value & ""))) = "SILENT" Then silent = True
-
     g.palletOnly = (prodH <= 0)
-
-    If prodL <= 0 Or prodW <= 0 Then
-        If Not silent Then MsgBox "Enter Length (K2) and Width (M2). Height 0 = pallet only.", vbExclamation, "Generate"
-        On Error Resume Next
-        ws.Range("B13:F42").ClearContents
-        ws.Range(ws.Cells(13, 15), ws.Cells(42, 17)).ClearContents
-        ws.Range(ws.Cells(13, 18), ws.Cells(42, 20)).ClearContents
-        ws.Range("AJ13:AN40").ClearContents
-        ws.Range("P10:S11").ClearContents
-        ws.Range("T10").ClearContents
-        ClearSWExport
-        On Error GoTo 0
-        ProtectDesignerSheet ws
-        Exit Sub
-    End If
 
     ' Orientation: keep L/W/H as entered (H up) unless lay-down is allowed.
     reorientMsg = ""
@@ -451,8 +516,38 @@ Public Sub GenerateCrateFromSize()
     g.hasFloor = (Len(g.floorMat) > 0)
     ComputeCrateGeom g
 
+    QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Stringer " & g.stringerProf, g.stringerProf, g.A, g.stringerQty
+    If g.palletOnly Then
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Top deck board " & g.topDeck, g.topDeck, g.B, g.topQty
+    Else
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Top deck board " & g.topDeck, g.topDeck, g.A, g.topQty
+    End If
+    QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Bottom deck board " & g.botDeck, g.botDeck, g.B, g.botQty
+    If Not g.palletOnly Then
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Floor header " & g.stringerProf, g.stringerProf, g.B, g.nHdr
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Bottom rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Bottom stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Top rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Top stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
+        QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Corner post " & FRAME_PROF, FRAME_PROF, g.postCut, 4
+        If g.frameOk Then
+            If Not g.hasWalls Then
+                QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Side diagonal " & FRAME_PROF, FRAME_PROF, g.sideDiagCut, 2
+                QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "End diagonal " & FRAME_PROF, FRAME_PROF, g.endDiagCut, 2
+            Else
+                QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Side cleat " & CLEAT_PROF, CLEAT_PROF, g.sideCleatCut, 4
+                QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "End cleat " & CLEAT_PROF, CLEAT_PROF, g.endCleatCut, 4
+            End If
+        End If
+        If g.hasLid Then QueueLine lnDesc, lnProf, lnCut, lnQty, nLn, "Lid header " & LID_HDR_PROF, LID_HDR_PROF, g.lidHdrCut, g.nLid
+    End If
+
     warnText = reorientMsg
     If Len(g.warn) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & g.warn
+    For i = 1 To nLn
+        sp = SpliceMsg(lnDesc(i), lnProf(i), lnCut(i))
+        If Len(sp) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & sp
+    Next i
 
     If g.palletOnly Then
         styleName = "STRINGER PALLET"
@@ -500,33 +595,17 @@ Public Sub GenerateCrateFromSize()
     ws.Range(ws.Cells(13, 18), ws.Cells(42, 20)).ClearContents
 
     lumberRow = 13
-    PutLumber ws, lumberRow, "Stringer " & g.stringerProf, g.stringerProf, g.A, g.stringerQty
-    If g.palletOnly Then
-        PutLumber ws, lumberRow, "Top deck board " & g.topDeck, g.topDeck, g.B, g.topQty
-    Else
-        PutLumber ws, lumberRow, "Top deck board " & g.topDeck, g.topDeck, g.A, g.topQty
-    End If
-    PutLumber ws, lumberRow, "Bottom deck board " & g.botDeck, g.botDeck, g.B, g.botQty
+    For i = 1 To nLn
+        nSp = SplicePieces(lnProf(i), lnCut(i))
+        If nSp > 1 Then
+            PutLumber ws, lumberRow, lnDesc(i) & " (splice: " & nSp & " pcs each)", lnProf(i), lnCut(i) / nSp, lnQty(i) * nSp
+        Else
+            PutLumber ws, lumberRow, lnDesc(i), lnProf(i), lnCut(i), lnQty(i)
+        End If
+    Next i
 
     panelRow = 13
     If Not g.palletOnly Then
-        PutLumber ws, lumberRow, "Floor header " & g.stringerProf, g.stringerProf, g.B, g.nHdr
-        PutLumber ws, lumberRow, "Bottom rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
-        PutLumber ws, lumberRow, "Bottom stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
-        PutLumber ws, lumberRow, "Top rail " & FRAME_PROF, FRAME_PROF, g.railCut, 2
-        PutLumber ws, lumberRow, "Top stile " & FRAME_PROF, FRAME_PROF, g.stileCut, 2
-        PutLumber ws, lumberRow, "Corner post " & FRAME_PROF, FRAME_PROF, g.postCut, 4
-        If g.frameOk Then
-            If Not g.hasWalls Then
-                PutLumber ws, lumberRow, "Side diagonal " & FRAME_PROF, FRAME_PROF, g.sideDiagCut, 2
-                PutLumber ws, lumberRow, "End diagonal " & FRAME_PROF, FRAME_PROF, g.endDiagCut, 2
-            Else
-                PutLumber ws, lumberRow, "Side cleat " & CLEAT_PROF, CLEAT_PROF, g.sideCleatCut, 4
-                PutLumber ws, lumberRow, "End cleat " & CLEAT_PROF, CLEAT_PROF, g.endCleatCut, 4
-            End If
-        End If
-        If g.hasLid Then PutLumber ws, lumberRow, "Lid header " & LID_HDR_PROF, LID_HDR_PROF, g.lidHdrCut, g.nLid
-
         If g.hasWalls Then
             PutPanel ws, panelRow, "Side wall", g.wallMat, g.Lo, g.Hf, 2
             PutPanel ws, panelRow, "End wall", g.wallMat, g.Wo - 2# * g.s, g.Hf, 2

@@ -89,7 +89,7 @@ Private Sub FormatLayoutSheet(ByVal ws As Worksheet)
     On Error Resume Next
     ws.Cells.Clear
     ClearLayoutShapes ws
-    ws.Range("A1").Value = "CRATE / PALLET LAYOUT — SolidWorks preview"
+    ws.Range("A1").Value = "CRATE / PALLET LAYOUT — preview, verify in SolidWorks"
     ws.Range("A1").Font.Size = 16
     ws.Range("A1").Font.Bold = True
     ws.Range("A2").Value = "Lumber + panel skins from Generate (style follows Wall/Lid/Floor picks). Ply/OSB walls replace lumber diagonals."
@@ -506,7 +506,7 @@ ContMax:
     maxY = Application.WorksheetFunction.Max(ymax, spanY) + 0.5
     maxZ = Application.WorksheetFunction.Max(zmax, spanZ) + 0.5
 
-    lay.Range("B3").Value = "OK — matches SolidWorks lumber + panel export"
+    lay.Range("B3").Value = "OK — preview, verify in SolidWorks"
     lay.Range("B3").Font.Color = RGB(22, 101, 52)
     lay.Range("B4").Value = Format(spanX, "0.00") & " × " & Format(spanY, "0.00") & " × " & Format(spanZ, "0.00")
     lay.Range("B5").Value = n

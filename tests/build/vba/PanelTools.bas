@@ -40,9 +40,19 @@ Private Function GridPcs(ByVal sw As Double, ByVal sh As Double, ByVal W As Doub
     If p2 > p1 Then GridPcs = p2 Else GridPcs = p1
 End Function
 
-Private Sub ClearPanelCutList(ByVal cutWs As Worksheet)
+Private Function PanelCutListLastRow(ByVal cutWs As Worksheet) As Long
+    Dim c As Long, r As Long, last As Long
+    last = CutListStartRow
+    For c = CutListCol To CutListCol + 9
+        r = cutWs.Cells(cutWs.Rows.Count, c).End(xlUp).row
+        If r > last Then last = r
+    Next c
+    PanelCutListLastRow = last
+End Function
+
+Public Sub ClearPanelCutList(ByVal cutWs As Worksheet)
     On Error Resume Next
-    cutWs.Range(cutWs.Cells(CutListStartRow, CutListCol), cutWs.Cells(500, CutListCol + 9)).ClearContents
+    cutWs.Range(cutWs.Cells(CutListStartRow, CutListCol), cutWs.Cells(PanelCutListLastRow(cutWs), CutListCol + 9)).ClearContents
 End Sub
 
 Private Sub WritePanelCutListHeader(ByVal cutWs As Worksheet)
@@ -51,7 +61,7 @@ Private Sub WritePanelCutListHeader(ByVal cutWs As Worksheet)
     cutWs.Cells(3, CutListCol).Value = "Kerf (in)"
     cutWs.Cells(3, CutListCol + 1).Formula = "='Designer Calculator'!D3"
     cutWs.Cells(3, CutListCol + 2).Value = "Panels"
-    cutWs.Cells(3, CutListCol + 3).Formula = "='Designer Calculator'!N6"
+    cutWs.Cells(3, CutListCol + 3).Formula = "='Designer Calculator'!P6"
     cutWs.Cells(3, CutListCol + 4).Value = "Sheets"
     cutWs.Cells(3, CutListCol + 5).Formula = "='Designer Calculator'!T6"
     cutWs.Cells(4, CutListCol).Value = "Type"
@@ -255,7 +265,7 @@ Public Sub DrawPanelNestDiagram()
     colors = Array(RGB(191, 219, 254), RGB(254, 215, 170), RGB(187, 247, 208), RGB(233, 213, 255), RGB(254, 240, 138))
     ci = 0
 
-    For r = CutListStartRow To 500
+    For r = CutListStartRow To PanelCutListLastRow(cutWs)
         typ = CStr(cutWs.Cells(r, CutListCol).Value & "")
         If typ = "SHEET" Then
             sheetIdx = sheetIdx + 1
@@ -594,6 +604,7 @@ Public Sub ImportPanelBOMFromFile(ByVal filePath As String, Optional ByVal silen
     lastRow = ur.row + ur.Rows.Count - 1
     lastCol = Application.Min(ur.Column + ur.Columns.Count - 1, 40)
     DetectPanelMapping srcWs, ur.row, lastRow, lastCol, hdrRow, colDesc, colMat, colW, colH, colQty, colNotes, unitIsMm
+    If Not unitIsMm Then unitIsMm = (ImportUnitsSetting() = "mm")
     If colW = 0 Or colH = 0 Or colQty = 0 Then
         If Not silent Then MsgBox "Need Width, Height, and Qty columns.", vbExclamation, "Panel Import"
         GoTo Done

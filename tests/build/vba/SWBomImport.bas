@@ -20,12 +20,20 @@ Public Sub ImportSolidWorksBOMFromFile(ByVal filePath As String, Optional ByVal 
     Dim desc As String, prof As String, mat As String, notes As String, typ As String
     Dim rawLen As Variant, rawQty As Variant, rawW As Variant, rawH As Variant
     Dim cutIn As Double, qty As Double, wIn As Double, hIn As Double
+    Dim nDropL As Long, nDropP As Long, nSkip As Long, summary As String, spl As String, nSp As Long
+
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    If Not silent Then
+        If Application.WorksheetFunction.CountA(ws.Range("B13:F42"), ws.Range("O13:T42")) > 0 Then
+            If MsgBox("Importing replaces the current lumber and panel BOM on Designer Calculator." & vbCrLf & _
+                      "Continue?", vbOKCancel + vbQuestion, "SW Import") <> vbOK Then Exit Sub
+        End If
+    End If
 
     On Error GoTo Fail
     Application.ScreenUpdating = False
     Application.EnableEvents = False
     gNestRefreshing = True
-    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     If LCase$(Right$(filePath, 4)) = ".csv" Or LCase$(Right$(filePath, 4)) = ".txt" Then
         Workbooks.OpenText Filename:=filePath, Origin:=xlWindows, DataType:=1, Comma:=True
         Set srcWb = Application.ActiveWorkbook
@@ -42,6 +50,7 @@ Public Sub ImportSolidWorksBOMFromFile(ByVal filePath As String, Optional ByVal 
     lastCol = ur.Column + ur.Columns.Count - 1
     If lastCol > 40 Then lastCol = 40
     DetectMapping srcWs, ur.row, lastRow, lastCol, hdrRow, colDesc, colProf, colLen, colQty, colNotes, colW, colH, colMat, colType, unitIsMm
+    If Not unitIsMm Then unitIsMm = (ImportUnitsSetting() = "mm")
     On Error Resume Next
     ws.Unprotect Password:=""
     On Error GoTo Fail
@@ -82,10 +91,13 @@ Public Sub ImportSolidWorksBOMFromFile(ByVal filePath As String, Optional ByVal 
                 isPanel = True
             End If
         End If
-        If qty <= 0 Then GoTo NextR
+        If qty <= 0 Then
+            If Len(desc & prof & mat) > 0 Or cutIn > 0 Or wIn > 0 Then nSkip = nSkip + 1
+            GoTo NextR
+        End If
         If isPanel Then
-            If outP > 42 Then GoTo NextR
-            If wIn <= 0 Or hIn <= 0 Then GoTo NextR
+            If wIn <= 0 Or hIn <= 0 Then nSkip = nSkip + 1: GoTo NextR
+            If outP > 42 Then nDropP = nDropP + 1: GoTo NextR
             If Len(mat) = 0 And colProf > 0 Then mat = Trim$(CStr(srcWs.Cells(r, colProf).Value & ""))
             If Len(mat) = 0 Then mat = "Plywood 3/4"
             If Len(desc) = 0 Then desc = mat & " panel"
@@ -97,14 +109,21 @@ Public Sub ImportSolidWorksBOMFromFile(ByVal filePath As String, Optional ByVal 
             ws.Cells(outP, 20).Value = notes
             outP = outP + 1: nP = nP + 1
         Else
-            If outL > 42 Then GoTo NextR
             If Len(prof) = 0 Then prof = ExtractProfile(desc)
             If Len(prof) = 0 And colMat > 0 Then
                 mtry = NormalizeProfile(mat)
                 If Len(mtry) > 0 And Len(mtry) <= 8 And InStr(mtry, "x") > 0 Then prof = mtry
             End If
-            If Len(prof) = 0 Or cutIn <= 0 Then GoTo NextR
+            If Len(prof) = 0 Or cutIn <= 0 Then nSkip = nSkip + 1: GoTo NextR
+            If outL > 42 Then nDropL = nDropL + 1: GoTo NextR
             If Len(desc) = 0 Then desc = prof
+            nSp = SplicePieces(prof, cutIn)
+            If nSp > 1 Then
+                spl = spl & IIf(Len(spl) > 0, " | ", "") & SpliceMsg(desc, prof, cutIn)
+                desc = desc & " (splice: " & nSp & " pcs each)"
+                cutIn = Round(cutIn / nSp, 3)
+                qty = qty * nSp
+            End If
             ws.Cells(outL, 2).Value = desc
             ws.Cells(outL, 3).Value = prof
             ws.Cells(outL, 4).Value = cutIn
@@ -117,14 +136,29 @@ NextR:
     gNestRefreshing = False
     Application.EnableEvents = True
     Application.CalculateFullRebuild
-    If nP > 0 Then
-        RefreshPanelNest
-        On Error Resume Next
-        ShowViewBoth
-        ws.Range("N13").Select
-        On Error GoTo 0
+    RefreshPanelNest
+    ResetSWExport "No layout: BOM imported from SolidWorks (Generate would replace it with a sized crate)"
+    On Error Resume Next
+    ShowViewBoth
+    On Error GoTo Fail
+
+    summary = "Imported " & nL & " lumber row(s) and " & nP & " panel row(s) (units: " & IIf(unitIsMm, "mm", "in") & ")."
+    If nDropL + nDropP > 0 Then
+        summary = summary & " | DROPPED " & nDropL & " lumber and " & nDropP & " panel line(s): the Designer table holds 30 of each"
     End If
-    If Not silent Then MsgBox "Imported " & nL & " lumber row(s) and " & nP & " panel row(s).", vbInformation, "SW Import"
+    If nSkip > 0 Then summary = summary & " | Skipped " & nSkip & " line(s) with no quantity, profile or size"
+    If Len(spl) > 0 Then summary = summary & " | " & spl
+    ws.Unprotect Password:=""
+    ws.Range("T10").Value = IIf(nDropL + nDropP + nSkip > 0 Or Len(spl) > 0, "WARNING: ", "") & summary
+    If nDropL + nDropP + nSkip > 0 Or Len(spl) > 0 Then
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+    Else
+        ws.Range("T10").Interior.Color = RGB(220, 252, 231)
+        ws.Range("T10").Font.Color = RGB(22, 101, 52)
+    End If
+    If Not silent Then MsgBox Replace(summary, " | ", vbCrLf & vbCrLf), _
+        IIf(nDropL + nDropP + nSkip > 0 Or Len(spl) > 0, vbExclamation, vbInformation), "SW Import"
 Done:
     On Error Resume Next
     If Not srcWb Is Nothing Then srcWb.Close SaveChanges:=False
@@ -233,7 +267,7 @@ Private Function CoerceLengthInches(ByVal raw As Variant, ByVal unitIsMm As Bool
     If IsError(raw) Or IsEmpty(raw) Or raw = "" Then CoerceLengthInches = 0: Exit Function
     If IsNumeric(raw) Then
         n = CDbl(raw)
-        If unitIsMm Or n >= 400 Then CoerceLengthInches = n / 25.4 Else CoerceLengthInches = n
+        If unitIsMm Then CoerceLengthInches = n / 25.4 Else CoerceLengthInches = n
         Exit Function
     End If
     s = LCase$(Trim$(CStr(raw & "")))
@@ -254,6 +288,14 @@ Private Function CoerceQty(ByVal raw As Variant) As Double
     If IsNumeric(s) Then CoerceQty = CDbl(s) Else CoerceQty = 0
 End Function
 
+' "in" unless the Designer import-units cell says "mm" (a BOM's own unit header/suffix still wins).
+Public Function ImportUnitsSetting() As String
+    Dim s As String
+    On Error Resume Next
+    s = LCase$(Trim$(CStr(ThisWorkbook.Names("ImportUnits").RefersToRange.Value & "")))
+    If s = "mm" Then ImportUnitsSetting = "mm" Else ImportUnitsSetting = "in"
+End Function
+
 Public Sub ClearEntireDesignerBOM()
     Dim ws As Worksheet, cutWs As Worksheet
     On Error Resume Next
@@ -272,14 +314,18 @@ Public Sub ClearEntireDesignerBOM()
     ws.Range(ws.Cells(13, 21), ws.Cells(42, 25)).ClearContents
     ws.Range(ws.Cells(13, 27), ws.Cells(42, 27)).Value = 0
     ws.Range("AJ13:AN40").ClearContents
+    ws.Range("T10").ClearContents
     ClearNestDiagrams ws
+    ClearPanelCutList cutWs
 
-    On Error Resume Next
+    ' RefreshPanelNest exits at once while gNestRefreshing is set, so drop the flag first.
+    gNestRefreshing = False
     RefreshPanelNest
-    On Error GoTo 0
+    Application.EnableEvents = False
+    ws.Unprotect Password:=""
     ws.Range("P7").Value = "Cleared — import or enter BOM"
     ws.Range("P7").Interior.Color = RGB(255, 243, 205)
-    cutWs.Range("J5:Q500").ClearContents
+    ResetSWExport "Cleared - press Generate to rebuild the layout"
     Application.CalculateFullRebuild
     On Error Resume Next
     ws.Range("K2:K7").Locked = False: ws.Range("M2:M6").Locked = False: ws.Range("D3").Locked = False
