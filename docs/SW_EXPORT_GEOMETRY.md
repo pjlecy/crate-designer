@@ -41,6 +41,34 @@ With `d` = 1.5 (2x4 thickness), `f` = 3.5 (2x4 face), `s` = wall sheet thickness
 
 Frame inside faces sit exactly on the clear boundary; nothing enters the clear box.
 
+**Base inset (Pack 4).** With walls, the whole base (skids, headers, deck boards, floor sheet) sits inside the
+sheathing: it spans `[s, A − s] × [s, B − s]`, so skids / top deck boards are cut `A − 2s` and headers / bottom deck
+boards `B − 2s`, and the floor sheet is (outside L − 2s) × (outside W − 2s). Outside L / W do not change.
+
+## Wall sheathing bottom edge (Pack 4)
+
+The sheathing runs down past the floor and covers the outer face of the perimeter base member:
+
+- walls along the long axis lap the **outer skids** (member z from bottom-deck top to skid top);
+- walls along the short axis lap the **end headers** (z from skid top to header top). They stop at the header bottom,
+  so the fork-entry openings between the skids under the end headers stay clear.
+
+Bottom edge `z = max(member bottom, GroundClear)` capped at the member top. With `GroundClear` (Designer AH14)
+blank the edge is the member bottom only when that is above the ground (bottom deck present); skids that sit on the
+ground are not lapped (edge = skid top) and a warning shows. Wall panel height = `zT − bottom edge`
+(`zT` = top of the frame). The nail line into the lapped member gets `ceil(member length / BaseNailSpacing) + 1`
+nails per wall (Hardware BOM).
+
+## Over-length members (Pack 4)
+
+A member longer than the longest active stock of its profile is, in order: laminated (skids only, when
+`LamLayerProf` is set: layers of that profile on edge, side by side until at least as wide as the skid, each layer
+cut in equal pieces with adjacent layers' joints staggered by `SpliceStagger`), or spliced once (square butt joint on
+a 1/8 in grid nearest the member centre, both pieces ≤ stock, joint ≥ `SpliceKeepOut` from the member ends, product
+edges (base members), lift points (members along the long axis) and fork openings (base members across the skids),
+adjacent members alternating between two joints ≥ `SpliceStagger` apart), or flagged **needs longer stock**
+(over 2 × stock, no legal joint, or a perimeter base member whose outer face is under the sheathing lap).
+
 ## Stack (Z)
 
 1. Optional bottom deck (spans the short axis, spaced along the long axis)
@@ -54,7 +82,8 @@ Frame inside faces sit exactly on the clear boundary; nothing enters the clear b
 7. Sheathed walls ⇒ 1x4 cleats on the sheathing's inside face; open walls ⇒ 2x4 diagonals (never both)
 8. **Lid headers** 2x3 on edge spanning the short axis between the top rails; the top stiles act as end headers,
    intermediates by the same K10 spacing (2 when blank). Warns if a lid sheet joint misses a header
-9. Panels: side walls outside L × frame H, end walls (outside W − 2s) × frame H, lid / floor outside L × W
+9. Panels: side walls outside L × (zT − bottom edge), end walls (outside W − 2s) × (zT − bottom edge),
+   lid outside L × W, floor (outside L − 2s) × (outside W − 2s)
 
 ## Actual lumber section
 
