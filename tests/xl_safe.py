@@ -7,7 +7,7 @@ Rules enforced here:
 - HKCU AccessVBOM / VBAWarnings are never written. Scripts that need the VBA project
   (``need_vbom``) only check that AccessVBOM is already 1 and stop otherwise; the values
   are snapshotted and compared again at the end so any outside change is reported.
-- RevR is refused as an edit target.
+- RevR and RevS are refused as edit targets.
 """
 from __future__ import annotations
 
