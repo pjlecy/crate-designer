@@ -248,8 +248,6 @@ Public Sub DrawPanelNestDiagram()
 
     ClearNestDiagrams ws
 
-    ' Clear old header under nest map; place title with the drawings at AJ
-    ws.Range("AD19").ClearContents
     ws.Range("AJ21").Value = "CUTTING DIAGRAM (panels) — scaled view of last nest"
     ws.Range("AJ21").Font.Bold = True
     ws.Range("AJ21").Font.Size = 9
