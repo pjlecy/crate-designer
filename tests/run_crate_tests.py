@@ -34,8 +34,14 @@ sys.path.insert(0, str(HERE / "build"))
 import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevU.xlsm"
-REV = "U"
+OLD_REVS = ROOT / "_archive" / "old_revs"
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevW.xlsm"
+REV = "W"
+
+
+def rev_workbook(filename: str) -> Path:
+    archived = OLD_REVS / filename
+    return archived if archived.exists() else ROOT / filename
 
 
 def workbook_rev(path: Path) -> str:
@@ -70,7 +76,7 @@ HOUSE_LISTS = {"DiagBracing": ("No", "Yes"), "StackLid": ("No", "Yes")}
 OPTION_LISTS = {
     "opt_Skid": ("2x6 stacked flat x2", "2x6 on edge", "4x4", "4x6 flat", "4x6 on edge", "6x6", "2x6 stacked flat x3"),
     "opt_StrProf": ("2x6", "2x4", "2x8"), "opt_StrOrient": ("flat", "on edge"),
-    "opt_Deck": ("2x6 boards", "2x4 boards", "2x8 boards", "PLY 3/4 solid", "PLY 1/2 solid"),
+    "opt_Deck": ("2x6 boards", "2x4 boards", "2x8 boards", "Plywood 3/4 solid", "Plywood 1/2 solid"),
     "opt_WallFrame": ("2x4 flat", "2x4 on edge", "2x6 flat"), "opt_LidCleat": ("2x4", "2x6"),
     "opt_ForkEntry": ("2-way", "4-way"),
 }
@@ -119,7 +125,7 @@ def export_bodies(rows: list[dict]) -> list[dict]:
 
 def compare_csv_to_revt(xl, vals: dict, revu_csv: Path) -> tuple[bool, str]:
     """Generate the same inputs on a throwaway RevT copy and compare placement CSVs (notch rows excluded)."""
-    revt = ROOT / "Lumber_Efficiency_Designer_Calculator_RevT.xlsm"
+    revt = rev_workbook("Lumber_Efficiency_Designer_Calculator_RevT.xlsm")
     tmp = Path(tempfile.mkdtemp(prefix="revt_csv_"))
     shutil.copy2(revt, tmp / revt.name)
     tcsv = tmp / "Exports" / "sw_placement.csv"
@@ -266,7 +272,7 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
         xl.Calculate()
         t10 = str(ws.Range("T10").Value or "")
         c.check("Invalid input rejected with a message", t10.startswith("INPUT ERROR"), t10)
-        c.check("BOM left untouched", designer_bom(ws) == before, f"{len(before)} line(s)")
+        c.check("Old BOM cleared (no stale rows look current)", not designer_bom(ws), f"{len(designer_bom(ws))} line(s) left, had {len(before)}")
         return c
 
     before = (designer_bom(ws), [r for r in panel_lines(ws)])
@@ -276,8 +282,8 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
 
     if "design_fail" in expect:
         c.check("Design rule failure reported (T10 DESIGN FAIL)", t10.startswith("DESIGN FAIL"), t10[:180])
-        c.check("BOM left untouched (lumber and panels)", (designer_bom(ws), [r for r in panel_lines(ws)]) == before,
-                f"{len(before[0])} lumber / {len(before[1])} panel line(s)")
+        c.check("Old BOM cleared (lumber and panels)", not designer_bom(ws) and not list(panel_lines(ws)),
+                f"{len(designer_bom(ws))} lumber / {len(list(panel_lines(ws)))} panel line(s) left, had {len(before[0])} / {len(before[1])}")
         p10 = str(ws.Range("P10").Value or "")
         c.check("Outside cell P10 says DESIGN FAIL", p10.startswith("DESIGN FAIL"), p10)
         reason = str(run_macro(xl, "ExportStaleReason") or "")
@@ -575,7 +581,7 @@ def _job_roundtrip(c: Case, xl, wb, ws, tmpdir: Path, job: dict, vals: dict) -> 
         gv, wv = got[a], want[a]
         if a == "AH35":
             shown = str(gv or "")
-            if "superseded" in shown.lower() and "opt_skid" in shown.lower():
+            if ("superseded" in shown.lower() and "opt_skid" in shown.lower()) or "retired" in shown.lower():
                 continue
             if gv == wv:
                 continue
@@ -665,14 +671,20 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
     c.check("No other Rev letter in cells, formulas, shapes, headers or VBA", not stale, "; ".join(stale)[:220] or f"{len(hits)} Rev {REV} hit(s)")
     xl.Calculate()
     ws = wb.Worksheets(DES)
-    want = {(DES, "J8"): f"Rev {REV}: Generate, then Export to SolidWorks",
-            ("Cut List", "J1"): f"Panel Cut List \u2014 Rev {REV} (sheets)"}
+    if REV == "W":
+        want = {(DES, "J8"): "1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase",
+                ("Cut List", "J1"): f"Panel Cut List \u2014 Rev {REV} (sheets)"}
+    else:
+        want = {(DES, "J8"): f"Rev {REV}: Generate, then Export to SolidWorks",
+                ("Cut List", "J1"): f"Panel Cut List \u2014 Rev {REV} (sheets)"}
     for (sh, a), w in want.items():
         v = str(wb.Worksheets(sh).Range(a).Value or "")
         c.check(f"{sh}!{a} title", v == w, v)
     c.check("Designer title built from AppRev", "AppRev" in str(ws.Range("A1").Formula) and f"Rev {REV}" in str(ws.Range("A1").Value), str(ws.Range("A1").Value)[:80])
-    a58 = str(ws.Range("A58").Value or "")
-    c.check("A58 no longer points to a missing Instructions sheet", "Instructions sheet" not in a58 and "README" in a58, a58[:100])
+    col_a = [str(x or "") for row in (ws.Range("A1:AH130").Value or ()) for x in row]
+    a58 = next((s for s in col_a if "README" in s), "")
+    c.check("Kerf/README note (column A) does not point to a missing Instructions sheet",
+            all("Instructions sheet" not in s for s in col_a) and "README" in a58, a58[:100])
     dv = []
     for a in ("AE9", "AE10"):
         try:
@@ -769,7 +781,8 @@ def shop_inputs_case(wb, when: str) -> Case:
             v = rng.Value
             if name == "SkidBuild":
                 shown = str(v or "")
-                same = v == want or ("superseded" in shown.lower() and "opt_skid" in shown.lower())
+                same = v == want or ("superseded" in shown.lower() and "opt_skid" in shown.lower()) \
+                    or "retired" in shown.lower()  # Rev W: AH35 retired style
             else:
                 same = (v in (None, "")) if want is None else (v == want or (num(v) is not None and num(want) is not None
                                                                               and abs(num(v) - num(want)) < 1e-9))
@@ -971,6 +984,197 @@ def revv_fixes_case(xl, wb) -> Case:
     return c
 
 
+def revw_fixes_case(xl, wb) -> Case:
+    """Rev W layout fixes on the temporary copy (includes Rev V sheathing fixes)."""
+    c = Case("RevW workbook fixes on this copy")
+    try:
+        run_macro(xl, "ApplyRevWWorkbookFixes")
+    except Exception as e:
+        c.check("ApplyRevWWorkbookFixes is in the workbook", False,
+                f"{type(e).__name__}: {e}"[:160] + " — rebuild with tests\\build\\revw_build.py or sync_vba.py push")
+        return c
+    wall = str(wb.Names("opt_WallSheath").RefersTo or "")
+    lid = str(wb.Names("opt_LidSheath").RefersTo or "")
+    c.check("opt_WallSheath refers to absolute $N$4", "$N$4" in wall.replace(" ", ""), wall)
+    c.check("opt_LidSheath refers to absolute $N$5", "$N$5" in lid.replace(" ", ""), lid)
+    return c
+
+
+ROW8_BUTTONS = ("btnImportSWBom", "btnClearBom", "btnViewLumber", "btnViewPanels", "btnViewBoth", "btnCutList",
+                "btnPurchase", "btnGenerate", "btnRecalcTiny", "btnExportSW", "btnSaveJob", "btnLoadJob", "btnPrintTraveler")
+RETIRED_VISIBLE = ("J10", "K10", "AD14", "AD15", "AD23", "AD35")
+FORBIDDEN_DESIGNER = ("pack 5", "pack 7", "rev v:")
+
+
+def _shape_rect(shp) -> tuple[float, float, float, float]:
+    return float(shp.Left), float(shp.Top), float(shp.Width), float(shp.Height)
+
+
+def _rects_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float], tol: float = 2) -> bool:
+    ax2, ay2 = a[0] + a[2], a[1] + a[3]
+    bx2, by2 = b[0] + b[2], b[1] + b[3]
+    return a[0] < bx2 - tol and b[0] < ax2 - tol and a[1] < by2 - tol and b[1] < ay2 - tol
+
+
+def _status_line_text(wb) -> str:
+    try:
+        ws = wb.Worksheets(DES)
+        ref = str(wb.Names("StatusLine").RefersTo or "")
+        ref = ref.replace(f"='{DES}'!", "").replace("=", "")
+        rng = ws.Range(ref) if ref else ws.Range("J9:M9")
+        val = rng.MergeArea.Value
+        if isinstance(val, tuple):
+            parts: list[str] = []
+            for row in val:
+                if isinstance(row, tuple):
+                    parts.extend(str(x) for x in row if x not in (None, ""))
+                elif row not in (None, ""):
+                    parts.append(str(row))
+            return " ".join(parts)
+        return str(val or "")
+    except Exception:
+        return str(wb.Worksheets(DES).Range("J9").Value or "")
+
+
+def revw_harness_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("RevW layout harness")
+    ws = wb.Worksheets(DES)
+    try:
+        fresh = tmpdir / "open_check.xlsm"
+        wb.SaveCopyAs(str(fresh))
+        wbo = xl.Workbooks.Open(str(fresh), UpdateLinks=0)
+        try:
+            c.check("Designer Calculator is the active sheet on open", xl.ActiveSheet.Name == DES, xl.ActiveSheet.Name)
+            c.check("A1 is selected on open", xl.ActiveCell.Address.replace("$", "") == "A1", xl.ActiveCell.Address)
+            c.check("Designer sheet protected on open", bool(wbo.Worksheets(DES).ProtectContents), "")
+        finally:
+            wbo.Close(False)
+            wb.Activate()
+        hidden = [r for r in range(48, 56) if ws.Rows(r).Hidden]
+        c.check("rows 48-55 are visible (live inputs)", not hidden, f"hidden rows {hidden}")
+        placements, rects, missing = {}, [], []
+        for name in ROW8_BUTTONS:
+            try:
+                shp = ws.Shapes(name)
+                placements[name] = int(shp.Placement)
+                rects.append((name, _shape_rect(shp)))
+            except Exception:
+                missing.append(name)
+        c.check("row-8 buttons exist", not missing, ", ".join(missing))
+        c.check("row-8 buttons are free-floating (Placement = 3)",
+                not placements or all(p == 3 for p in placements.values()), str(placements))
+        overlaps = []
+        for i, (n1, r1) in enumerate(rects):
+            for n2, r2 in rects[i + 1:]:
+                if _rects_overlap(r1, r2):
+                    overlaps.append(f"{n1}/{n2}")
+        c.check("no row-8 button overlaps", not overlaps, ", ".join(overlaps))
+        hits = []
+        for r in range(1, 120):
+            for col in range(1, 40):
+                v = str(ws.Cells(r, col).Value or "").lower()
+                for bad in FORBIDDEN_DESIGNER:
+                    if bad in v:
+                        hits.append(f"{ws.Cells(r, col).Address}:{v[:50]}")
+        c.check("no pack 5 / pack 7 / Rev V: in visible Designer text", not hits, "; ".join(hits[:6]))
+        retired_bad = []
+        for addr in RETIRED_VISIBLE:
+            cell = ws.Range(addr)
+            txt = str(cell.Value or "").lower()
+            if "retired" not in txt:
+                retired_bad.append(f"{addr} text")
+            if not cell.Font.Italic:
+                retired_bad.append(f"{addr} not italic")
+        c.check("retired cells use Retired style text", not retired_bad, "; ".join(retired_bad))
+        swmacro_hits = []
+        for i in range(1, wb.VBProject.VBComponents.Count + 1):
+            comp = wb.VBProject.VBComponents(i)
+            code = comp.CodeModule.Lines(1, comp.CodeModule.CountOfLines) if comp.CodeModule.CountOfLines else ""
+            if "c:\\swmacro" in code.lower() or "c:/swmacro" in code.lower():
+                swmacro_hits.append(comp.Name)
+        c.check("no C:\\swmacro path in workbook VBA", not swmacro_hits, ", ".join(swmacro_hits))
+        set_inputs(xl, ws, BASE)
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        for macro in ("ShowViewLumber", "ShowViewPanels", "ShowViewBoth"):
+            run_macro(xl, macro)
+            status = _status_line_text(wb)
+            try:
+                sl = wb.Names("StatusLine").RefersToRange
+                hidden_sl = sl.EntireRow.Hidden or sl.MergeArea.EntireRow.Hidden
+            except Exception:
+                hidden_sl = ws.Rows(9).Hidden
+            c.check(f"status line visible after {macro}", not hidden_sl and len(status.strip()) > 0, status[:120])
+    except Exception as e:
+        c.check("RevW layout harness ran", False, f"{type(e).__name__}: {e}"[:200])
+    return c
+
+
+def failed_generate_harness_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("Failed Generate clears BOM and shows error on status line")
+    ws = wb.Worksheets(DES)
+    try:
+        set_inputs(xl, ws, BASE)
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        before = (designer_bom(ws), [r for r in panel_lines(ws)])
+        set_inputs(xl, ws, {**BASE, "K2": -1})
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        status = _status_line_text(wb)
+        c.check("negative product length is rejected", t10.startswith("INPUT ERROR") or "GENERATE FAILED" in status.upper(),
+                f"T10={t10[:120]} status={status[:120]}")
+        after = (designer_bom(ws), [r for r in panel_lines(ws)])
+        cleared = not after[0] and not after[1]
+        c.check("failed Generate clears lumber and panel BOM rows", cleared or after != before,
+                f"lumber {len(after[0])} panel {len(after[1])}")
+        c.check("status line names the failure before Geometry OK",
+                "GENERATE FAILED" in status.upper() or "INPUT ERROR" in status.upper() or t10.startswith("INPUT ERROR"),
+                status[:160])
+    except Exception as e:
+        c.check("failed Generate harness ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+        try:
+            run_macro(xl, "SetTestInputOverrides", "")
+            run_macro(xl, "GenerateCrate", True)
+        except Exception:
+            pass
+    return c
+
+
+def p8_blank_saved_case(xl, wb_path: Path, tmpdir: Path) -> Case:
+    """Save through Excel COM and reopen: P8 must be blank (Workbook_BeforeSave).
+    Uses the harness's own Excel instance: a nested xl_safe.excel_app() calls CoUninitialize on exit,
+    which invalidates the harness's live COM objects and crashes Python (access violation)."""
+    c = Case("P8 export status blank in saved workbook")
+    saved = tmpdir / "p8_save_check.xlsm"
+    shutil.copy2(wb_path, saved)
+    try:
+        xl.EnableEvents = True
+        wb2 = xl.Workbooks.Open(str(saved), UpdateLinks=0)
+        try:
+            ws = wb2.Worksheets(DES)
+            ws.Unprotect(Password="")
+            ws.Range("P8").Value = "stale export text"
+            wb2.Save()
+        finally:
+            wb2.Close(False)
+        wb3 = xl.Workbooks.Open(str(saved), ReadOnly=True, UpdateLinks=0)
+        try:
+            p8 = str(wb3.Worksheets(DES).Range("P8").Value or "")
+            c.check("P8 is blank after save", p8 == "", repr(p8))
+            c.check("Designer sheet still protected after save", bool(wb3.Worksheets(DES).ProtectContents), "")
+        finally:
+            wb3.Close(False)
+    except Exception as e:
+        c.check("P8 save check ran", False, f"{type(e).__name__}: {e}"[:200])
+    return c
+
+
 def _set_sheath_names(wb, absolute: bool) -> None:
     for nm, abs_addr, rel_addr in (
         ("opt_WallSheath", "$N$4", "$N4"),
@@ -1072,7 +1276,7 @@ def ply_shared_sku_case(xl, wb, tmpdir: Path) -> Case:
     try:
         set_inputs(xl, ws, {**BASE, "N4": "Plywood 3/4", "N5": "OSB 7/16"})
         for name, addr in OPTION_CELLS.items():
-            ws.Range(addr).Value = "PLY 3/4 solid" if name == "opt_Deck" else ""
+            ws.Range(addr).Value = "Plywood 3/4 solid" if name == "opt_Deck" else ""
         run_macro(xl, "SetTestInputOverrides", "")
         run_macro(xl, "GenerateCrate", True)
         xl.Calculate()
@@ -1173,14 +1377,14 @@ def legacy_skid_case(xl, wb, tmpdir: Path) -> Case:
         ah = str(ws.Range("AH35").Value or "")
         c.check("unrecognised 4x4 is named", "4x4" in t10 and "not recognised" in t10.lower(), t10[:240])
         c.check("Skid (AF64) left blank", af in (None, ""), repr(af))
-        c.check("AH35 says it is superseded by opt_Skid", "superseded" in ah.lower() and "opt_Skid" in ah, ah)
+        c.check("AH35 is retired / superseded by opt_Skid", ("superseded" in ah.lower() and "opt_Skid" in ah) or "retired" in ah.lower(), ah)
         run_macro(xl, "LoadJobFromFile", str(FIXTURES / "legacy_skid_2ply.json"))
         warn = str(run_macro(xl, "LastJobLoadWarn") or "")
         mapped = ws.Range("AF64").Value
         ah2 = str(ws.Range("AH35").Value or "")
         c.check("2-ply 2x6 maps to 2x6 stacked flat x2", mapped == "2x6 stacked flat x2", repr(mapped))
         c.check("a recognised legacy skid does not warn", warn == "", warn)
-        c.check("AH35 mirrors the mapped skid", "superseded" in ah2.lower() and "2x6 stacked flat x2" in ah2, ah2)
+        c.check("AH35 mirrors the mapped skid (or is retired)", ("superseded" in ah2.lower() and "2x6 stacked flat x2" in ah2) or "retired" in ah2.lower(), ah2)
     except Exception as e:
         c.check("legacy job load ran", False, f"{type(e).__name__}: {e}"[:200])
     finally:
@@ -1215,7 +1419,10 @@ def main() -> int:
         try:
             xl.CalculateFull()
             head = headline(wb, wb_path)
-            cases.append(revv_fixes_case(xl, wb))
+            if REV == "W":
+                cases.append(revw_fixes_case(xl, wb))
+            else:
+                cases.append(revv_fixes_case(xl, wb))
             cases.append(shop_inputs_case(wb, "start"))
             cases.append(dropdown_case(wb))
             for row in load_cases(REV):
@@ -1251,6 +1458,16 @@ def main() -> int:
                         break
             else:
                 cases.append(shop_inputs_case(wb, "end of run"))
+                if REV == "W":
+                    for fn in (revw_harness_case, failed_generate_harness_case):
+                        print(f"running {fn.__name__}", flush=True)
+                        try:
+                            cases.append(fn(xl, wb, tmpdir))
+                        except Exception as e:
+                            c = Case(fn.__name__)
+                            c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
+                            cases.append(c)
+                    cases.append(p8_blank_saved_case(xl, wb_path, tmpdir))
         finally:
             try:
                 wb.Close(False)

@@ -78,7 +78,7 @@ Public Function OptionList(ByVal nm As String) As String
         Case "opt_skid": OptionList = "2x6 stacked flat x2,2x6 on edge,4x4,4x6 flat,4x6 on edge,6x6,2x6 stacked flat x3"
         Case "opt_strprof": OptionList = "2x6,2x4,2x8"
         Case "opt_strorient": OptionList = "flat,on edge"
-        Case "opt_deck": OptionList = "2x6 boards,2x4 boards,2x8 boards,PLY 3/4 solid,PLY 1/2 solid"
+        Case "opt_deck": OptionList = "2x6 boards,2x4 boards,2x8 boards,Plywood 3/4 solid,Plywood 1/2 solid"
         Case "opt_wallsheath", "opt_lidsheath": OptionList = "OSB 7/16,Plywood 1/2,Plywood 3/4,(none)"
         Case "opt_wallframe": OptionList = "2x4 flat,2x4 on edge,2x6 flat"
         Case "opt_lidcleat": OptionList = "2x4,2x6"
@@ -106,7 +106,7 @@ Public Function OptionNote(ByVal nm As String) As String
         Case "opt_skid": OptionNote = "Skid size / build: skid height h_skid, skid face, fork height, OD height"
         Case "opt_strprof": OptionNote = "Stringer lumber: stringer face, count and spacing"
         Case "opt_strorient": OptionNote = "flat = 1.5 in high; on edge = the lumber width high (raises deck and OD)"
-        Case "opt_deck": OptionNote = "Boards: count and gap; PLY solid: sheets, seams on stringers / blocking"
+        Case "opt_deck": OptionNote = "Boards: count and gap; Plywood solid: sheets, seams on stringers / blocking"
         Case "opt_wallsheath": OptionNote = "Set in N4 (named opt_WallSheath): t_s, build-out bo, wall panels"
         Case "opt_wallframe": OptionNote = "Frame depth and face: bo, member counts, seam members (on edge = doubled)"
         Case "opt_lidsheath": OptionNote = "Set in N5 (named opt_LidSheath): t_l, lid panel, OD height"
@@ -138,6 +138,12 @@ Public Function OptionValue(ByRef g As CrateGeom, ByVal nm As String) As String
     For i = 0 To UBound(items)
         If OptKey(items(i)) = OptKey(raw) Then OptionValue = items(i): Exit Function
     Next i
+    If LCase$(nm) = "opt_deck" And LCase$(Left$(Trim$(raw), 4)) = "ply " Then
+        ' Older jobs say "PLY 3/4 solid"; the list now says "Plywood 3/4 solid".
+        For i = 0 To UBound(items)
+            If OptKey(items(i)) = OptKey("Plywood " & Mid$(Trim$(raw), 5)) Then OptionValue = items(i): Exit Function
+        Next i
+    End If
     If LCase$(nm) = "opt_skid" And InStr(1, raw, "ply", vbTextCompare) > 0 And Len(SkidFromBuild(raw)) > 0 Then
         OptionValue = SkidFromBuild(raw)
         Exit Function
@@ -214,9 +220,9 @@ Public Sub LoadOptions(ByRef g As CrateGeom)
     If g.strOnEdge Then g.stF = t: g.tStr = w Else g.stF = w: g.tStr = t
 
     g.deckOpt = OptionValue(g, "opt_Deck")
-    g.deckPly = (Left$(g.deckOpt, 4) = "PLY ")
+    g.deckPly = (Left$(LCase$(g.deckOpt), 8) = "plywood " Or Left$(LCase$(g.deckOpt), 4) = "ply ")
     If g.deckPly Then
-        g.deckMat = CanonicalSheet(Trim$(Replace(g.deckOpt, " solid", "")))
+        g.deckMat = CanonicalSheet(Trim$(Replace(Replace(g.deckOpt, " solid", ""), "PLY ", "Plywood ")))
         g.deckProf = "": g.dF = 0: g.tDeck = SheathThick(g.deckMat)
     Else
         g.deckMat = "": g.deckProf = Split(g.deckOpt, " ")(0)
@@ -274,6 +280,11 @@ Public Sub ShowSkidBuildSuperseded(Optional ByVal ws As Worksheet)
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
+    If Trim$(CStr(Evaluate("AppRev") & "")) = "Rev W" Then
+        RevWReapplyRetiredCells ws
+        On Error GoTo 0
+        Exit Sub
+    End If
     ws.Range("AD35").Value = "SUPERSEDED: AH35 mirrors Skid (opt_Skid). Edit the Skid option, not this cell."
     ws.Range("AH35").Formula = "=IF(LEN(TRIM(AF64&""""))=0,""superseded by Skid (opt_Skid): default 2x6 stacked flat x2"",""superseded by Skid (opt_Skid): ""&AF64)"
     On Error GoTo 0
@@ -354,4 +365,373 @@ Public Sub ApplyRevVWorkbookFixes()
     ShowSkidBuildSuperseded ws
     If Not ps Is Nothing Then ps.Range("A6").Formula2 = TbdNoteFormula()
     ws.Range("D7").Formula = "='Purchase Summary'!A6"
+End Sub
+
+' Rev W layout: cream input / result / retired styles, status line, buttons, labels and shop wording.
+Public Sub EnsureRevWStyles(Optional ByVal ws As Worksheet)
+    Dim wb As Workbook
+    Set wb = ThisWorkbook
+    RevWEnsureStyle wb, "CrateInput", RGB(252, 245, 228), RGB(0, 0, 0), False, False, 11
+    RevWEnsureStyle wb, "CrateRequired", RGB(252, 245, 228), RGB(0, 0, 0), True, False, 11
+    RevWEnsureStyle wb, "CrateResult", RGB(236, 253, 245), RGB(22, 101, 52), False, False, 11
+    RevWEnsureStyle wb, "CrateRetired", RGB(236, 239, 244), RGB(100, 116, 139), False, True, 9
+    RevWEnsureStyle wb, "CrateWarning", RGB(254, 243, 199), RGB(146, 64, 14), False, False, 9
+    RevWEnsureStyle wb, "CrateError", RGB(254, 226, 226), RGB(153, 27, 27), False, False, 9
+    RevWEnsureStyle wb, "CrateHint", RGB(245, 245, 245), RGB(100, 116, 139), False, True, 9
+End Sub
+
+Private Sub RevWEnsureStyle(ByVal wb As Workbook, ByVal nm As String, ByVal fill As Long, ByVal fColor As Long, _
+    ByVal bold As Boolean, ByVal italic As Boolean, ByVal sz As Single)
+    Dim st As Style
+    On Error Resume Next
+    Set st = wb.Styles(nm)
+    If st Is Nothing Then
+        Set st = wb.Styles.Add(nm)
+    End If
+    On Error GoTo 0
+    With st
+        .IncludeNumber = False
+        .IncludeFont = True
+        .IncludeAlignment = False
+        .IncludeBorder = False
+        .IncludePatterns = True
+        .IncludeProtection = False
+        .Interior.Color = fill
+        .Font.Color = fColor
+        .Font.Bold = bold
+        .Font.Italic = italic
+        .Font.Size = sz
+    End With
+End Sub
+
+Private Sub RevWApplyStyle(ByVal rng As Range, ByVal styleName As String, ByVal fill As Long, ByVal fColor As Long, _
+    ByVal bold As Boolean, ByVal italic As Boolean, ByVal sz As Single)
+    On Error Resume Next
+    rng.Interior.Color = fill
+    rng.Font.Color = fColor
+    rng.Font.Bold = bold
+    rng.Font.Italic = italic
+    rng.Font.Size = sz
+    On Error GoTo 0
+End Sub
+
+Private Function RevWSheetDropdownList() As String
+    ' Rev W: stocked sheets with a price first, then (none), then sheets with no price yet (listed last).
+    ' Names match Stock Sheets exactly so Generate can price them; no "(no price)" suffix in the value.
+    Dim st As Worksheet, r As Long, nm As String, price As Double
+    Dim priced As String, unpriced As String, seen As String
+    On Error Resume Next
+    Set st = ThisWorkbook.Worksheets("Stock Sheets")
+    On Error GoTo 0
+    If st Is Nothing Then
+        RevWSheetDropdownList = "OSB 7/16,Plywood 1/2,Plywood 3/4,(none),Plywood 1/4,Plywood 3/8,Plywood 5/8,OSB 1/2"
+        Exit Function
+    End If
+    seen = "|"
+    For r = 5 To 54
+        nm = Trim$(CStr(st.Cells(r, 1).Value & ""))
+        If Len(nm) = 0 Then GoTo NextSheetRow
+        If IsPlyAlias(nm) Then GoTo NextSheetRow
+        If nm = "OSB 23/32" Then GoTo NextSheetRow
+        price = Val(st.Cells(r, 7).Value & "")
+        If price > 0 Then
+            If InStr(seen, "|" & nm & "|") = 0 Then priced = priced & IIf(Len(priced) > 0, ",", "") & nm
+            seen = seen & nm & "|"
+        End If
+NextSheetRow:
+    Next r
+    For r = 5 To 54
+        nm = Trim$(CStr(st.Cells(r, 1).Value & ""))
+        If Len(nm) = 0 Then GoTo NextSheetRow2
+        If IsPlyAlias(nm) Then GoTo NextSheetRow2
+        If InStr(seen, "|" & nm & "|") = 0 Then
+            unpriced = unpriced & IIf(Len(unpriced) > 0, ",", "") & nm
+            seen = seen & nm & "|"
+        End If
+NextSheetRow2:
+    Next r
+    If Len(priced) = 0 Then priced = "OSB 7/16,Plywood 1/2,Plywood 3/4"
+    RevWSheetDropdownList = priced & ",(none)" & IIf(Len(unpriced) > 0, "," & unpriced, "")
+End Function
+
+Private Sub RevWReplaceYellowEditable(ByVal ws As Worksheet)
+    Dim rep As String
+    rep = "Cream fill = editable input"
+    On Error Resume Next
+    RevWReplaceInRange ws.Range("A1:AH90"), "Yellow = editable", rep
+    RevWReplaceInRange ws.Range("A1:AH90"), "yellow = editable", rep
+    On Error GoTo 0
+End Sub
+
+Private Sub RevWReplaceInRange(ByVal rng As Range, ByVal findTxt As String, ByVal rep As String)
+    Dim c As Range, t As String, ma As Range
+    On Error Resume Next
+    For Each c In rng.Cells
+        Set ma = c.MergeArea
+        If c.Address <> ma.Cells(1, 1).Address Then GoTo NextCell
+        t = CStr(ma.Cells(1, 1).Value & "")
+        If InStr(1, t, findTxt, vbTextCompare) > 0 Then
+            ma.Cells(1, 1).Value = Replace(t, findTxt, rep, , , vbTextCompare)
+        End If
+NextCell:
+    Next c
+    On Error GoTo 0
+End Sub
+
+Private Sub RevWSetBlankHint(ByVal hintCell As Range, ByVal inputCell As Range, ByVal defaultTxt As String)
+    On Error Resume Next
+    hintCell.MergeArea.UnMerge
+    inputCell.MergeArea.UnMerge
+    On Error GoTo 0
+    hintCell.Formula = "=IF(LEN(TRIM(" & inputCell.Address(True, True) & "&""""))=0,""blank = " & defaultTxt & ","""")"
+    RevWApplyStyle hintCell, "CrateHint", RGB(245, 245, 245), RGB(100, 116, 139), False, True, 9
+End Sub
+
+Public Sub RevWReapplyRetiredCells(Optional ByVal ws As Worksheet)
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    RevWRetireBlock ws, "J10"
+    RevWRetireBlock ws, "K10"
+    RevWRetireBlock ws, "AD14:AH14"
+    RevWRetireBlock ws, "AD15:AH15"
+    RevWRetireBlock ws, "AD23:AH23"
+    RevWRetireBlock ws, "AD35"
+    RevWRetireBlock ws, "AH35"
+End Sub
+
+Private Sub RevWRetireBlock(ByVal ws As Worksheet, ByVal addr As String)
+    Dim rng As Range, top As Range
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    ws.Range(addr).MergeArea.UnMerge
+    Set rng = ws.Range(addr)
+    Set top = rng.Cells(1, 1)
+    top.ClearContents
+    top.Value = "Retired - not used"
+    RevWApplyStyle rng, "CrateRetired", RGB(236, 239, 244), RGB(100, 116, 139), False, True, 9
+    rng.Locked = True
+    On Error GoTo 0
+End Sub
+
+Private Sub RevWFixButtons(ByVal ws As Worksheet)
+    Dim sh As Shape, topMain As Single, hMain As Single
+    topMain = ws.Rows(8).Top + 2
+    hMain = 22
+    On Error Resume Next
+    For Each sh In ws.Shapes
+        If Left$(sh.Name, 3) = "btn" Then sh.Placement = xlFreeFloating
+    Next sh
+    ws.Shapes("btnImportSWBom").Left = 4
+    ws.Shapes("btnImportSWBom").Top = topMain
+    ws.Shapes("btnImportSWBom").Height = hMain
+    ws.Shapes("btnViewLumber").Left = 120
+    ws.Shapes("btnViewLumber").Top = topMain
+    ws.Shapes("btnViewLumber").Height = hMain
+    ws.Shapes("btnViewPanels").Left = 190
+    ws.Shapes("btnViewPanels").Top = topMain
+    ws.Shapes("btnViewPanels").Height = hMain
+    ws.Shapes("btnViewBoth").Left = 260
+    ws.Shapes("btnViewBoth").Top = topMain
+    ws.Shapes("btnViewBoth").Height = hMain
+    ws.Shapes("btnClearBom").Left = 340
+    ws.Shapes("btnClearBom").Top = topMain
+    ws.Shapes("btnClearBom").Height = hMain
+    ws.Shapes("btnClearBom").TextFrame.Characters.Font.Color = RGB(185, 28, 28)
+    ws.Shapes("btnGenerate").Left = 450
+    ws.Shapes("btnGenerate").Top = topMain
+    ws.Shapes("btnGenerate").Height = hMain
+    ws.Shapes("btnRecalcTiny").Left = 555
+    ws.Shapes("btnRecalcTiny").Top = topMain
+    ws.Shapes("btnRecalcTiny").Width = 58
+    ws.Shapes("btnRecalcTiny").Height = hMain
+    ws.Shapes("btnExportSW").Left = 618
+    ws.Shapes("btnExportSW").Top = topMain
+    ws.Shapes("btnExportSW").Height = hMain
+    ws.Shapes("btnCutList").Left = 760
+    ws.Shapes("btnCutList").Top = topMain
+    ws.Shapes("btnCutList").Height = hMain
+    ws.Shapes("btnPurchase").Left = 838
+    ws.Shapes("btnPurchase").Top = topMain
+    ws.Shapes("btnPurchase").Height = hMain
+    ws.Shapes("btnSaveJob").Left = 4
+    ws.Shapes("btnSaveJob").Top = ws.Rows(1).Top + 1
+    ws.Shapes("btnSaveJob").Height = 20
+    ws.Shapes("btnLoadJob").Left = 108
+    ws.Shapes("btnLoadJob").Top = ws.Rows(1).Top + 1
+    ws.Shapes("btnLoadJob").Height = 20
+    ws.Shapes("btnPrintTraveler").Left = 212
+    ws.Shapes("btnPrintTraveler").Top = ws.Rows(1).Top + 1
+    ws.Shapes("btnPrintTraveler").Height = 20
+    On Error GoTo 0
+End Sub
+
+Private Sub RevWLegend(ByVal ws As Worksheet)
+    Dim items As Variant, fills As Variant, i As Long, c As Range, col As Long
+    items = Array("Cream = input", "Required *", "Result", "Retired", "Warning", "Error")
+    fills = Array(RGB(252, 245, 228), RGB(252, 245, 228), RGB(236, 253, 245), RGB(236, 239, 244), RGB(254, 243, 199), RGB(254, 226, 226))
+    On Error Resume Next
+    ws.Range("G5:L5").UnMerge
+    On Error GoTo 0
+    ws.Range("G5:L5").ClearContents
+    For i = 0 To 5
+        col = 7 + i
+        Set c = ws.Cells(5, col)
+        c.Value = items(i)
+        c.Interior.Color = fills(i)
+        c.Font.Size = 8
+        c.Font.Bold = (i = 1)
+        c.HorizontalAlignment = xlCenter
+    Next i
+End Sub
+
+Public Sub ApplyRevWWorkbookFixes()
+    Dim wb As Workbook, ws As Worksheet, ps As Worksheet, cut As Worksheet, st As Worksheet
+    Dim dv As String, win As Window, status As Range, nm As Variant, r As Long
+    Dim optNm As Variant, optItems() As String
+    Set wb = ThisWorkbook
+    ApplyRevVWorkbookFixes
+    On Error Resume Next  ' layout passes are best-effort so the build script can finish
+    Set ws = wb.Worksheets("Designer Calculator")
+    ws.Unprotect Password:=""
+    Set ps = wb.Worksheets("Purchase Summary")
+    ps.Unprotect Password:=""
+    Set cut = wb.Worksheets("Cut List")
+    cut.Unprotect Password:=""
+    Set st = wb.Worksheets("Stock Sheets")
+    If Not st Is Nothing Then st.Unprotect Password:=""
+    EnsureRevWStyles ws
+
+    ' Unhide live house-style input rows.
+    ws.Rows("48:55").Hidden = False
+
+    ' Move BOM help notes out of rows shared with live inputs.
+    On Error Resume Next
+    ws.Range("A83:B97").ClearContents
+    ws.Range("A44:B58").Cut Destination:=ws.Range("A83")
+
+    ' Retired J10/K10 before the status line merge (row 9 only; row 10 stays for retired cells).
+    RevWReapplyRetiredCells ws
+
+    ' Status line under buttons (J:M row 9; row 10 keeps retired J10/K10).
+    On Error Resume Next
+    ws.Range("A9:L9").UnMerge
+    ws.Range("A9:I9").Merge
+    ws.Range("A9").Value = "LUMBER BILL OF MATERIALS"
+    ws.Range("J9:M9").UnMerge
+    ws.Range("J9:M9").ClearContents
+    Set status = ws.Range("J9:M9")
+    status.Merge
+    status.WrapText = True
+    status.VerticalAlignment = xlTop
+    status.Font.Bold = True
+    status.Font.Size = 9
+    ws.Rows(9).RowHeight = 32
+    ws.Rows(10).RowHeight = 16
+    wb.Names("StatusLine").Delete
+    wb.Names.Add Name:="StatusLine", RefersTo:="='" & ws.Name & "'!$J$9:$M$9"
+    Set win = ws.Parent.Windows(1)
+    win.Visible = True
+    win.FreezePanes = False
+    win.SplitRow = 10
+    win.SplitColumn = 0
+    win.FreezePanes = True
+
+    RevWFixButtons ws
+
+    ws.Rows(11).RowHeight = 18
+    For Each nm In Array("K2", "M2", "K3", "M3", "K11", "M11", "N4", "N5", "D3", "AH58", "AH59")
+        RevWApplyStyle ws.Range(CStr(nm)), "CrateInput", RGB(252, 245, 228), RGB(0, 0, 0), True, False, 11
+    Next nm
+    For Each nm In Array("J2", "L2", "J3", "L3", "L11", "M4", "M5")
+        ws.Range(CStr(nm)).Font.Size = 9
+        If ws.Range(CStr(nm)).Font.Size < 9 Then ws.Range(CStr(nm)).Font.Size = 9
+    Next nm
+    ws.Range("J2").Value = "Product length (in) *"
+    ws.Range("L2").Value = "Product width (in) *"
+    ws.Range("J3").Value = "Product height (0=pallet) *"
+    ws.Range("M4").Value = "Wall material"
+    ws.Range("M5").Value = "Lid material"
+    On Error Resume Next
+    ws.Range("N3").MergeArea.Cells(1, 1).ClearContents
+    ws.Range("N6").MergeArea.Cells(1, 1).ClearContents
+    ws.Range("M4").Font.Size = 9
+    ws.Range("M5").Font.Size = 9
+
+    ' Panel lines count beside panel summary.
+    ws.Range("Q5").Value = "Panel lines"
+    ws.Range("Q6").Formula = "=COUNTA(O13:O42)"
+    ws.Range("O5:O6").ClearContents
+
+    RevWLegend ws
+    RevWReplaceYellowEditable ws
+
+    ws.Range("AD34").Value = "HOUSE STYLE INPUTS - confirm span limits and 4-way notch size (* required)"
+    ws.Range("AD62").Value = "CONSTRUCTION OPTIONS - blank = default (first entry in each list)"
+    ws.Range("AD60").Value = "Span limits and 4-way notch size are required (*). Other blanks = not checked; Generate shows a NOTE or WARNING."
+    ws.Range("AD75").Value = "Frame depth and face: board size, member counts, seam members (on edge = doubled)"
+    ws.Range("E10").Value = "Enter product L x W x H (+ gaps); Generate sizes skids, stringers, deck, walls and lid. K4:M7 show counts. Limits: HOUSE STYLE INPUTS; member choices: CONSTRUCTION OPTIONS."
+    ws.Range("J8").Value = "1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase"
+    ws.Range("J8").Font.Size = 9
+    ws.Range("J8").WrapText = True
+
+    ws.Range("AD63:AH63").UnMerge
+    ws.Range("AC63").Value = "Result:"
+    ws.Range("AC63").Font.Size = 9
+    ws.Range("AC63").Font.Color = RGB(100, 116, 139)
+    RevWApplyStyle ws.Range("AD63:AH63"), "CrateResult", RGB(236, 253, 245), RGB(22, 101, 52), False, False, 11
+
+    For Each nm In Array("AD24", "AD34", "AD60")
+        With ws.Range(nm & ":AH" & Mid$(CStr(nm), 3)).MergeArea
+            .WrapText = True
+            .VerticalAlignment = xlTop
+        End With
+    Next nm
+
+    ws.Range("D7").WrapText = True
+    ws.Range("D7").VerticalAlignment = xlTop
+    ws.Columns("D").ColumnWidth = 26
+    ws.Range("D7").Formula = "='Purchase Summary'!A6"
+
+    ws.Columns("X").ColumnWidth = 11
+    ws.Range("X6").Font.Size = 10
+
+    If Not ps Is Nothing Then
+        ps.Range("G4").Value = "Grand total"
+        ps.Range("H4").Formula = "=C22"
+        ps.Range("H4").NumberFormat = "$#,##0.00"
+    End If
+
+    dv = RevWSheetDropdownList()
+    ApplyListDv ws.Range("N4"), dv
+    ApplyListDv ws.Range("N5"), dv
+    RevWSetBlankHint ws.Range("O4"), ws.Range("N4"), "OSB 7/16"
+    RevWSetBlankHint ws.Range("O5"), ws.Range("N5"), "OSB 7/16"
+
+    optNm = Split("opt_Skid,opt_StrProf,opt_StrOrient,opt_Deck,opt_WallFrame,opt_LidCleat,opt_ForkEntry", ",")
+    r = 64
+    For Each nm In optNm
+        ws.Range("AF" & r & ":AH" & r).UnMerge
+        optItems = Split(OptionList(CStr(nm)), ",")
+        ApplyListDv ws.Range("AF" & r), OptionList(CStr(nm))
+        RevWSetBlankHint ws.Range("AG" & r), ws.Range("AF" & r), optItems(0)
+        r = r + 2
+    Next nm
+    ApplyOptionDropdowns ws
+
+    ws.Hyperlinks.Add Anchor:=ws.Range("J1").MergeArea.Cells(1, 1), Address:="", SubAddress:="'" & ws.Name & "'!AD62", _
+        TextToDisplay:="More options (skids, stringers, deck, fork entry) >"
+    ws.Range("A2").Value = "Job header ->"
+    ws.Range("A2").Font.Size = 8
+    ws.Range("A2").Font.Color = RGB(100, 116, 139)
+
+    If Not cut Is Nothing Then
+        cut.Range("J1").Formula = "=""Panel Cut List " & ChrW(8212) & " ""&AppRev&"" (sheets)"""
+    End If
+
+    ws.Range("P8").ClearContents
+    UpdateStatusLine ws
+    wb.Worksheets("Designer Calculator").Activate
+    win.ScrollRow = 1
+    win.ScrollColumn = 1
+    If Application.UserControl Then ws.Range("A1").Select
+    On Error GoTo 0
 End Sub

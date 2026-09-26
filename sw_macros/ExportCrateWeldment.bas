@@ -240,6 +240,7 @@ End Function
 '   2. the folder above this macro (sw_macros\..) when it holds Exports\sw_placement.csv
 '   3. crate_root.txt next to the macro or in ..\Exports (written by Excel on each export)
 '   4. the folder above this macro when it has an Exports folder
+'   5. %LOCALAPPDATA%\CrateDesigner\crate_root.txt (per-user pointer from Excel export)
 Function DesignerRoot() As String
     Dim fso As Object
     Dim envRoot As String, macroPath As String, macroDir As String
@@ -290,6 +291,11 @@ Function DesignerRoot() As String
             DesignerRoot = parentDir
             Exit Function
         End If
+    End If
+
+    If ReadRootFile(fso, Environ$("LOCALAPPDATA") & "\CrateDesigner\crate_root.txt", line) Then
+        DesignerRoot = line
+        Exit Function
     End If
 
     Say "Cannot find the crate designer folder." & vbCrLf & _
@@ -595,6 +601,39 @@ End Function
 ' (both sides of the width, and below the bottom). Excel's notch size is not changed.
 ' Success: errCode 0, exactly one body, volume drop in (NOTCH_VOL_TOL, tool volume + tol].
 ' Failure restores the uncut copy and counts gNotchFail once for that notch.
+Sub ApplyNotchedCutKeys(ByVal notchFor As String)
+    Dim i As Long, k As Long, nOk As Long, tgt As Long
+    Dim notchW As Double, notchD As Double
+
+    tgt = 0
+    For i = 1 To gN
+        If Not gMem(i).isNotch And gMem(i).id = notchFor Then
+            tgt = i
+            Exit For
+        End If
+    Next i
+    If tgt = 0 Then Exit Sub
+
+    nOk = 0
+    notchW = 0: notchD = 0
+    For k = 1 To gN
+        If gMem(k).isNotch And gMem(k).notchTarget = notchFor And gMem(k).notchOk Then
+            nOk = nOk + 1
+            If nOk = 1 Then
+                notchW = Abs(gMem(k).p(4) - gMem(k).p(1))
+                If notchW <= 0 Then notchW = gMem(k).lenIn
+                notchD = gMem(k).thickH
+            End If
+        End If
+    Next k
+    If nOk = 0 Then Exit Sub
+
+    With gMem(tgt)
+        .cutKey = NormKey(.prof) & "|" & NumTxt(.lenIn) & "|notched " & CStr(nOk) & "@" & NumTxt(notchW) & "x" & NumTxt(notchD)
+        .cutTxt = .prof & " x " & NumTxt(.lenIn) & " notched"
+    End With
+End Sub
+
 Sub ApplyNotchCuts(ByRef body As Object, ByVal notchFor As String)
     Dim saved As Object, tool As Object, cutBody As Object, res As Variant
     Dim q(0 To 5) As Double, k As Long, errCode As Long
@@ -633,6 +672,7 @@ Sub ApplyNotchCuts(ByRef body As Object, ByVal notchFor As String)
                                 okCut = True
                                 gMem(k).notchOk = True
                                 gNotchCuts = gNotchCuts + 1
+                                ApplyNotchedCutKeys notchFor
                             End If
                         End If
                     End If

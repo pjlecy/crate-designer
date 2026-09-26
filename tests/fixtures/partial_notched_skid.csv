@@ -1,0 +1,9 @@
+MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis,SpliceID
+SKI-1,Skid,4x4,1,2,0,1.75,2,43.875,1.75,43.875,Skid,3.5,3.5,Z,
+SKI-2,Skid,4x4,1,20,0,1.75,20,43.875,1.75,43.875,Skid,3.5,3.5,Z,
+SKI-3,Skid,4x4,1,40,0,1.75,40,43.875,1.75,43.875,Skid,3.5,3.5,Z,
+STR-1,Stringer,2x6,1,0,4,5,51.875,4,5,51.875,Stringer,5.5,1.5,Z,
+NCH-1,Notch,4x4,1,2,5,0.75,2,14,0.75,9,notch,3.5,1.5,Z,SKI-1
+NCH-2,Notch,4x4,1,2,30,0.75,2,39,0.75,9,notch,3.5,1.5,Z,SKI-1
+NCH-3,Notch,4x4,1,20,5,0.75,20,14,0.75,9,notch,3.5,1.5,Z,SKI-2
+NCH-4,Notch,4x4,1,20,30,0.75,20,39,0.75,9,notch,3.5,1.5,Z,SKI-2

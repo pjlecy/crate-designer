@@ -1,0 +1,411 @@
+Option Explicit
+
+' Job header (Designer AD1:AH7), print traveler, and job save/load (Jobs\<job>.json).
+
+Private Const JOB_FORMAT As String = "crate-designer-job"
+Private gLastBomLines As Long
+
+Private Function DesignerWs() As Worksheet
+    Set DesignerWs = ThisWorkbook.Worksheets("Designer Calculator")
+End Function
+
+Private Function NameText(ByVal nm As String) As String
+    On Error Resume Next
+    NameText = Trim$(CStr(ThisWorkbook.Names(nm).RefersToRange.text & ""))
+End Function
+
+' JSON key, Designer cell, kind ("s" text, "n" number, "d" date)
+Private Function JobFieldSpec() As Variant
+    JobFieldSpec = Array( _
+        Array("job_no", "AE2", "s"), Array("customer", "AE3", "s"), Array("product", "AE4", "s"), _
+        Array("date", "AE5", "d"), Array("designed_by", "AE6", "s"), Array("product_weight_lb", "AE7", "n"), _
+        Array("product_length_in", "K2", "n"), Array("product_width_in", "M2", "n"), _
+        Array("product_height_in", "K3", "n"), Array("air_gap_in", "M3", "n"), _
+        Array("wall_material", "N4", "s"), Array("lid_material", "N5", "s"), _
+        Array("kerf_in", "D3", "n"), Array("import_units", "G3", "s"), _
+        Array("allow_lay_down", "M10", "s"), _
+        Array("top_gap_in", "K11", "n"), Array("bottom_cushion_gap_in", "M11", "n"), _
+        Array("skid_build", "AH35", "s"), Array("diagonal_bracing", "AH47", "s"), Array("stackable_lid", "AH48", "s"))
+End Function
+
+Private Function PrintEsc(ByVal s As String) As String
+    PrintEsc = Replace(s, "&", "&&")
+End Function
+
+' Page headers on every traveler sheet carry the job header (also refreshed by Workbook_BeforePrint).
+Public Sub UpdatePrintHeaders()
+    Dim nm As Variant, ps As Object, lh As String, CH As String, rh As String, wt As String
+    lh = "&B" & PrintEsc("Job " & NameText("JobNo")) & "&B"
+    If Len(NameText("JobCustomer")) > 0 Then lh = lh & "  " & PrintEsc(NameText("JobCustomer"))
+    CH = PrintEsc(NameText("JobProduct"))
+    wt = NameText("JobWeight")
+    rh = PrintEsc(NameText("JobDate")) & IIf(Len(NameText("JobDesigner")) > 0, "  by " & PrintEsc(NameText("JobDesigner")), "") & _
+         IIf(Len(wt) > 0, "  |  " & PrintEsc(wt) & " lb", "")
+    ' No PrintCommunication batching: one failing property there discards the whole batch.
+    On Error Resume Next
+    For Each nm In Array("Designer Calculator", "Cut List", "Purchase Summary", "Layout")
+        Set ps = ThisWorkbook.Worksheets(CStr(nm)).PageSetup
+        If ps.LeftHeader <> lh Then ps.LeftHeader = lh
+        If ps.CenterHeader <> CH Then ps.CenterHeader = CH
+        If ps.RightHeader <> rh Then ps.RightHeader = rh
+        If ps.LeftFooter <> "&A" Then ps.LeftFooter = "&A"
+        If ps.RightFooter <> "Page &P of &N" Then ps.RightFooter = "Page &P of &N"
+    Next nm
+    On Error GoTo 0
+End Sub
+
+Private Sub FitWide(ByVal ws As Worksheet, ByVal area As String, ByVal titleRows As String, ByVal landscape As Boolean)
+    On Error Resume Next
+    With ws.PageSetup
+        .PrintArea = area
+        .PrintTitleRows = titleRows
+        .Orientation = IIf(landscape, 2, 1)
+        .Zoom = False
+        .FitToPagesWide = 1
+        .FitToPagesTall = False
+        .CenterHorizontally = True
+    End With
+    On Error GoTo 0
+End Sub
+
+' Bottom-right cell (row, column) covered by shapes whose name starts with prefix ("" = all shapes).
+Private Sub ShapesExtent(ByVal ws As Worksheet, ByVal prefix As String, ByRef lastRow As Long, ByRef lastCol As Long)
+    Dim shp As Shape
+    On Error Resume Next
+    For Each shp In ws.Shapes
+        If Len(prefix) = 0 Or left$(shp.Name, Len(prefix)) = prefix Then
+            If shp.BottomRightCell.row > lastRow Then lastRow = shp.BottomRightCell.row
+            If shp.BottomRightCell.Column > lastCol Then lastCol = shp.BottomRightCell.Column
+        End If
+    Next shp
+    On Error GoTo 0
+End Sub
+
+Public Function TravelerSheetNames() As String
+    TravelerSheetNames = "Designer Calculator|Cut List|Purchase Summary|Layout"
+End Function
+
+' Designer page = inputs, BOMs, job header block (AD:AH) and panel nest map / diagrams (AJ:AN).
+Public Sub SetupTravelerPrint()
+    Dim cl As Worksheet, lay As Worksheet, lastRow As Long, lastCol As Long
+    Set cl = ThisWorkbook.Worksheets("Cut List")
+    lastRow = Application.Max(6, cl.Cells(cl.Rows.Count, 1).End(xlUp).row, cl.Cells(cl.Rows.Count, 10).End(xlUp).row)
+    FitWide cl, "$A$1:$S$" & lastRow, "$1:$5", True
+    lastRow = 58: lastCol = 40
+    ShapesExtent DesignerWs(), "NestDiag", lastRow, lastCol
+    FitWide DesignerWs(), "$A$1:$AN$" & lastRow, "", True
+    FitWide ThisWorkbook.Worksheets("Purchase Summary"), "$A$1:$K$36", "$1:$2", False
+    Set lay = ThisWorkbook.Worksheets("Layout")
+    lastRow = 16: lastCol = 8
+    ShapesExtent lay, "", lastRow, lastCol
+    FitWide lay, "$A$1:" & lay.Cells(lastRow + 1, lastCol + 1).Address, "", True
+    UpdatePrintHeaders
+End Sub
+
+Public Sub PrintTraveler()
+    SetupTravelerPrint
+    On Error Resume Next
+    ThisWorkbook.Worksheets(Split(TravelerSheetNames(), "|")).PrintPreview
+    DesignerWs().Select
+    If Err.Number <> 0 Then MsgBox "Print preview failed: " & Err.Description, vbExclamation, "Print traveler"
+    On Error GoTo 0
+End Sub
+
+' ---------------------------------------------------------------- save / load
+
+Private Function JsonEsc(ByVal s As String) As String
+    s = Replace(s, "\", "\\")
+    s = Replace(s, """", "\""")
+    s = Replace(s, vbCr, "\r")
+    s = Replace(s, vbLf, "\n")
+    s = Replace(s, vbTab, "\t")
+    JsonEsc = s
+End Function
+
+Private Function JobsFolder() As String
+    Dim fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    JobsFolder = ThisWorkbook.path & "\Jobs"
+    If Not fso.FolderExists(JobsFolder) Then fso.CreateFolder JobsFolder
+End Function
+
+Private Function SafeFileName(ByVal s As String) As String
+    Dim bad As Variant, b As Variant
+    bad = Array("\", "/", ":", "*", "?", """", "<", ">", "|")
+    For Each b In bad
+        s = Replace(s, CStr(b), "_")
+    Next b
+    SafeFileName = Trim$(s)
+End Function
+
+Public Function JobToJson() As String
+    Dim ws As Worksheet, spec As Variant, f As Variant, v As Variant, out As String, sv As String
+    Set ws = DesignerWs()
+    spec = JobFieldSpec()
+    out = "{" & vbCrLf & "  ""format"": """ & JOB_FORMAT & """," & vbCrLf & "  ""version"": 3," & vbCrLf & _
+          "  ""saved"": """ & Format(Now, "yyyy-mm-dd hh:nn:ss") & """," & vbCrLf & "  ""fields"": {"
+    For Each f In spec
+        v = ws.Range(f(1)).Value
+        If IsEmpty(v) Or CStr(v & "") = "" Then
+            sv = "null"
+        ElseIf f(2) = "n" And IsNumeric(v) Then
+            sv = Trim$(Str$(CDbl(v)))
+        ElseIf f(2) = "d" And IsDate(v) Then
+            sv = """" & Format(CDate(v), "yyyy-mm-dd") & """"
+        Else
+            sv = """" & JsonEsc(CStr(v)) & """"
+        End If
+        out = out & vbCrLf & "    """ & f(0) & """: " & sv & ","
+    Next f
+    out = left$(out, Len(out) - 1) & vbCrLf & "  }," & vbCrLf & BomJson(ws) & "," & vbCrLf & ShopJson() & vbCrLf & "}" & vbCrLf
+    JobToJson = out
+End Function
+
+Private Function JsonVal(ByVal v As Variant, ByVal numeric As Boolean) As String
+    If IsEmpty(v) Or CStr(v & "") = "" Then
+        JsonVal = "null"
+    ElseIf numeric And IsNumeric(v) And VarType(v) <> vbString Then
+        JsonVal = Trim$(Str$(CDbl(v)))
+    Else
+        JsonVal = """" & JsonEsc(CStr(v)) & """"
+    End If
+End Function
+
+' BOM as shown (generated, hand-edited or imported): L<row>_* lumber B:F, P<row>_* panels O:T.
+Private Function BomLumberKeys() As Variant
+    BomLumberKeys = Array(Array("desc", 2, False), Array("profile", 3, False), Array("cut_in", 4, True), _
+                          Array("qty", 5, True), Array("notes", 6, False))
+End Function
+
+Private Function BomPanelKeys() As Variant
+    BomPanelKeys = Array(Array("desc", 15, False), Array("material", 16, False), Array("w_in", 17, True), _
+                         Array("h_in", 18, True), Array("qty", 19, True), Array("notes", 20, False))
+End Function
+
+Private Function BomJson(ByVal ws As Worksheet) As String
+    Dim r As Long, k As Variant, out As String, src As String
+    src = GetNameText("BomSource")
+    If Len(src) = 0 Then src = "unknown"
+    out = "  ""bom"": {" & vbCrLf & "    ""bom_source"": """ & JsonEsc(src) & """"
+    For r = 13 To 42
+        If Application.CountA(ws.Range(ws.Cells(r, 2), ws.Cells(r, 6))) > 0 Then
+            For Each k In BomLumberKeys()
+                out = out & "," & vbCrLf & "    ""L" & r & "_" & k(0) & """: " & JsonVal(ws.Cells(r, k(1)).Value, k(2))
+            Next k
+        End If
+        If Application.CountA(ws.Range(ws.Cells(r, 15), ws.Cells(r, 20))) > 0 Then
+            For Each k In BomPanelKeys()
+                out = out & "," & vbCrLf & "    ""P" & r & "_" & k(0) & """: " & JsonVal(ws.Cells(r, k(1)).Value, k(2))
+            Next k
+        End If
+    Next r
+    BomJson = out & vbCrLf & "  }"
+End Function
+
+' Shop standards and house-style limits at save time, for the record only (they are shop-wide, so Load
+' does not restore them; skid build, diagonals and stackable lid are job fields above).
+Private Function ShopJson() As String
+    Dim nm As Variant, out As String, c As Range
+    out = "  ""shop_standards_at_save"": {"
+    For Each nm In Split(SHOP_NAMES & "," & HOUSE_NAMES, ",")
+        Set c = ShopCell(CStr(nm))
+        If Not c Is Nothing Then out = out & vbCrLf & "    ""shop_" & nm & """: " & JsonVal(c.Value, True) & ","
+    Next nm
+    If Right$(out, 1) = "," Then out = left$(out, Len(out) - 1)
+    ShopJson = out & vbCrLf & "  }"
+End Function
+
+' Puts back the saved BOM (returns the number of lumber + panel lines restored, -1 = file has no BOM).
+Private Function RestoreBom(ByVal ws As Worksheet, ByVal d As Object) As Long
+    Dim r As Long, k As Variant, n As Long, hit As Boolean
+    If Not d.Exists("bom_source") Then RestoreBom = -1: Exit Function
+    ws.Range("B13:F42").ClearContents
+    ws.Range("O13:T42").ClearContents
+    For r = 13 To 42
+        hit = False
+        For Each k In BomLumberKeys()
+            If d.Exists("L" & r & "_" & k(0)) Then
+                If Not IsEmpty(d("L" & r & "_" & k(0))) Then ws.Cells(r, k(1)).Value = d("L" & r & "_" & k(0)): hit = True
+            End If
+        Next k
+        If hit Then n = n + 1
+        hit = False
+        For Each k In BomPanelKeys()
+            If d.Exists("P" & r & "_" & k(0)) Then
+                If Not IsEmpty(d("P" & r & "_" & k(0))) Then ws.Cells(r, k(1)).Value = d("P" & r & "_" & k(0)): hit = True
+            End If
+        Next k
+        If hit Then n = n + 1
+    Next r
+    SetBomSource CStr(d("bom_source"))
+    RestoreBom = n
+End Function
+
+Public Sub SaveJobToFile(ByVal path As String)
+    Dim st As Object
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 2
+    st.Charset = "utf-8"
+    st.Open
+    st.WriteText JobToJson()
+    st.SaveToFile path, 2
+    st.Close
+End Sub
+
+Private Function ReadUtf8(ByVal path As String) As String
+    Dim st As Object
+    Set st = CreateObject("ADODB.Stream")
+    st.Type = 2
+    st.Charset = "utf-8"
+    st.Open
+    st.LoadFromFile path
+    ReadUtf8 = st.ReadText
+    st.Close
+End Function
+
+Public Sub SaveJob()
+    Dim nm As String, path As String, fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    nm = SafeFileName(NameText("JobNo"))
+    If Len(nm) = 0 Then nm = "job_" & Format(Now, "yyyymmdd_hhnnss")
+    path = JobsFolder() & "\" & nm & ".json"
+    If fso.FileExists(path) Then
+        If MsgBox("Overwrite " & path & "?", vbOKCancel + vbQuestion, "Save job") <> vbOK Then Exit Sub
+    End If
+    SaveJobToFile path
+    MsgBox "Saved job inputs and header to" & vbCrLf & path, vbInformation, "Save job"
+End Sub
+
+' Minimal JSON reader: collects "key": value pairs (strings, numbers, null) at any depth.
+Private Function ParseJsonPairs(ByVal txt As String) As Object
+    Dim d As Object, i As Long, n As Long, CH As String, tok As String, isStr As Boolean
+    Dim lastKey As String, haveKey As Boolean, expectVal As Boolean
+    Set d = CreateObject("Scripting.Dictionary")
+    n = Len(txt): i = 1
+    Do While i <= n
+        CH = Mid$(txt, i, 1)
+        If CH = """" Then
+            tok = "": i = i + 1
+            Do While i <= n
+                CH = Mid$(txt, i, 1)
+                If CH = "\" And i < n Then
+                    i = i + 1
+                    Select Case Mid$(txt, i, 1)
+                        Case "n": tok = tok & vbLf
+                        Case "r": tok = tok & vbCr
+                        Case "t": tok = tok & vbTab
+                        Case Else: tok = tok & Mid$(txt, i, 1)
+                    End Select
+                ElseIf CH = """" Then
+                    Exit Do
+                Else
+                    tok = tok & CH
+                End If
+                i = i + 1
+            Loop
+            isStr = True
+            GoTo GotToken
+        ElseIf CH = ":" Then
+            expectVal = haveKey
+        ElseIf CH = "," Or CH = "{" Or CH = "}" Then
+            haveKey = False: expectVal = False
+        ElseIf CH Like "[-0-9.a-z]" Then
+            tok = ""
+            Do While i <= n
+                CH = Mid$(txt, i, 1)
+                If Not (CH Like "[-+0-9.eEa-z]") Then Exit Do
+                tok = tok & CH
+                i = i + 1
+            Loop
+            i = i - 1
+            isStr = False
+            GoTo GotToken
+        End If
+        i = i + 1
+        GoTo NextCh
+GotToken:
+        If expectVal Then
+            If isStr Then
+                d(lastKey) = tok
+            ElseIf tok = "null" Then
+                d(lastKey) = Empty
+            Else
+                d(lastKey) = Val(tok)
+            End If
+            haveKey = False: expectVal = False
+        ElseIf isStr Then
+            lastKey = tok: haveKey = True
+        End If
+        i = i + 1
+NextCh:
+    Loop
+    Set ParseJsonPairs = d
+End Function
+
+' Returns the number of fields applied.
+Public Function LoadJobFromFile(ByVal path As String) As Long
+    Dim txt As String, d As Object, ws As Worksheet
+    Dim spec As Variant, f As Variant, v As Variant, n As Long, wasProt As Boolean, ev As Boolean
+    txt = ReadUtf8(path)
+    Set d = ParseJsonPairs(txt)
+    If CStr(d("format") & "") <> JOB_FORMAT Then Err.Raise vbObjectError + 513, , path & " is not a crate designer job file"
+    Set ws = DesignerWs()
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    ev = Application.EnableEvents
+    Application.EnableEvents = False
+    On Error GoTo Restore
+    spec = JobFieldSpec()
+    For Each f In spec
+        If d.Exists(f(0)) Then
+            v = d(f(0))
+            If IsEmpty(v) Then
+                ws.Range(f(1)).MergeArea.ClearContents
+            ElseIf f(2) = "d" And Len(CStr(v)) = 10 Then
+                ws.Range(f(1)).Value = DateSerial(Val(left$(v, 4)), Val(Mid$(v, 6, 2)), Val(Right$(v, 2)))
+            Else
+                ws.Range(f(1)).Value = v
+            End If
+            n = n + 1
+        End If
+    Next f
+    gLastBomLines = RestoreBom(ws, d)
+    Application.EnableEvents = ev
+    UpdatePalletModeUI ws
+    MarkGeometryStale ws
+    If gLastBomLines >= 0 Then
+        Application.Calculate
+        RefreshPanelNest
+        MarkExportStale "job loaded with its saved " & GetNameText("BomSource") & " BOM"
+    End If
+    If wasProt Then ProtectDesignerSheet ws
+    LoadJobFromFile = n
+    Exit Function
+Restore:
+    Dim errNo As Long, errDesc As String
+    errNo = Err.Number: errDesc = Err.Description
+    Application.EnableEvents = ev
+    If wasProt Then ProtectDesignerSheet ws
+    Err.Raise errNo, , errDesc
+End Function
+
+Public Sub LoadJob()
+    Dim p As Variant, n As Long
+    On Error Resume Next
+    ChDir JobsFolder()
+    On Error GoTo Fail
+    p = Application.GetOpenFilename("Crate job (*.json),*.json", , "Load job from Jobs\")
+    If p = False Then Exit Sub
+    n = LoadJobFromFile(CStr(p))
+    If gLastBomLines >= 0 Then
+        MsgBox "Loaded " & n & " fields and the saved BOM (" & gLastBomLines & " lines) from" & vbCrLf & CStr(p) & vbCrLf & vbCrLf & _
+               "Generate would replace this BOM with one rebuilt from the inputs.", vbInformation, "Load job"
+    Else
+        MsgBox "Loaded " & n & " fields from" & vbCrLf & CStr(p) & vbCrLf & vbCrLf & _
+               "Press Generate to rebuild the BOM from these inputs.", vbInformation, "Load job"
+    End If
+    Exit Sub
+Fail:
+    MsgBox "Load failed: " & Err.Description, vbExclamation, "Load job"
+End Sub
+

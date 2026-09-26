@@ -5,7 +5,10 @@ Option Explicit
 ' Z = up; origin = outside corner at the floor. Geometry comes from HouseStyle (same lists as the BOM).
 
 Public Const MAX_STOCK_LEN As Double = 144
-Private Const SW_MACRO_FALLBACK As String = "C:\swmacro"
+
+Private Function SW_MACRO_FALLBACK() As String
+    SW_MACRO_FALLBACK = Environ$("LOCALAPPDATA") & "\CrateDesigner"
+End Function
 
 ' --- actual lumber sizes (inches) ---
 Public Function ProfThick(ByVal key As String) As Double
@@ -113,6 +116,7 @@ Private Sub WriteRootPointers(ByVal fso As Object)
     Dim root As String, folder As String, ts As Object, basSrc As String, basDst As String
     root = ThisWorkbook.path
     If Len(root) = 0 Then Exit Sub
+    On Error GoTo PtrFail
     folder = root & "\Exports"
     If Not fso.FolderExists(folder) Then fso.CreateFolder folder
     Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
@@ -123,7 +127,7 @@ Private Sub WriteRootPointers(ByVal fso As Object)
     Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
     ts.WriteLine root
     ts.Close
-    folder = SW_MACRO_FALLBACK
+    folder = SW_MACRO_FALLBACK()
     If Not fso.FolderExists(folder) Then fso.CreateFolder folder
     Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
     ts.WriteLine root
@@ -131,6 +135,9 @@ Private Sub WriteRootPointers(ByVal fso As Object)
     basSrc = root & "\sw_macros\ExportCrateWeldment.bas"
     basDst = folder & "\ExportCrateWeldment.bas"
     If fso.FileExists(basSrc) Then fso.CopyFile basSrc, basDst, True
+    Exit Sub
+PtrFail:
+    UpdateStatusLine , "Export pointer write failed: " & Err.Description & " (" & folder & ")"
 End Sub
 
 Private Sub AddMember(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long, _

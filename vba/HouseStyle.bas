@@ -476,7 +476,7 @@ Private Sub PlanDeckFiller(ByRef g As CrateGeom)
     k = g.nDeck \ 2
     bigGap = g.l - g.nDeck * g.dF - (g.nDeck - 2) * g.gMin
     If bigGap - 2# * g.gMin < 0.25 - EPS Then
-        AddWarn g, "Deck gap " & NumTxt(g.deckGap) & " in is over g_max " & NumTxt(g.gMax) & " in, but a filler would be under 1/4 in wide - no filler board"
+        AddWarn g, "Deck gap " & NumTxt(g.deckGap) & " in is over the maximum deck gap " & NumTxt(g.gMax) & " in, but a filler would be under 1/4 in wide - no filler board"
         Exit Sub
     End If
     For i = 1 To g.nDeck
@@ -490,8 +490,8 @@ Private Sub PlanDeckFiller(ByRef g As CrateGeom)
     g.fillerW = Round(bigGap - 2# * g.gMin, 4)
     g.fillerX = g.deckX(k) + g.dF + g.gMin
     g.deckGap = g.gMin
-    AddNote g, "Deck gap would be " & NumTxt((g.l - g.nDeck * g.dF) / (g.nDeck - 1)) & " in (over g_max " & NumTxt(g.gMax) & _
-        "): gaps set to g_min " & NumTxt(g.gMin) & " with one " & g.deckProf & " ripped to " & NumTxt(g.fillerW) & " in at mid-length"
+    AddNote g, "Deck gap would be " & NumTxt((g.l - g.nDeck * g.dF) / (g.nDeck - 1)) & " in (over the maximum deck gap " & NumTxt(g.gMax) & _
+        "): gaps set to the minimum deck gap " & NumTxt(g.gMin) & " with one " & g.deckProf & " ripped to " & NumTxt(g.fillerW) & " in at mid-length"
 End Sub
 
 ' Solid plywood deck over l x deck length, fewest pieces from the stock sheet: a seam along X lands on a
@@ -513,7 +513,7 @@ Private Sub PlanDeckPly(ByRef g As CrateGeom)
     If Not ok1 And Not ok2 Then
         g.deckOver = True: g.deckPieces = 1
         AddWarn g, "Plywood deck " & NumTxt(g.l) & " x " & NumTxt(g.deckLen) & ": no layout of the " & NumTxt(ss) & " x " & NumTxt(sl) & " " & _
-            g.deckMat & " sheet puts its seams along X on a stringer centre line - seam unsupported: lower S_str_max or use deck boards (deck flagged OVER STOCK SIZE)"
+            g.deckMat & " sheet puts its seams along X on a stringer centre line - seam unsupported: lower the max stringer spacing or use deck boards (deck flagged OVER STOCK SIZE)"
         Exit Sub
     End If
     If ok1 And ok2 Then useFirst = (n1 * (m1 + 1) <= n2 * (m2 + 1)) Else useFirst = ok1
@@ -568,23 +568,23 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
     If g.fourWay Then g.forkText = g.forkText & "; end openings 2 @ " & NumTxt(g.notchW) & " " & ChrW(215) & " " & Num1(g.openD)
     If g.forkGapSet Then
         If g.forkGap < g.forkGapMin - EPS Then
-            AddFail g, "skids crowd fork entry: " & g.nSkid & " skids at P_skid_max " & NumTxt(g.pSkid) & " in leave " & _
-                NumTxt(g.forkGap) & " in fork gaps, below fork_gap_min " & NumTxt(g.forkGapMin) & " in (" & _
-                ShopCellAddr("ForkGapMin") & ") - no skid is dropped: raise P_skid_max, choose another skid, or engineer it"
+            AddFail g, "skids crowd fork entry: " & g.nSkid & " skids at max skid spacing " & NumTxt(g.pSkid) & " in leave " & _
+                NumTxt(g.forkGap) & " in fork gaps, below the least gap between skids " & NumTxt(g.forkGapMin) & " in (" & _
+                ShopCellAddr("ForkGapMin") & ") - no skid is dropped: raise max skid spacing, choose another skid, or engineer it"
         End If
     Else
-        AddNote g, "Fork gaps " & NumTxt(g.forkGap) & " in not checked: fork_gap_min (" & ShopCellAddr("ForkGapMin") & ") is blank"
+        AddNote g, "Fork gaps " & NumTxt(g.forkGap) & " in not checked: least gap between skids (" & ShopCellAddr("ForkGapMin") & ") is blank"
     End If
     If g.nSkid > 3 Then AddNote g, g.nSkid - 1 & " fork gaps of " & NumTxt(g.forkGap) & _
         " in: for a balanced lift about the centre use a symmetric pair (gap k and gap " & g.nSkid & "-k)"
     If g.forkHSet Then
         If g.hSkid < g.forkHMin - EPS Then AddWarn g, "Fork-entry height " & NumTxt(g.hSkid) & " in (" & g.skidBuild & _
-            " skid) is below fork_h_min " & NumTxt(g.forkHMin) & " in: forks may not enter - choose a taller skid (" & ShopCellAddr("opt_Skid") & ")"
+            " skid) is below the minimum fork-entry height " & NumTxt(g.forkHMin) & " in: forks may not enter - choose a taller skid (" & ShopCellAddr("opt_Skid") & ")"
         If g.fourWay And g.openD < g.forkHMin - EPS Then AddWarn g, "4-way end-entry openings are " & NumTxt(g.openD) & " in high (" & _
-            IIf(g.skidSolid, "NotchDepth", "one " & g.skidProf & " ply") & "), below fork_h_min " & NumTxt(g.forkHMin) & _
+            IIf(g.skidSolid, "NotchDepth", "one " & g.skidProf & " ply") & "), below the minimum fork-entry height " & NumTxt(g.forkHMin) & _
             " in: forks may not enter from the ends"
     Else
-        AddNote g, "Fork-entry height " & NumTxt(g.hSkid) & " in (" & g.skidBuild & ") not checked: fork_h_min (" & ShopCellAddr("ForkHMin") & ") is blank"
+        AddNote g, "Fork-entry height " & NumTxt(g.hSkid) & " in (" & g.skidBuild & ") not checked: minimum fork-entry height (" & ShopCellAddr("ForkHMin") & ") is blank"
     End If
     If g.fourWay Then
         eb = g.openC(1) - g.notchW / 2#
@@ -615,38 +615,38 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
         AddNote g, "Product weight (" & ShopCellAddr("JobWeight") & ") is blank: tier A (reference) construction, weight not checked"
     ElseIf Not hasA Then
         g.tier = "A (not checked)"
-        AddWarn g, "Product weight " & NumTxt(g.weight) & " lb is entered but the tier limit W_A (" & ShopCellAddr("TierWA") & _
+        AddWarn g, "Product weight " & NumTxt(g.weight) & " lb is entered but the tier A max weight (" & ShopCellAddr("TierWA") & _
             ") is blank: tier A (reference) construction assumed, not checked - enter the tier limits"
     ElseIf g.weight <= wA + EPS Then
         g.tier = "A"
     Else
-        AddWarn g, "Product weight " & NumTxt(g.weight) & " lb is over W_A " & NumTxt(wA) & " lb (tier A, the reference construction)"
+        AddWarn g, "Product weight " & NumTxt(g.weight) & " lb is over tier A max weight " & NumTxt(wA) & " lb (tier A, the reference construction)"
         If hasC And g.weight > wC + EPS Then
             g.tier = "over C"
-            AddFail g, "product weight " & NumTxt(g.weight) & " lb is over W_C " & NumTxt(wC) & " lb: exceeds house style, engineer it"
+            AddFail g, "product weight " & NumTxt(g.weight) & " lb is over tier C max weight " & NumTxt(wC) & " lb: exceeds house style, engineer it"
         ElseIf hasB And g.weight <= wB + EPS Then
             g.tier = "B"
             If Not (g.hSkid >= TIER_B_SKID - EPS Or (g.skidSolid And g.sF >= TIER_B_SKID - EPS)) Then AddWarn g, _
                 "Tier B needs a skid at least " & NumTxt(TIER_B_SKID) & " in high or a solid skid at least " & NumTxt(TIER_B_SKID) & _
                 " in wide (2x6 stacked flat x3, 4x4, 4x6, 6x6): change Skid (" & ShopCellAddr("opt_Skid") & ")"
             If Not hasTB Then
-                AddWarn g, "Tier B sheathing thickness t_B (" & ShopCellAddr("TierTB") & ") is blank - sheathing not checked"
+                AddWarn g, "Tier B sheathing thickness (" & ShopCellAddr("TierTB") & ") is blank - sheathing not checked"
             ElseIf (g.hasWalls And g.ts < tB - EPS) Or (g.hasLid And g.tl < tB - EPS) Then
-                AddWarn g, "Tier B needs sheathing at least t_B " & NumTxt(tB) & " in: choose a thicker wall / lid material (N4 / N5)"
+                AddWarn g, "Tier B needs sheathing at least " & NumTxt(tB) & " in thick: choose a thicker wall / lid material (N4 / N5)"
             End If
-            AddNote g, "Tier B: confirm a tighter S_str_max (" & ShopCellAddr("SStrMax") & ")"
+            AddNote g, "Tier B: confirm a tighter max stringer spacing (" & ShopCellAddr("SStrMax") & ")"
         ElseIf hasC Then
             g.tier = "C"
             If g.skidProf <> "4x6" And g.skidProf <> "6x6" Then AddWarn g, "Tier C needs a 4x6 or 6x6 skid: change Skid (" & ShopCellAddr("opt_Skid") & ")"
             If Not g.strOnEdge Then AddWarn g, "Tier C needs stringers on edge: set Stringer orientation (" & ShopCellAddr("opt_StrOrient") & ") to on edge"
             If Not hasTC Then
-                AddWarn g, "Tier C sheathing thickness t_C (" & ShopCellAddr("TierTC") & ") is blank - sheathing not checked"
+                AddWarn g, "Tier C sheathing thickness (" & ShopCellAddr("TierTC") & ") is blank - sheathing not checked"
             ElseIf (g.hasWalls And g.ts < tC - EPS) Or (g.hasLid And g.tl < tC - EPS) Then
-                AddWarn g, "Tier C needs sheathing at least t_C " & NumTxt(tC) & " in: choose a thicker wall / lid material (N4 / N5)"
+                AddWarn g, "Tier C needs sheathing at least " & NumTxt(tC) & " in thick: choose a thicker wall / lid material (N4 / N5)"
             End If
         Else
             g.tier = "over A"
-            AddWarn g, "Tier limits W_B / W_C (" & ShopCellAddr("TierWB") & " / " & ShopCellAddr("TierWC") & _
+            AddWarn g, "Tier B / tier C max weights (" & ShopCellAddr("TierWB") & " / " & ShopCellAddr("TierWC") & _
                 ") are blank: no heavier construction selected - enter the tier limits"
         End If
     End If
@@ -729,7 +729,7 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         If Not ok Then
             g.sideOver = True
             AddWarn g, "Side wall panel " & NumTxt(g.Hside) & " x " & NumTxt(g.ODL) & " is larger than the " & NumTxt(g.wallSS) & " x " & _
-                NumTxt(g.wallSL) & " " & g.wallMat & " sheet and no seam layout lands on the frame: lower S_vert_max / H_rail_max (panel flagged OVER STOCK SIZE)"
+                NumTxt(g.wallSL) & " " & g.wallMat & " sheet and no seam layout lands on the frame: lower max vertical stud spacing / max horizontal rail spacing (panel flagged OVER STOCK SIZE)"
         End If
         For k = 1 To gSideNU - 1
             For i = 2 To g.nVS - 1
@@ -749,7 +749,7 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         If Not ok Then
             g.endOver = True
             AddWarn g, "End wall panel " & NumTxt(g.w) & " x " & NumTxt(g.Hend) & " is larger than the " & NumTxt(g.wallSS) & " x " & _
-                NumTxt(g.wallSL) & " " & g.wallMat & " sheet and no seam layout lands on the frame: lower S_vert_max / H_rail_max (panel flagged OVER STOCK SIZE)"
+                NumTxt(g.wallSL) & " " & g.wallMat & " sheet and no seam layout lands on the frame: lower max vertical stud spacing / max horizontal rail spacing (panel flagged OVER STOCK SIZE)"
         End If
         For k = 1 To gEndNU - 1
             For i = 2 To g.nVE - 1
@@ -767,7 +767,7 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
             Next j
         Next k
         If Len(zs) > 0 Then AddWarn g, "Side and end wall horizontal panel seams line up at the corners (z " & zs & _
-            " in, closer than " & NumTxt(g.mF) & " in): rules say they must not - adjust H_rail_max"
+            " in, closer than " & NumTxt(g.mF) & " in): rules say they must not - adjust max horizontal rail spacing"
     End If
     If g.hasLid Then
         If Not SheetSize(g.lidMat, g.lidSL, g.lidSS) Then AddNote g, "No active " & g.lidMat & _
@@ -779,7 +779,7 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         If Not ok Then
             g.lidOver = True
             AddWarn g, "Lid panel " & NumTxt(g.ODL) & " x " & NumTxt(g.ODW) & " is larger than the " & NumTxt(g.lidSS) & " x " & _
-                NumTxt(g.lidSL) & " " & g.lidMat & " sheet and no seam layout lands on the cleats: lower S_lid_max / S_lid_short_max (panel flagged OVER STOCK SIZE)"
+                NumTxt(g.lidSL) & " " & g.lidMat & " sheet and no seam layout lands on the cleats: lower max lid cleat spacing (panel flagged OVER STOCK SIZE)"
         End If
         For k = 1 To gLidNU - 1
             For i = 2 To g.nLX - 1

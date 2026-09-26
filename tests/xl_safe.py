@@ -23,7 +23,8 @@ import win32com.client as win32
 
 ROOT = Path(__file__).resolve().parent.parent
 PROTECTED = {"lumber_efficiency_designer_calculator_revr.xlsm", "lumber_efficiency_designer_calculator_revs.xlsm",
-             "lumber_efficiency_designer_calculator_revt.xlsm"}
+             "lumber_efficiency_designer_calculator_revt.xlsm", "lumber_efficiency_designer_calculator_revu.xlsm",
+             "lumber_efficiency_designer_calculator_revv.xlsm"}
 SEC_KEYS = [rf"Software\Microsoft\Office\{v}\Excel\Security" for v in ("16.0", "15.0")]
 _MISSING = object()
 
@@ -186,25 +187,26 @@ def excel_pid(xl) -> int:
 
 def run_macro(xl, name: str, *args, timeout: float = 180):
     """xl.Run with a watchdog: a modal VBA dialog (compile error, MsgBox) would
-    otherwise block forever, so Excel is killed after ``timeout`` seconds."""
-    import subprocess
+    otherwise block forever; if it exceeds ``timeout`` seconds, raise TimeoutError
+    when the call eventually returns (Excel is not killed)."""
     import threading
-    pid = excel_pid(xl)
     done = threading.Event()
-    fired = []
+    timed_out = []
 
     def dog():
         if not done.wait(timeout):
-            fired.append(True)
-            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+            timed_out.append(True)
 
     t = threading.Thread(target=dog, daemon=True)
     t.start()
     try:
-        return xl.Run(name, *args)
+        result = xl.Run(name, *args)
     except Exception as e:
-        if fired:
-            raise TimeoutError(f"macro {name} hung >{timeout}s (modal dialog?); Excel killed") from e
-        raise
-    finally:
         done.set()
+        if timed_out:
+            raise TimeoutError(f"macro {name} hung >{timeout}s (modal dialog?)") from e
+        raise
+    done.set()
+    if timed_out:
+        raise TimeoutError(f"macro {name} hung >{timeout}s (modal dialog?)")
+    return result

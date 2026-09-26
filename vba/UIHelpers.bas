@@ -1,5 +1,162 @@
 Option Explicit
 
+Private Function StatusLineCell(Optional ByVal ws As Worksheet) As Range
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    Set StatusLineCell = ws.Range("J9:M9")
+End Function
+
+' Clears generated BOM rows, totals, panel cut list, and optionally marks the layout stale.
+Public Sub ClearGeneratedResults(ByVal ws As Worksheet, Optional ByVal reason As String = "")
+    Dim cutWs As Worksheet, lay As Worksheet
+    On Error Resume Next
+    ws.Range("B13:F42").ClearContents
+    ws.Range(ws.Cells(13, 15), ws.Cells(42, 20)).ClearContents
+    ws.Range("C6,E6,G6,I6,O6,P6,T6,X6,C7").ClearContents
+    Set cutWs = ThisWorkbook.Worksheets("Cut List")
+    If Not cutWs Is Nothing Then ClearPanelCutList cutWs
+    If Len(reason) > 0 Then
+        Set lay = ThisWorkbook.Worksheets("Layout")
+        If Not lay Is Nothing Then
+            lay.Range("B3").Value = "STALE - " & reason & " - press Generate"
+            lay.Range("B3").Font.Color = RGB(185, 28, 28)
+        End If
+    End If
+    On Error GoTo 0
+End Sub
+
+' Merged StatusLine: errors (red), unchecked notes (amber), Geometry OK (green) last.
+Public Sub UpdateStatusLine(Optional ByVal ws As Worksheet, Optional ByVal overrideMsg As String = "")
+    Dim c As Range, t10 As String, parts As String, unchecked As String
+    Dim errPart As String, okPart As String, wasProt As Boolean
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    Set c = StatusLineCell(ws)
+    wasProt = ws.ProtectContents
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    ' stay on Resume Next: an error below must not skip the re-protect at the end
+
+    t10 = CStr(ws.Range("T10").Value & "")
+    If Len(overrideMsg) > 0 Then
+        errPart = overrideMsg
+    Else
+        If Left$(t10, 12) = "INPUT ERROR:" Or Left$(t10, 12) = "DESIGN FAIL:" Or _
+           Left$(t10, 15) = "GENERATE FAILED" Then
+            errPart = t10
+        ElseIf Left$(t10, 8) = "WARNING:" Then
+            errPart = t10
+        End If
+        If Len(ExportStaleReason()) > 0 Then
+            errPart = errPart & IIf(Len(errPart) > 0, " | ", "") & "Export STALE - " & ExportStaleReason()
+        End If
+        If Left$(CStr(ws.Range("P10").Value & ""), 5) = "STALE" Then
+            errPart = errPart & IIf(Len(errPart) > 0, " | ", "") & CStr(ws.Range("P10").Value & "")
+        End If
+    End If
+
+    unchecked = UncheckedInputNotes()
+    If Left$(t10, 12) = "Geometry OK" Or (InStr(1, t10, "Geometry OK", vbTextCompare) > 0 And Len(errPart) = 0) Then
+        okPart = "Geometry OK"
+        If InStr(1, t10, "Geometry OK - ", vbTextCompare) > 0 Then
+            okPart = Mid$(t10, InStr(1, t10, "Geometry OK", vbTextCompare))
+        End If
+    End If
+
+    parts = ""
+    If Len(errPart) > 0 Then parts = errPart
+    If Len(unchecked) > 0 Then
+        parts = parts & IIf(Len(parts) > 0, "  -  ", "") & unchecked
+    End If
+    If Len(okPart) > 0 Then
+        parts = parts & IIf(Len(parts) > 0, "  -  ", "") & okPart
+    End If
+    If Len(parts) = 0 Then parts = "Ready - enter size and press Generate"
+
+    c.Value = parts
+    c.WrapText = True
+    If Len(errPart) > 0 Then
+        c.Font.Color = RGB(185, 28, 28)
+        c.Interior.Color = RGB(254, 226, 226)
+    ElseIf Len(unchecked) > 0 And Len(okPart) = 0 Then
+        c.Font.Color = RGB(146, 64, 14)
+        c.Interior.Color = RGB(254, 243, 199)
+    ElseIf Len(unchecked) > 0 Then
+        c.Font.Color = RGB(146, 64, 14)
+        c.Interior.Color = RGB(254, 249, 231)
+    ElseIf Len(okPart) > 0 Then
+        c.Font.Color = RGB(22, 101, 52)
+        c.Interior.Color = RGB(220, 252, 231)
+    Else
+        c.Font.Color = RGB(51, 65, 85)
+        c.Interior.Color = RGB(241, 245, 249)
+    End If
+    c.Font.Bold = True
+    c.Font.Size = 9
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
+Private Function UncheckedInputNotes() As String
+    Dim notes As String, c As Range
+    Set c = ShopCell("ForkGapMin")
+    If Not c Is Nothing Then
+        If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+            notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork gap (set Least gap between skids, " & c.Address(False, False) & ")"
+        End If
+    End If
+    Set c = ShopCell("ForkHMin")
+    If Not c Is Nothing Then
+        If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+            notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork-entry height (" & c.Address(False, False) & ")"
+        End If
+    End If
+    Set c = ShopCell("JobWeight")
+    If Not c Is Nothing Then
+        If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+            notes = notes & IIf(Len(notes) > 0, " | ", "") & "weight (" & c.Address(False, False) & ")"
+        End If
+    End If
+    If Len(notes) > 0 Then UncheckedInputNotes = "NOT CHECKED: " & notes
+End Function
+
+' Write the status line; show MsgBox only when interactive and Excel is under user control.
+Public Sub ShowStatusMsg(ByVal msg As String, Optional ByVal interactive As Boolean = True)
+    UpdateStatusLine , msg
+    If interactive And Application.UserControl And Application.Visible Then
+        MsgBox msg, vbExclamation, "Crate Designer"
+    End If
+End Sub
+
+' "" when the workbook folder is usable; otherwise a short reason string.
+Public Function DesignerFolderOk() As String
+    Dim root As String, fso As Object
+    root = ThisWorkbook.path
+    If Len(root) = 0 Then
+        DesignerFolderOk = "Save the workbook to a normal local folder before Generate or Export."
+        Exit Function
+    End If
+    If Left$(LCase$(root), 4) = "http" Then
+        DesignerFolderOk = "This workbook is opened from a web/OneDrive URL. Save or extract the whole crate designer folder to a local drive, then open the workbook from there."
+        Exit Function
+    End If
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If Not fso.FolderExists(root & "\sw_macros") Then
+        DesignerFolderOk = "The sw_macros folder is missing next to this workbook (" & root & "). Copy or extract the whole crate designer folder, not just the .xlsm file."
+        Exit Function
+    End If
+    DesignerFolderOk = ""
+End Function
+
+' "" when Excel supports LET; otherwise a warning string.
+Public Function CheckExcelVersion() As String
+    Dim v As Variant
+    On Error Resume Next
+    v = Application.Evaluate("=LET(x,1,x)")
+    If Err.Number <> 0 Or Val(CStr(v & "")) <> 1 Then
+        CheckExcelVersion = "This Excel is too old for this workbook (needs Microsoft 365 or Excel 2021+). Results will show #NAME?."
+    End If
+    On Error GoTo 0
+End Function
+
 Public Sub ApplyBomProfileDropdowns(Optional ByVal ws As Worksheet)
     Dim rng As Range
     Dim ok As Boolean
@@ -47,10 +204,11 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     Dim n As Long
     Dim root As String, csvPath As String, macroPath As String, exePath As String
     Dim fso As Object
-    Dim i As Long
+    Dim i As Long, elapsed As Long, totalWait As Long, t0 As Double, ans As VbMsgBoxResult
     Dim statusCell As Range
     Dim runErr As Long
     Dim summary As String, failDetail As String, statusLine As String
+    Dim folderMsg As String
 
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     Set statusCell = ws.Range("P8")
@@ -58,6 +216,17 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     On Error Resume Next
     ws.Unprotect Password:=""
     On Error GoTo 0
+
+    folderMsg = DesignerFolderOk()
+    If Len(folderMsg) > 0 Then
+        ShowStatusMsg folderMsg, Not silent
+        GoTo Finish
+    End If
+    root = ThisWorkbook.path
+    If Left$(LCase$(root), 4) = "http" Then
+        ShowStatusMsg "Export cannot run from a web/OneDrive URL path. Save the whole folder locally first.", Not silent
+        GoTo Finish
+    End If
 
     n = SWExportMemberCount()
     If n <= 0 Then
@@ -79,7 +248,6 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     ExportPlacementCsvNow
 
     Set fso = CreateObject("Scripting.FileSystemObject")
-    root = ThisWorkbook.path
     csvPath = root & "\Exports\sw_placement.csv"
     macroPath = root & "\sw_macros\ExportCrateWeldment.swp"
     If Not fso.FileExists(csvPath) Then
@@ -113,28 +281,65 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
         On Error Resume Next
         CreateObject("WScript.Shell").Run """" & exePath & """", 1, False
         On Error GoTo 0
-        For i = 1 To 240
-            Application.Wait Now + TimeSerial(0, 0, 1)
-            If i Mod 5 = 0 Then Application.StatusBar = "Starting SolidWorks... " & i & " s"
-            On Error Resume Next
-            Set swApp = GetObject(, "SldWorks.Application")
-            On Error GoTo 0
-            If Not swApp Is Nothing Then Exit For
-        Next i
+        totalWait = 0
+        Do
+            t0 = Timer
+            elapsed = 0
+            Do While Timer - t0 < 90
+                DoEvents
+                If Int(Timer - t0) > elapsed Then
+                    elapsed = Int(Timer - t0)
+                    Application.StatusBar = "Starting SolidWorks... " & (totalWait + elapsed) & " s"
+                End If
+                On Error Resume Next
+                Set swApp = GetObject(, "SldWorks.Application")
+                On Error GoTo 0
+                If Not swApp Is Nothing Then Exit Do
+            Loop
+            totalWait = totalWait + 90
+            If Not swApp Is Nothing Then Exit Do
+            If silent Then
+                If totalWait >= 180 Then Exit Do
+            Else
+                ans = MsgBox("SolidWorks is still starting." & vbCrLf & vbCrLf & _
+                    "Retry = wait 90 s more." & vbCrLf & "Cancel = stop; the CSV is saved - press Export again when SolidWorks is open.", _
+                    vbRetryCancel + vbExclamation, "Export to SolidWorks")
+                If ans = vbCancel Then Exit Do
+            End If
+        Loop
         If Not swApp Is Nothing Then
             On Error Resume Next
             swApp.Visible = True
             swApp.UserControl = True
-            For i = 1 To 180
-                If CBool(swApp.StartupProcessCompleted) Then Exit For
-                Application.Wait Now + TimeSerial(0, 0, 1)
-            Next i
+            totalWait = 0
+            Do
+                t0 = Timer
+                elapsed = 0
+                Do While Timer - t0 < 90
+                    DoEvents
+                    If CBool(swApp.StartupProcessCompleted) Then Exit Do
+                    If Int(Timer - t0) > elapsed Then
+                        elapsed = Int(Timer - t0)
+                        Application.StatusBar = "SolidWorks loading... " & (totalWait + elapsed) & " s"
+                    End If
+                Loop
+                totalWait = totalWait + 90
+                If CBool(swApp.StartupProcessCompleted) Then Exit Do
+                If silent Then
+                    If totalWait >= 180 Then Exit Do
+                Else
+                    ans = MsgBox("SolidWorks is still loading." & vbCrLf & vbCrLf & _
+                        "Retry = wait 90 s more." & vbCrLf & "Cancel = stop; press Export again when SolidWorks is ready.", _
+                        vbRetryCancel + vbExclamation, "Export to SolidWorks")
+                    If ans = vbCancel Then Exit Do
+                End If
+            Loop
             On Error GoTo 0
         End If
     End If
 
     If swApp Is Nothing Then
-        failDetail = "SolidWorks did not open within 4 minutes (3DEXPERIENCE sign-in or a dialog may be waiting)." & vbCrLf & "Finish opening SolidWorks, then press Export to SolidWorks again."
+        failDetail = "SolidWorks did not open within " & IIf(silent, "3 minutes", "the wait time") & " (3DEXPERIENCE sign-in or a dialog may be waiting)." & vbCrLf & "Finish opening SolidWorks, then press Export to SolidWorks again."
         GoTo SwFail
     End If
 
@@ -224,12 +429,14 @@ Private Function SwBuildStatusLine(ByVal summary As String) As String
 End Function
 
 Private Function SwFallbackSteps() As String
+    Dim fb As String
+    fb = Environ$("LOCALAPPDATA") & "\CrateDesigner"
     SwFallbackSteps = "Manual fallback in SolidWorks:" & vbCrLf & _
-        "1. Tools > Macro > New... > save as C:\swmacro\ExportCrateWeldment.swp" & vbCrLf & _
-        "2. In the VBA editor: File > Import File... > C:\swmacro\ExportCrateWeldment.bas > Open" & vbCrLf & _
+        "1. Tools > Macro > New... > save as " & fb & "\ExportCrateWeldment.swp" & vbCrLf & _
+        "2. In the VBA editor: File > Import File... > " & fb & "\ExportCrateWeldment.bas > Open" & vbCrLf & _
         "3. Delete the empty Module1, File > Save, close the editor" & vbCrLf & _
         "4. Tools > Macro > Run... > pick the .swp > main" & vbCrLf & vbCrLf & _
-        "Export copies the .bas to C:\swmacro\ and writes C:\swmacro\crate_root.txt on each export."
+        "Export copies the .bas to " & fb & " and writes crate_root.txt there and under Exports\ on each export."
 End Function
 
 Private Function FindSolidWorksLauncher() As String
@@ -273,21 +480,16 @@ Private Function FindSolidWorksExe() As String
             Exit Function
         End If
     End If
-    cands = Array( _
-        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe", _
-        "C:\Program Files\SolidWorks Corp\SolidWorks\SLDWORKS.exe", _
-        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2024\SLDWORKS.exe", _
-        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2023\SLDWORKS.exe", _
-        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2022\SLDWORKS.exe", _
-        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2021\SLDWORKS.exe", _
-        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2020\SLDWORKS.exe")
-    For i = LBound(cands) To UBound(cands)
-        p = CStr(cands(i))
-        If fso.FileExists(p) Then
-            FindSolidWorksExe = p
-            Exit Function
+    p = Dir("C:\Program Files\SOLIDWORKS Corp\*", vbDirectory)
+    Do While Len(p) > 0
+        If p <> "." And p <> ".." Then
+            If fso.FileExists("C:\Program Files\SOLIDWORKS Corp\" & p & "\SLDWORKS.exe") Then
+                FindSolidWorksExe = "C:\Program Files\SOLIDWORKS Corp\" & p & "\SLDWORKS.exe"
+                Exit Function
+            End If
         End If
-    Next i
+        p = Dir()
+    Loop
     FindSolidWorksExe = ""
 End Function
 
@@ -298,15 +500,22 @@ Public Sub ShowViewBoth()
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
-    ws.Range("A:L").EntireColumn.Hidden = False
-    ws.Range("N:AA").EntireColumn.Hidden = False
+    ws.Range("A:AA").EntireColumn.Hidden = False
     ws.Range("AJ:AN").EntireColumn.Hidden = False
+    EnsureRevWViewChrome ws
     ws.Range("B8").Value = "View: Both"
-    On Error Resume Next
     ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
+    UpdateStatusLine ws
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+End Sub
+
+Private Sub EnsureRevWViewChrome(ByVal ws As Worksheet)
+    ws.Range("J:N").EntireColumn.Hidden = False
+    ws.Rows("1:11").Hidden = False
+    ws.Range("J9:M9").EntireRow.Hidden = False
+    ws.Rows(10).Hidden = False
 End Sub
 
 Public Sub ShowViewLumber()
@@ -314,12 +523,13 @@ Public Sub ShowViewLumber()
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
-    ws.Range("A:L").EntireColumn.Hidden = False
-    ws.Range("N:AA").EntireColumn.Hidden = True
+    ws.Range("A:N").EntireColumn.Hidden = False
+    ws.Range("O:AA").EntireColumn.Hidden = True
     ws.Range("AJ:AN").EntireColumn.Hidden = True
+    EnsureRevWViewChrome ws
     ws.Range("B8").Value = "View: Lumber"
-    On Error Resume Next
     ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
+    UpdateStatusLine ws
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
@@ -330,12 +540,14 @@ Public Sub ShowViewPanels()
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
-    ws.Range("A:L").EntireColumn.Hidden = True
-    ws.Range("N:AA").EntireColumn.Hidden = False
+    ws.Range("A:I").EntireColumn.Hidden = True
+    ws.Range("J:N").EntireColumn.Hidden = False
+    ws.Range("O:AA").EntireColumn.Hidden = False
     ws.Range("AJ:AN").EntireColumn.Hidden = False
+    EnsureRevWViewChrome ws
     ws.Range("B8").Value = "View: Panels"
-    On Error Resume Next
     ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
+    UpdateStatusLine ws
     On Error GoTo 0
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
@@ -477,6 +689,7 @@ Public Sub MarkExportStale(ByVal reason As String)
     ws.Range("P8").Value = "Export STALE - " & reason & " (press Generate)"
     ws.Range("P8").Font.Color = RGB(185, 28, 28)
     If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    UpdateStatusLine ws
     On Error GoTo 0
 End Sub
 
@@ -495,6 +708,7 @@ Public Sub ClearExportStale()
     If Left$(CStr(ws.Range("P8").Value & ""), 12) = "Export STALE" Then ws.Range("P8").Value = ""
     ws.Range("P8").Font.Color = RGB(22, 101, 52)
     If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    UpdateStatusLine ws
     On Error GoTo 0
 End Sub
 
@@ -565,6 +779,7 @@ Public Sub MarkGeometryStale(Optional ByVal ws As Worksheet)
     ws.Range("P10").Value = "STALE - inputs changed, press Generate"
     ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
     If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    UpdateStatusLine ws
     On Error GoTo 0
 End Sub
 
@@ -682,23 +897,23 @@ End Function
 ' generator reports as a warning or note.
 Private Sub ValidateHouseInputs(ByRef msg As String)
     Dim c As Range, s As Variant, a As Double, b As Double
-    CheckHouse msg, "PSkidMax", "P_skid_max", 5.5, 240, True, False, "27.25"
-    CheckHouse msg, "SStrMax", "S_str_max", 5.5, 240, True, False, "12.8125"
-    CheckHouse msg, "SVertMax", "S_vert_max", 0, 240, False, False, "53"
-    CheckHouse msg, "HRailMax", "H_rail_max", 0, 240, False, False, "29"
-    CheckHouse msg, "SLidMax", "S_lid_max", 0, 240, False, False, "56.125"
-    CheckHouse msg, "SLidShortMax", "S_lid_short_max", 0, 240, False, False, "28"
-    CheckHouse msg, "DeckGapMin", "Deck g_min", 0, 5, True, False, "0.1"
+    CheckHouse msg, "PSkidMax", "Max skid spacing", 5.5, 240, True, False, "27.25"
+    CheckHouse msg, "SStrMax", "Max stringer spacing", 5.5, 240, True, False, "12.8125"
+    CheckHouse msg, "SVertMax", "Max vertical stud spacing", 0, 240, False, False, "53"
+    CheckHouse msg, "HRailMax", "Max horizontal rail spacing", 0, 240, False, False, "29"
+    CheckHouse msg, "SLidMax", "Max lid cleat spacing (long)", 0, 240, False, False, "56.125"
+    CheckHouse msg, "SLidShortMax", "Max lid cleat spacing (short)", 0, 240, False, False, "28"
+    CheckHouse msg, "DeckGapMin", "Minimum deck gap", 0, 5, True, False, "0.1"
     CheckHouse msg, "DeckFit", "Deck fit clearance", 0, 2, True, False, "0"
-    CheckHouse msg, "DeckGapMax", "Deck g_max", 0, 12, False, True
-    CheckHouse msg, "ForkHMin", "fork_h_min", 0, 24, False, True
-    CheckHouse msg, "ForkGapMin", "fork_gap_min", 0, 240, False, True
+    CheckHouse msg, "DeckGapMax", "Maximum deck gap", 0, 12, False, True
+    CheckHouse msg, "ForkHMin", "Minimum fork-entry height", 0, 24, False, True
+    CheckHouse msg, "ForkGapMin", "Least gap between skids", 0, 240, False, True
     CheckHouse msg, "LidJoistMaxSp", "Lid joist max spacing", 0, 240, False, True
-    CheckHouse msg, "TierWA", "Tier A max weight W_A", 0, 100000, False, True
-    CheckHouse msg, "TierWB", "Tier B max weight W_B", 0, 100000, False, True
-    CheckHouse msg, "TierWC", "Tier C max weight W_C", 0, 100000, False, True
-    CheckHouse msg, "TierTB", "Tier B sheathing t_B", 0, 3, False, True
-    CheckHouse msg, "TierTC", "Tier C sheathing t_C", 0, 3, False, True
+    CheckHouse msg, "TierWA", "Tier A max weight", 0, 100000, False, True
+    CheckHouse msg, "TierWB", "Tier B max weight", 0, 100000, False, True
+    CheckHouse msg, "TierWC", "Tier C max weight", 0, 100000, False, True
+    CheckHouse msg, "TierTB", "Tier B sheathing thickness", 0, 3, False, True
+    CheckHouse msg, "TierTC", "Tier C sheathing thickness", 0, 3, False, True
     CheckHouse msg, "FastSpacing", "Fastener spacing", 0, 48, False, True
     CheckHouse msg, "NotchWidth", "4-way NotchWidth", 0, 48, False, False, "9"
     CheckHouse msg, "NotchDepth", "4-way NotchDepth", 0, 6, False, False, "1.5"
@@ -712,10 +927,10 @@ Private Sub ValidateHouseInputs(ByRef msg As String)
         End If
     Next s
     If CellPos("TierWA", a) And CellPos("TierWB", b) Then
-        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "W_B (" & ShopCell("TierWB").Address(False, False) & ") must not be below W_A"
+        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "Tier B max weight (" & ShopCell("TierWB").Address(False, False) & ") must not be below Tier A max weight"
     End If
     If CellPos("TierWB", a) And CellPos("TierWC", b) Then
-        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "W_C (" & ShopCell("TierWC").Address(False, False) & ") must not be below W_B"
+        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "Tier C max weight (" & ShopCell("TierWC").Address(False, False) & ") must not be below Tier B max weight"
     End If
 End Sub
 
@@ -776,11 +991,15 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
 
     inputErr = ValidateDesignerInputs(ws)
     If Len(inputErr) > 0 Then
+        ClearGeneratedResults ws, inputErr
         ws.Range("T10").Value = "INPUT ERROR: " & inputErr
         ws.Range("T10").Interior.Color = RGB(254, 226, 226)
         ws.Range("T10").Font.Color = RGB(153, 27, 27)
-        If Not silent Then MsgBox "Fix these inputs, then Generate again:" & vbCrLf & vbCrLf & _
-            Replace(inputErr, " | ", vbCrLf), vbExclamation, "Generate"
+        UpdateStatusLine ws, "GENERATE FAILED - " & inputErr & ". Old results cleared; fix the input and press Generate."
+        If Not silent And Application.UserControl And Application.Visible Then
+            MsgBox "Fix these inputs, then Generate again:" & vbCrLf & vbCrLf & _
+                Replace(inputErr, " | ", vbCrLf), vbExclamation, "Generate"
+        End If
         ProtectDesignerSheet ws
         Exit Sub
     End If
@@ -817,14 +1036,18 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
 
     ComputeHouseGeom g
     If Len(g.fail) > 0 Then
-        ws.Range("T10").Value = "DESIGN FAIL: " & g.fail & " - nothing generated, the BOM below is from the last good Generate"
+        ClearGeneratedResults ws, g.fail
+        ws.Range("T10").Value = "DESIGN FAIL: " & g.fail & " - nothing generated"
         ws.Range("T10").Interior.Color = RGB(254, 226, 226)
         ws.Range("T10").Font.Color = RGB(153, 27, 27)
-        ws.Range("P10").Value = "DESIGN FAIL - see T10 (BOM not replaced)"
+        ws.Range("P10").Value = "DESIGN FAIL - see status line"
         ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
         MarkExportStale "design failed"
-        If Not silent Then MsgBox "DESIGN FAIL - nothing was generated:" & vbCrLf & vbCrLf & _
-            Replace(g.fail, " | ", vbCrLf), vbCritical, "Generate"
+        UpdateStatusLine ws, "GENERATE FAILED - " & g.fail & ". Old results cleared; fix the input and press Generate."
+        If Not silent And Application.UserControl And Application.Visible Then
+            MsgBox "DESIGN FAIL - nothing was generated:" & vbCrLf & vbCrLf & _
+                Replace(g.fail, " | ", vbCrLf), vbCritical, "Generate"
+        End If
         ProtectDesignerSheet ws
         Exit Sub
     End If
@@ -914,6 +1137,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
         End If
     End If
     UpdatePalletModeUI ws
+    UpdateStatusLine ws
 End Sub
 
 Private Function NormNone(ByVal s As String) As String

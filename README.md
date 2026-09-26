@@ -1,4 +1,4 @@
-# Crate Designer Calculator (Rev U)
+# Crate Designer Calculator (Rev W)
 
 An Excel workbook that designs a shipping crate or pallet around a product and produces
 everything the shop needs to build it:
@@ -10,11 +10,10 @@ everything the shop needs to build it:
 - a **Layout** preview (top, front and side views);
 - `Exports\sw_placement.csv`, which a SolidWorks macro turns into a 3D part.
 
-Main file: `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` (**Rev U**, pack 7).
-`Lumber_Efficiency_Designer_Calculator_RevT.xlsm` (Rev T, the fixed house style from pack 5),
-`Lumber_Efficiency_Designer_Calculator_RevS.xlsm` (Rev S, the pre-house-style frame) and
-`Lumber_Efficiency_Designer_Calculator_RevR.xlsm` are earlier releases, kept unchanged for
-reference. Older revisions and scripts are in `_archive\`.
+Main file: `Lumber_Efficiency_Designer_Calculator_RevW.xlsm` (**Rev W**, layout and portability fixes from Rev V).
+`Lumber_Efficiency_Designer_Calculator_RevV.xlsm` remains in the repo root while Peter has it open; move it to
+`_archive\old_revs\` when closed. Rev R–Rev U are in `_archive\old_revs\` (byte-identical archives). See
+`FIRST_RUN_NEW_PC.md` for setup on another PC.
 
 ## Construction options (Rev U)
 

@@ -71,6 +71,33 @@ def run_axis(p: list[float]) -> str:
     return "D"
 
 
+def notch_span_in(m: dict) -> float:
+    """Notch opening width along the member (Y extent in placement CSV)."""
+    w = abs(m["p"][4] - m["p"][1])
+    return w if w > 0 else m["length"]
+
+
+def apply_notched_cut_keys(members: list[dict], assume_ok: bool = True) -> None:
+    """Match VBA ApplyNotchedCutKeys: split plain vs notched bodies in the cut list."""
+    by_id = {m["id"]: m for m in members if not m["is_notch"]}
+    tallies: dict[str, list[dict]] = {}
+    for m in members:
+        if m["is_notch"] and m["notch_target"] and (assume_ok or m.get("notch_ok")):
+            tallies.setdefault(m["notch_target"], []).append(m)
+    for tid, notches in tallies.items():
+        target = by_id.get(tid)
+        if not target:
+            continue
+        n = len(notches)
+        nw, nd = notch_span_in(notches[0]), notches[0]["thick"]
+        length = target["length"]
+        if length <= 0:
+            length = math.dist(target["p"][:3], target["p"][3:])
+        suffix = f"notched {n}@{num_txt(nw)}x{num_txt(nd)}"
+        target["cut_key"] = f"{norm_key(target['prof'])}|{num_txt(length)}|{suffix}"
+        target["cut_txt"] = f"{target['prof']} x {num_txt(length)} notched"
+
+
 def set_cut_info(m: dict) -> None:
     m["cut_key"] = ""
     m["cut_txt"] = ""
@@ -121,6 +148,7 @@ def load_members(path: Path) -> list[dict]:
         }
         set_cut_info(m)
         members.append(m)
+    apply_notched_cut_keys(members)
     return members
 
 

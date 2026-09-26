@@ -5,19 +5,19 @@ need a `.swp` file: **Export to SolidWorks** writes `Exports\sw_placement.csv` a
 `SWDirectBuild.BuildCrateFromCsv` in the workbook (generated from this `.bas` by
 `python tests\build\make_sw_excel_module.py`). The same VBA runs inside Excel and drives SolidWorks over COM.
 
-On each export Excel also copies `ExportCrateWeldment.bas` to `C:\swmacro\` and writes
-`C:\swmacro\crate_root.txt` pointing at the workbook folder (short path for manual fallback).
+On each export Excel also copies `ExportCrateWeldment.bas` to `%LOCALAPPDATA%\CrateDesigner\` and writes
+`crate_root.txt` there and under the workbook's `Exports\` folder (for manual `.swp` fallback).
 
-## 1. Normal use (Rev V)
+## 1. Normal use (Rev W)
 
 1. Press **Generate**, then **Export to SolidWorks**.
 2. Excel attaches to the running SolidWorks (or, if it is closed, opens it through the **SOLIDWORKS Design**
    desktop shortcut and waits for it, about a minute), builds the weldment part (about 20 s), and shows one
    summary (saved part path, body count, cut list, notch cuts). Switch to SolidWorks to inspect the part.
 
-This PC runs 3DEXPERIENCE SOLIDWORKS: it refuses to start from `SLDWORKS.exe` or `CreateObject`
-("must be launched from the 3DEXPERIENCE Platform or from the desktop shortcut"), so Excel only uses the
-shortcut. If a 3DEXPERIENCE sign-in appears, finish it and press Export to SolidWorks again.
+If SolidWorks is licensed through **3DEXPERIENCE**, Excel opens it with the **SOLIDWORKS Design** desktop
+shortcut (it refuses to start from `SLDWORKS.exe` or `CreateObject` on those installs). If a sign-in
+dialog appears, finish it and press Export to SolidWorks again.
 
 Developer note: array arguments to SolidWorks (`CreateBodyFromBox3`, `CreateTransform`) are passed as
 `CVar(...)` copies. A ByRef Double array sent cross-process from Excel corrupted SolidWorks' heap and
@@ -29,12 +29,12 @@ No macro import, no `RunMacro2`, no `.swp` required.
 
 Use this only when the direct build fails (message includes these steps and the CSV path).
 
-1. In SolidWorks: **Tools → Macro → New…**, save as `C:\swmacro\ExportCrateWeldment.swp` (the VBA editor opens).
-2. **File → Import File…** → type `C:\swmacro\ExportCrateWeldment.bas` in the File name box → **Open**.
+1. In SolidWorks: **Tools → Macro → New…**, save as `%LOCALAPPDATA%\CrateDesigner\ExportCrateWeldment.swp` (the VBA editor opens).
+2. **File → Import File…** → type `%LOCALAPPDATA%\CrateDesigner\ExportCrateWeldment.bas` in the File name box → **Open**.
 3. Delete the empty module SolidWorks created (`Module1`), **File → Save**, close the editor.
 4. **Tools → Macro → Run…** → pick the `.swp` → **main**.
 
-The macro reads the CSV through `crate_root.txt` (`C:\swmacro\crate_root.txt` after an Excel export).
+The macro reads the CSV through `crate_root.txt` (`%LOCALAPPDATA%\CrateDesigner\crate_root.txt` after an Excel export).
 
 To rebuild from the designer folder instead: import `sw_macros\ExportCrateWeldment.bas` and save as
 `sw_macros\ExportCrateWeldment.swp` (module name must be `ExportCrateWeldment`).
@@ -45,7 +45,7 @@ After editing `ExportCrateWeldment.bas`:
 
 ```bat
 python tests\build\make_sw_excel_module.py
-python tests\build\revv_build.py Lumber_Efficiency_Designer_Calculator_RevU.xlsm Lumber_Efficiency_Designer_Calculator_RevV_next.xlsm
+python tests\build\revw_build.py %TEMP%\revw\RevV_src.xlsm Lumber_Efficiency_Designer_Calculator_RevW.xlsm
 ```
 
 `tests\run_tests.bat` runs `make_sw_excel_module.py check` before the Excel harness.
