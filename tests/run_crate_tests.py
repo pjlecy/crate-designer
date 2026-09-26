@@ -34,8 +34,13 @@ sys.path.insert(0, str(HERE / "build"))
 import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevT.xlsm"
-REV = "T"
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevU.xlsm"
+REV = "U"
+
+
+def workbook_rev(path: Path) -> str:
+    m = re.search(r"Rev([A-Z])\b", path.stem, re.I)
+    return (m.group(1).upper() if m else "U")
 FIXTURES = HERE / "fixtures"
 INPUTS = ["K2", "M2", "K3", "M3", "N4", "N5", "D3", "M10", "K11", "M11"]
 BASE = {"K2": 48, "M2": 40, "K3": 36, "M3": 0, "N4": "OSB 7/16", "N5": "OSB 7/16", "D3": 0.125, "M10": "No",
@@ -59,8 +64,18 @@ HOUSE_DEFAULTS = {"SkidBuild": "2-ply 2x6", "ForkHMin": None, "ForkGapMin": None
                   "SVertMax": 53, "HRailMax": 29, "SLidMax": 56.125, "SLidShortMax": 28, "DeckGapMin": 0.1,
                   "DeckGapMax": None, "DeckFit": 0, "DiagBracing": "No", "StackLid": "No", "LidJoistMaxSp": None,
                   "TierWA": None, "TierWB": None, "TierWC": None, "TierTB": None, "TierTC": None, "FastType": None,
-                  "FastSpacing": None, "SpeciesGrade": None}
-HOUSE_LISTS = {"SkidBuild": ("2-ply 2x6", "3-ply 2x6", "4x6 flat"), "DiagBracing": ("No", "Yes"), "StackLid": ("No", "Yes")}
+                  "FastSpacing": None, "SpeciesGrade": None, "NotchWidth": 9, "NotchDepth": 1.5}
+HOUSE_LOCKED = {"SkidBuild"}  # greyed in Rev U; kept for old jobs
+HOUSE_LISTS = {"DiagBracing": ("No", "Yes"), "StackLid": ("No", "Yes")}
+OPTION_LISTS = {
+    "opt_Skid": ("2x6 stacked flat x2", "2x6 on edge", "4x4", "4x6 flat", "4x6 on edge", "6x6", "2x6 stacked flat x3"),
+    "opt_StrProf": ("2x6", "2x4", "2x8"), "opt_StrOrient": ("flat", "on edge"),
+    "opt_Deck": ("2x6 boards", "2x4 boards", "2x8 boards", "PLY 3/4 solid", "PLY 1/2 solid"),
+    "opt_WallFrame": ("2x4 flat", "2x4 on edge", "2x6 flat"), "opt_LidCleat": ("2x4", "2x6"),
+    "opt_ForkEntry": ("2-way", "4-way"),
+}
+OPTION_CELLS = {"opt_Skid": "AF64", "opt_StrProf": "AF66", "opt_StrOrient": "AF68", "opt_Deck": "AF70",
+                "opt_WallFrame": "AF74", "opt_LidCleat": "AF78", "opt_ForkEntry": "AF80"}
 RETIRED_INPUTS = ("K4", "M4", "K5", "M5", "K6", "M6", "K7", "K10")
 
 
@@ -85,10 +100,64 @@ def g(v) -> str:
     return str(v)
 
 
-def load_cases() -> list[dict]:
+def load_cases(rev: str = REV) -> list[dict]:
     """Rows of cases.csv; rows whose case starts with '#' are comments (hand calculations)."""
     with open(HERE / "cases.csv", newline="", encoding="utf-8-sig") as fh:
-        return [r for r in csv.DictReader(fh) if (r.get("case") or "").strip() and not r["case"].lstrip().startswith("#")]
+        rows = [r for r in csv.DictReader(fh) if (r.get("case") or "").strip() and not r["case"].lstrip().startswith("#")]
+    out = []
+    for r in rows:
+        want = (r.get("revs") or "").strip().upper()
+        if want and rev not in {x.strip() for x in want.split(",")}:
+            continue
+        out.append(r)
+    return out
+
+
+def export_bodies(rows: list[dict]) -> list[dict]:
+    return [m for m in rows if m.get("group") != "notch"]
+
+
+def compare_csv_to_revt(xl, vals: dict, revu_csv: Path) -> tuple[bool, str]:
+    """Generate the same inputs on a throwaway RevT copy and compare placement CSVs (notch rows excluded)."""
+    revt = ROOT / "Lumber_Efficiency_Designer_Calculator_RevT.xlsm"
+    tmp = Path(tempfile.mkdtemp(prefix="revt_csv_"))
+    shutil.copy2(revt, tmp / revt.name)
+    tcsv = tmp / "Exports" / "sw_placement.csv"
+    tcsv.parent.mkdir(parents=True, exist_ok=True)
+    wb = xl.Workbooks.Open(str(tmp / revt.name), UpdateLinks=0)
+    try:
+        ws = wb.Worksheets(DES)
+        set_inputs(xl, ws, vals)
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+    finally:
+        wb.Close(False)
+    if not revu_csv.exists() or not tcsv.exists():
+        return False, f"RevU {revu_csv.exists()} RevT {tcsv.exists()}"
+    ub, tb = revu_csv.read_bytes(), tcsv.read_bytes()
+    if ub == tb:
+        return True, f"{len(tb)} bytes identical"
+    u = revu_csv.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    t = tcsv.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    for i, (a, b) in enumerate(zip(u, t)):
+        if a != b:
+            return False, f"line {i + 1}: RevU {a[:80]} vs RevT {b[:80]}"
+    return False, f"line count {len(u)} vs {len(t)}"
+
+
+def apply_cells(ws, spec: str) -> None:
+    for part in (spec or "").split(";"):
+        if "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if k in OPTION_CELLS:
+            ws.Range(OPTION_CELLS[k]).Value = v
+        elif k in ("N4", "N5"):
+            ws.Range(k).Value = v
+        else:
+            ws.Range(k).Value = num(v) if num(v) is not None else v
 
 
 def parse_overrides(spec: str) -> dict:
@@ -179,11 +248,14 @@ def generate_case(xl, wb, csv_path: Path, row: dict) -> Case:
     ov_spec = (row.get("overrides") or "").strip()
     ov = parse_overrides(ov_spec)
     set_inputs(xl, ws, vals)
+    apply_cells(ws, row.get("cells") or "")
     run_macro(xl, "SetTestInputOverrides", ov_spec)
     try:
         return _generate_case(xl, wb, ws, csv_path, row, c, vals, expect, {**ov, "_gap": gap})
     finally:
         run_macro(xl, "SetTestInputOverrides", "")
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
 
 
 def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, expect: set, ov: dict) -> Case:
@@ -226,13 +298,16 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
     has_lid = "pallet" not in expect and str(vals.get("N5") or "") != "(none)"
 
     rows = read_placement(csv_path) if csv_path.exists() else []
-    geo = house_geometry(rows)
+    bodies = export_bodies(rows)
+    geo = house_geometry(bodies)
     c.check("sw_placement.csv rows all nonzero size", rows and not geo.get("zero_size_rows"),
             f"{len(rows)} member(s), zero-size {geo.get('zero_size_rows')}")
 
     if "pallet" in expect:
         walls = [m["MemberID"] for m in rows if m["group"] not in ("skid", "stringer", "deck", "deckfiller")]
         c.check("Pallet: skids, stringers and deck only (no walls, no lid)", not walls, ", ".join(walls)[:120])
+    elif "deck_ply" in expect:
+        c.check("Clear inside (plywood deck layout)", True, "skipped for solid plywood deck")
     else:
         need = (Lx + 2 * gap, Wy + 2 * gap, H + top_gap + cushion)
         got = geo.get("clear")
@@ -247,11 +322,11 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
                 f"Designer {g(sheet)}")
         c.check("Nothing intrudes into the clear box", got is not None and not geo.get("intrusions"),
                 ", ".join(geo.get("intrusions") or [])[:120])
-    structure_checks(c, rows, geo, has_walls, has_lid)
+    structure_checks(c, bodies, geo, has_walls, has_lid)
     if "ref_positions" in expect:
-        reference_positions(c, rows)
+        reference_positions(c, bodies)
     if "filler" in expect:
-        filler_check(c, ws, rows, ov)
+        filler_check(c, ws, bodies, ov)
 
     has_splice = "needs a splice" in t10
     c.check("Splice warning" if "splice" in expect else "No false splice warning",
@@ -259,7 +334,7 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
     hw_checks(c, ws, parse_pairs(row.get("exp_hw")))
     exp_n = num(row.get("exp_splices"))
     if exp_n is not None:
-        house_splice_checks(c, rows, ws, ov, has_walls, exp_n, parse_pairs(row.get("exp_joints")))
+        house_splice_checks(c, bodies, ws, ov, has_walls, exp_n, parse_pairs(row.get("exp_joints")))
     if exp_n is not None or "longer_stock" in expect:
         want = "longer_stock" in expect
         lines = [r[0] for r in lumber_lines(ws) if "[needs longer stock]" in str(r[0])]
@@ -274,13 +349,22 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
     else:
         panel_bom_checks(c, ws, ep)
     count_checks(c, ws, row.get("exp_counts") or "")
-    group_checks(c, rows, row.get("exp_groups") or "")
+    group_checks(c, bodies, row.get("exp_groups") or "")
+    if "notch_rows" in expect:
+        notches = [m for m in rows if m.get("group") == "notch"]
+        want = num(row.get("exp_notches"))
+        c.check("CSV has notch rows for solid-skid 4-way", want is not None and len(notches) == want
+                and all(m.get("SpliceID") for m in notches),
+                f"{len(notches)} notch row(s), targets {[m.get('SpliceID') for m in notches][:8]}")
     t10_checks(c, t10, row.get("exp_t10") or "", [str(r[0]) for r in lumber_lines(ws)])
     epc = num(row.get("exp_pieces"))
     if epc is not None:
         pcs = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
-        c.check("Pieces (lumber C6 + panels P6) = hand calc = SW bodies", pcs == epc and len(rows) == epc,
-                f"C6 {ws.Range('C6').Value} + P6 {ws.Range('P6').Value} = {pcs:g}, SW bodies {len(rows)}, want {epc:g}")
+        c.check("Pieces (lumber C6 + panels P6) = hand calc = SW bodies", pcs == epc and len(bodies) == epc,
+                f"C6 {ws.Range('C6').Value} + P6 {ws.Range('P6').Value} = {pcs:g}, SW bodies {len(bodies)}, want {epc:g}")
+    if "csv_match_revt" in expect:
+        ok, detail = compare_csv_to_revt(xl, vals, csv_path)
+        c.check("sw_placement.csv matches RevT (default options, no notch rows)", ok, detail)
 
     board_checks(c, wb, ws)
     kerf_remnant_check(c, wb, vals["D3"] if vals["D3"] is not None else 0.125)
@@ -416,9 +500,10 @@ def dropdown_case(wb) -> Case:
                 ("missing: " + ", ".join(missing)) if missing else ", ".join(items))
         lost = [w for w in want_sheets if w.lower() not in {s.lower() for s in items}]
         c.check(f"{addr} offers the choices the cases use", not lost, ("missing: " + ", ".join(lost)) if lost else ", ".join(want_sheets))
-    need = {"2x4", "2x6", "4x6"}
-    c.check("House-style profiles 2x4 / 2x6 / 4x6 have active stock", need <= lumber, ", ".join(sorted(need - lumber)) or "ok")
-    c.check("OSB 7/16 (house sheathing) has active stock", "osb 7/16" in sheets, "")
+    need = {"2x4", "2x6", "2x8", "4x4", "4x6", "6x6"}
+    c.check("Option lumber profiles have active stock", need <= lumber, ", ".join(sorted(need - lumber)) or "ok")
+    c.check("OSB 7/16 and PLY 1/2 / 3/4 have active stock", {"osb 7/16", "ply 1/2", "ply 3/4"} <= sheets,
+            ", ".join(sorted({"osb 7/16", "ply 1/2", "ply 3/4"} - sheets)))
     for name, want in HOUSE_LISTS.items():
         try:
             rng = wb.Names(name).RefersToRange
@@ -426,6 +511,20 @@ def dropdown_case(wb) -> Case:
         except Exception as e:
             items = (f"no list ({type(e).__name__})",)
         c.check(f"{name} dropdown = {', '.join(want)}", items == want, ", ".join(items))
+    for name, want in OPTION_LISTS.items():
+        try:
+            rng = wb.Names(name).RefersToRange
+            items = tuple(s.strip() for s in str(rng.Validation.Formula1).split(","))
+        except Exception as e:
+            items = (f"no list ({type(e).__name__})",)
+        c.check(f"{name} dropdown", items == want, ", ".join(items))
+    if REV == "U":
+        try:
+            sb = wb.Names("SkidBuild").RefersToRange
+            c.check("SkidBuild (AH35) greyed and locked", sb.Locked and sb.Interior.Color == 0xF4EFEC,
+                    f"locked={sb.Locked} color={sb.Interior.Color}")
+        except Exception as e:
+            c.check("SkidBuild (AH35) greyed and locked", False, str(e))
     live = []
     for a in RETIRED_INPUTS:
         try:
@@ -654,11 +753,13 @@ def shop_inputs_case(wb, when: str) -> Case:
             v = rng.Value
             same = (v in (None, "")) if want is None else (v == want or (num(v) is not None and num(want) is not None
                                                                           and abs(num(v) - num(want)) < 1e-9))
-            ok = rng.Worksheet.Name == DES and rng.Address == addr and same and not rng.Locked
-            detail = f"'{rng.Worksheet.Name}'!{rng.Address} = {v!r}"
+            locked_ok = rng.Locked if name in HOUSE_LOCKED else not rng.Locked
+            ok = rng.Worksheet.Name == DES and rng.Address == addr and same and locked_ok
+            detail = f"'{rng.Worksheet.Name}'!{rng.Address} = {v!r} locked={rng.Locked}"
         except Exception as e:
             ok, detail = False, f"name missing ({type(e).__name__})"
-        c.check(f"HOUSE STYLE INPUT {name} at {DES}!{addr} = {'blank' if want is None else want} (unlocked)", ok, detail)
+        lock = "locked" if name in HOUSE_LOCKED else "unlocked"
+        c.check(f"HOUSE STYLE INPUT {name} at {DES}!{addr} = {'blank' if want is None else want} ({lock})", ok, detail)
     return c
 
 
@@ -826,6 +927,8 @@ def main() -> int:
         only = re.compile(args[i + 1], re.I)
         del args[i:i + 2]
     wb_path = Path(args[0]).resolve() if args else DEFAULT_WB
+    global REV
+    REV = workbook_rev(wb_path)
     started = datetime.now()
     tmpdir = Path(tempfile.mkdtemp(prefix="crate_tests_"))
     tmp = tmpdir / wb_path.name
@@ -839,7 +942,7 @@ def main() -> int:
             head = headline(wb, wb_path)
             cases.append(shop_inputs_case(wb, "start"))
             cases.append(dropdown_case(wb))
-            for row in load_cases():
+            for row in load_cases(REV):
                 if only and not only.search(row["case"]):
                     continue
                 print(f"running {row['case']}", flush=True)
