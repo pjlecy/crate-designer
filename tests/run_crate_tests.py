@@ -502,8 +502,10 @@ def dropdown_case(wb) -> Case:
         c.check(f"{addr} offers the choices the cases use", not lost, ("missing: " + ", ".join(lost)) if lost else ", ".join(want_sheets))
     need = {"2x4", "2x6", "2x8", "4x4", "4x6", "6x6"}
     c.check("Option lumber profiles have active stock", need <= lumber, ", ".join(sorted(need - lumber)) or "ok")
-    c.check("OSB 7/16 and PLY 1/2 / 3/4 have active stock", {"osb 7/16", "ply 1/2", "ply 3/4"} <= sheets,
-            ", ".join(sorted({"osb 7/16", "ply 1/2", "ply 3/4"} - sheets)))
+    c.check("Plywood 1/2 and Plywood 3/4 are active stock", {"plywood 1/2", "plywood 3/4", "osb 7/16"} <= sheets,
+            ", ".join(sorted({"plywood 1/2", "plywood 3/4", "osb 7/16"} - sheets)))
+    aliases = sorted(s for s in sheets if s in {"ply 1/2", "ply 3/4"})
+    c.check("PLY 1/2 and PLY 3/4 are not a second stock SKU", not aliases, ", ".join(aliases))
     for name, want in HOUSE_LISTS.items():
         try:
             rng = wb.Names(name).RefersToRange
@@ -547,6 +549,10 @@ def job_roundtrip_case(xl, wb, tmpdir: Path) -> Case:
         return _job_roundtrip(c, xl, wb, ws, tmpdir, job, vals)
     finally:
         set_inputs(xl, ws, {"AE7": None, "AH35": "2-ply 2x6", "AH47": "No", "AH48": "No"})
+        try:
+            run_macro(xl, "ShowSkidBuildSuperseded")
+        except Exception:
+            pass
 
 
 def _job_roundtrip(c: Case, xl, wb, ws, tmpdir: Path, job: dict, vals: dict) -> Case:
@@ -564,9 +570,19 @@ def _job_roundtrip(c: Case, xl, wb, ws, tmpdir: Path, job: dict, vals: dict) -> 
     ws.Unprotect("")
     got = {a: ws.Range(a).Value for a in list(job) + list(vals)}
     want = {**{k: v for k, v in vals.items()}, **job}
-    diff = [f"{a}: {got[a]!r} != {want[a]!r}" for a in want
-            if not (got[a] == want[a] or (num(got[a]) is not None and num(want[a]) is not None and abs(num(got[a]) - num(want[a])) < 1e-9)
-                    or (want[a] in (None, "") and got[a] in (None, "")))]
+    diff = []
+    for a in want:
+        gv, wv = got[a], want[a]
+        if a == "AH35":
+            shown = str(gv or "")
+            if "superseded" in shown.lower() and "opt_skid" in shown.lower():
+                continue
+            if gv == wv:
+                continue
+        if gv == wv or (num(gv) is not None and num(wv) is not None and abs(num(gv) - num(wv)) < 1e-9) \
+                or (wv in (None, "") and gv in (None, "")):
+            continue
+        diff.append(f"{a}: {gv!r} != {wv!r}")
     c.check("Loaded values match what was saved", not diff, f"{n} field(s) loaded" if not diff else "; ".join(diff)[:200])
     c.check("Job date restored", str(ws.Range("AE5").Text) == "2026-09-25", ws.Range("AE5").Text)
     c.check("Title shows the job", "T-1001" in str(ws.Range("A1").Text), ws.Range("A1").Text)
@@ -751,8 +767,12 @@ def shop_inputs_case(wb, when: str) -> Case:
         try:
             rng = wb.Names(name).RefersToRange
             v = rng.Value
-            same = (v in (None, "")) if want is None else (v == want or (num(v) is not None and num(want) is not None
-                                                                          and abs(num(v) - num(want)) < 1e-9))
+            if name == "SkidBuild":
+                shown = str(v or "")
+                same = v == want or ("superseded" in shown.lower() and "opt_skid" in shown.lower())
+            else:
+                same = (v in (None, "")) if want is None else (v == want or (num(v) is not None and num(want) is not None
+                                                                              and abs(num(v) - num(want)) < 1e-9))
             locked_ok = rng.Locked if name in HOUSE_LOCKED else not rng.Locked
             ok = rng.Worksheet.Name == DES and rng.Address == addr and same and locked_ok
             detail = f"'{rng.Worksheet.Name}'!{rng.Address} = {v!r} locked={rng.Locked}"
@@ -919,6 +939,241 @@ def write_report(cases: list[Case], wb_path: Path, started: datetime, partial: b
     return path
 
 
+def revv_fixes_case(xl, wb) -> Case:
+    """Upgrade the temporary copy only. A missing macro is a FAIL, not a silent skip."""
+    c = Case("RevV workbook fixes on this copy")
+    try:
+        run_macro(xl, "ApplyRevVWorkbookFixes")
+    except Exception as e:
+        c.check("ApplyRevVWorkbookFixes is in the workbook", False,
+                f"{type(e).__name__}: {e}"[:160] + " — rebuild with tests\\build\\revv_build.py or sync_vba.py push")
+        return c
+    wall = str(wb.Names("opt_WallSheath").RefersTo or "")
+    lid = str(wb.Names("opt_LidSheath").RefersTo or "")
+    c.check("opt_WallSheath refers to absolute $N$4", "$N$4" in wall.replace(" ", ""), wall)
+    c.check("opt_LidSheath refers to absolute $N$5", "$N$5" in lid.replace(" ", ""), lid)
+    return c
+
+
+def _set_sheath_names(wb, absolute: bool) -> None:
+    for nm, abs_addr, rel_addr in (
+        ("opt_WallSheath", "$N$4", "$N4"),
+        ("opt_LidSheath", "$N$5", "$N5"),
+    ):
+        addr = abs_addr if absolute else rel_addr
+        try:
+            wb.Names(nm).Delete()
+        except Exception:
+            pass
+        wb.Names.Add(Name=nm, RefersTo=f"='{DES}'!{addr}")
+
+
+def sheath_active_cell_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("Sheathing honoured when the active cell is not A1")
+    ws = wb.Worksheets(DES)
+    try:
+        _set_sheath_names(wb, False)
+        wall = str(wb.Names("opt_WallSheath").RefersTo or "").replace(" ", "")
+        c.check("opt_WallSheath was set row-relative", "$N$4" not in wall and wall.endswith("$N4"), wall)
+        xl.EnableEvents = False
+        ws.Activate()
+        ws.Range("K3").Select()
+        cut = wb.Worksheets("Cut List")
+        cut.Activate()
+        cut.Range("A8").Select()
+        set_inputs(xl, ws, {**BASE, "N4": "PLY 3/4", "N5": "OSB 7/16"})
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        odl, odw = num(ws.Range("Q10").Value), num(ws.Range("R10").Value)
+        c.check("PLY 3/4 walls give outside 52.5 x 44.5",
+                odl is not None and odw is not None and abs(odl - 52.5) <= 0.02 and abs(odw - 44.5) <= 0.02,
+                f"{odl} x {odw}")
+        mats = [str(r[1] or "") for r in panel_lines(ws) if str(r[0] or "").startswith("Side wall")]
+        c.check("side panels are Plywood 3/4", bool(mats) and all(m == "Plywood 3/4" for m in mats), ", ".join(mats))
+        t10 = str(ws.Range("T10").Value or "")
+        c.check("T10 names Designer Calculator!$N$4", "$N$4" in t10, t10[:220])
+    except Exception as e:
+        c.check("active-cell sheathing case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        try:
+            run_macro(xl, "EnsureAbsoluteSheathNames")
+        except Exception:
+            try:
+                run_macro(xl, "ApplyRevVWorkbookFixes")
+            except Exception:
+                pass
+        try:
+            ws.Activate()
+        except Exception:
+            pass
+        set_inputs(xl, ws, BASE)
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        try:
+            run_macro(xl, "SetTestInputOverrides", "")
+        except Exception:
+            pass
+    return c
+
+
+def tbd_exclusion_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("This job's total names TBD items")
+    ws = wb.Worksheets(DES)
+    try:
+        set_inputs(xl, ws, BASE)
+        for name, addr in OPTION_CELLS.items():
+            ws.Range(addr).Value = "6x6" if name == "opt_Skid" else ""
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        d7 = str(ws.Range("D7").Value or "")
+        c.check("T10 names the 6x6 exclusion", "this job's total excludes" in t10 and "6x6" in t10, t10[:240])
+        c.check("D7 repeats the exclusion beside the total", "this job's total excludes" in d7 and "6x6" in d7, d7[:240])
+    except Exception as e:
+        c.check("TBD note case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        try:
+            run_macro(xl, "SetTestInputOverrides", "")
+        except Exception:
+            pass
+    return c
+
+
+def ply_shared_sku_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("PLY deck and plywood walls share one priced SKU")
+    ws = wb.Worksheets(DES)
+    try:
+        set_inputs(xl, ws, {**BASE, "N4": "Plywood 3/4", "N5": "OSB 7/16"})
+        for name, addr in OPTION_CELLS.items():
+            ws.Range(addr).Value = "PLY 3/4 solid" if name == "opt_Deck" else ""
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        mats = [(str(r[0] or ""), str(r[1] or "")) for r in panel_lines(ws)]
+        side = [m for d, m in mats if d.startswith("Side wall")]
+        deck = [m for d, m in mats if d.startswith("Deck")]
+        c.check("side walls and the deck are both Plywood 3/4",
+                bool(side) and bool(deck) and all(m == "Plywood 3/4" for m in side + deck),
+                "; ".join(f"{d}={m}" for d, m in mats))
+        prefs = []
+        for r in range(13, 43):
+            desc = str(ws.Cells(r, 15).Value or "")
+            mat = str(ws.Cells(r, 16).Value or "")
+            if mat == "Plywood 3/4" and (desc.startswith("Side wall") or desc.startswith("Deck")):
+                prefs.append((desc, str(ws.Cells(r, 21).Value or "")))
+        pooled = [p for p in prefs if p[1] == "(pooled)"]
+        sized = [p for p in prefs if p[1] not in ("", "(pooled)")]
+        c.check("PLY deck and plywood walls share one nest",
+                bool(pooled) and bool(sized),
+                "; ".join(f"{d} pref {p}" for d, p in prefs) or "no plywood lines")
+        cl = wb.Worksheets("Cut List")
+        sheet_mats, cut_desc = [], []
+        for r in range(5, 80):
+            kind = str(cl.Cells(r, 10).Value or "")
+            if kind == "":
+                break
+            mat = str(cl.Cells(r, 12).Value or "")
+            if kind == "SHEET" and mat.lower() == "plywood 3/4":
+                sheet_mats.append(mat)
+            if kind == "CUT" and mat == "Plywood 3/4":
+                cut_desc.append(str(cl.Cells(r, 13).Value or ""))
+        c.check("cut list nests deck and side walls on Plywood 3/4",
+                bool(sheet_mats) and any(d.startswith("Side") for d in cut_desc) and any("Deck" in d for d in cut_desc),
+                f"sheets {sheet_mats}; cuts {cut_desc[:8]}")
+        ps = wb.Worksheets("Purchase Summary")
+        bought = []
+        for r in range(160, 210):
+            name = str(ps.Cells(r, 1).Value or "").strip()
+            qty = num(ps.Cells(r, 4).Value) or 0
+            if name and qty > 0:
+                bought.append((name, qty, ps.Cells(r, 7).Value))
+        ply_rows = [b for b in bought if b[0].replace(" ", "").lower() in ("ply3/4", "plywood3/4")]
+        priced = [b for b in ply_rows if b[0].lower() == "plywood 3/4" and num(b[2]) is not None and num(b[2]) > 0]
+        c.check("one priced Plywood 3/4 purchase line", len(priced) == 1 and len(ply_rows) == 1,
+                "; ".join(f"{n} qty {q:g} ext {e!r}" for n, q, e in ply_rows) or "none")
+        d7 = str(ws.Range("D7").Value or "")
+        c.check("Plywood 3/4 is not listed as TBD", "plywood 3/4" not in d7.lower(), d7[:200])
+    except Exception as e:
+        c.check("shared plywood SKU case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        try:
+            run_macro(xl, "SetTestInputOverrides", "")
+        except Exception:
+            pass
+    return c
+
+
+def bad_sheath_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("Unknown sheathing text falls back to OSB")
+    ws = wb.Worksheets(DES)
+    try:
+        for bad in ("OSB 7/61", "Plywood 7/16"):
+            set_inputs(xl, ws, {**BASE, "N4": bad})
+            for addr in OPTION_CELLS.values():
+                ws.Range(addr).Value = ""
+            run_macro(xl, "SetTestInputOverrides", "")
+            run_macro(xl, "GenerateCrate", True)
+            xl.Calculate()
+            t10 = str(ws.Range("T10").Value or "")
+            odl, odw = num(ws.Range("Q10").Value), num(ws.Range("R10").Value)
+            c.check(f"{bad} is named with $N$4", bad in t10 and "$N$4" in t10, t10[:220])
+            c.check(f"{bad} falls back to OSB plan 51.875 x 43.875",
+                    odl is not None and odw is not None and abs(odl - 51.875) <= 0.02 and abs(odw - 43.875) <= 0.02,
+                    f"{odl} x {odw}")
+    except Exception as e:
+        c.check("bad sheathing case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        try:
+            run_macro(xl, "SetTestInputOverrides", "")
+        except Exception:
+            pass
+    return c
+
+
+def legacy_skid_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("Legacy skid_build load")
+    ws = wb.Worksheets(DES)
+    try:
+        run_macro(xl, "LoadJobFromFile", str(FIXTURES / "legacy_skid_4x4.json"))
+        t10 = str(ws.Range("T10").Value or "")
+        af = ws.Range("AF64").Value
+        ah = str(ws.Range("AH35").Value or "")
+        c.check("unrecognised 4x4 is named", "4x4" in t10 and "not recognised" in t10.lower(), t10[:240])
+        c.check("Skid (AF64) left blank", af in (None, ""), repr(af))
+        c.check("AH35 says it is superseded by opt_Skid", "superseded" in ah.lower() and "opt_Skid" in ah, ah)
+        run_macro(xl, "LoadJobFromFile", str(FIXTURES / "legacy_skid_2ply.json"))
+        warn = str(run_macro(xl, "LastJobLoadWarn") or "")
+        mapped = ws.Range("AF64").Value
+        ah2 = str(ws.Range("AH35").Value or "")
+        c.check("2-ply 2x6 maps to 2x6 stacked flat x2", mapped == "2x6 stacked flat x2", repr(mapped))
+        c.check("a recognised legacy skid does not warn", warn == "", warn)
+        c.check("AH35 mirrors the mapped skid", "superseded" in ah2.lower() and "2x6 stacked flat x2" in ah2, ah2)
+    except Exception as e:
+        c.check("legacy job load ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        try:
+            run_macro(xl, "ShowSkidBuildSuperseded")
+        except Exception:
+            pass
+    return c
+
+
 def main() -> int:
     args = sys.argv[1:]
     only = None
@@ -940,6 +1195,7 @@ def main() -> int:
         try:
             xl.CalculateFull()
             head = headline(wb, wb_path)
+            cases.append(revv_fixes_case(xl, wb))
             cases.append(shop_inputs_case(wb, "start"))
             cases.append(dropdown_case(wb))
             for row in load_cases(REV):
@@ -953,7 +1209,9 @@ def main() -> int:
                     c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                     cases.append(c)
             for fn in (manual_overlength_case, cutlist_mixed_case, kerf_validation_case, print_setup_case, stale_case,
-                       job_roundtrip_case, job_edited_bom_case, import_clear_case, rev_case, vba_master_case):
+                       job_roundtrip_case, job_edited_bom_case, import_clear_case, sheath_active_cell_case,
+                       tbd_exclusion_case, ply_shared_sku_case, bad_sheath_case, legacy_skid_case,
+                       rev_case, vba_master_case):
                 if only and not only.search(fn.__name__):
                     continue
                 print(f"running {fn.__name__}", flush=True)

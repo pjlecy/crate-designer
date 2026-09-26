@@ -39,20 +39,30 @@ End Function
 
 ' Longest side of the largest active stock sheet for a material (0 if none).
 Public Function SheetLongSide(ByVal mat As String) As Double
-    Dim st As Worksheet, r As Long, a As Double, b As Double, best As Double
+    Dim st As Worksheet, best As Double
     On Error Resume Next
     Set st = ThisWorkbook.Worksheets("Stock Sheets")
     If st Is Nothing Then Exit Function
+    mat = CanonicalSheet(mat)
+    best = SheetLongSideScan(st, mat, True)
+    If best <= 0 Then best = SheetLongSideScan(st, mat, False)
+    SheetLongSide = best
+End Function
+
+Private Function SheetLongSideScan(ByVal st As Worksheet, ByVal mat As String, ByVal skipAlias As Boolean) As Double
+    Dim r As Long, a As Double, b As Double, best As Double
     For r = 5 To 54
-        If UCase$(Trim$(CStr(st.Cells(r, 1).Value & ""))) = UCase$(Trim$(mat)) And _
+        If UCase$(CanonicalSheet(CStr(st.Cells(r, 1).Value & ""))) = UCase$(Trim$(mat)) And _
            UCase$(Trim$(CStr(st.Cells(r, 4).Value & ""))) = "YES" Then
+            If skipAlias And IsPlyAlias(CStr(st.Cells(r, 1).Value & "")) Then GoTo NextSide
             a = Val(st.Cells(r, 2).Value & ""): b = Val(st.Cells(r, 3).Value & "")
             If a * b > 0 Then
                 If Application.WorksheetFunction.Max(a, b) > best Then best = Application.WorksheetFunction.Max(a, b)
             End If
         End If
+NextSide:
     Next r
-    SheetLongSide = best
+    SheetLongSideScan = best
 End Function
 
 ' Up to 4 decimals without a dangling decimal point (Format "0.##" leaves "24.").

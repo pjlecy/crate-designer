@@ -49,13 +49,10 @@ openings per skid, `NotchWidth` wide (default 9 in, AH58), centred at OD_W/4 and
   CSV adds `Notch` rows (see below) that the macro subtracts from that skid body.
 Forks still enter from the long faces. Designer shows the opening in `ForkOpening` (AD63).
 
-**Stock and purchase:** Stock Lumber adds `2x8`, `4x4`, `4x6`, `6x6`; Stock Sheets adds `PLY 1/2`
-and `PLY 3/4` at 48 × 96. Rows without a price show **TBD** on the Purchase Summary (never a silent
-0); the total line says how many TBD items are excluded.
+**Stock and purchase:** Stock Lumber adds `2x8`, `4x4`, `4x6`, `6x6`. Those sizes stay **TBD** until a unit cost is entered; no price is invented. Sheet goods use one SKU per physical board: `PLY 1/2` and `PLY 3/4` are aliases of the priced `Plywood 1/2` and `Plywood 3/4` rows, not extra stock lines. A job that actually buys a TBD SKU (quantity above zero) shows `this job's total excludes N TBD item(s): …` on Purchase Summary A6 and beside the Designer total (D7).
 
 **SW export notch rows:** `Group` = `Notch`, column P = target skid `MemberID`. Notch rows are not
-counted as bodies or cut-list items; the SolidWorks macro (Rev T.3) subtracts them from the named
-skid after all bodies are built. A CSV without notch rows is unchanged from Rev T.
+counted as bodies or cut-list items. The SolidWorks macro (Rev T.4) builds every notch target as a solid box and subtracts the notch before the feature is created. The tool is 0.01 in oversized on the open faces (both width faces, and below the bottom); the cut along the skid and the Excel notch quantities stay the same. A cut counts only when the boolean returns one body and the volume actually drops. A CSV without notch rows is unchanged from Rev T.
 
 ## House style (default = Rev T)
 
@@ -241,6 +238,23 @@ temporary copy and prints the BOM and SW rows. None of these tools delete files;
 stay in `%TEMP%`.
 
 The revision shown in every title comes from one workbook name, `AppRev` (`="Rev U"`).
+
+## Rebuild Rev V
+
+`python tests\build\revv_build.py` copies `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` to a **new** file `Lumber_Efficiency_Designer_Calculator_RevV.xlsm` and edits only that copy through `tests\xl_safe.py` (`edit_workbook`):
+
+- a timestamped backup is written first (under `_archive\backups`)
+- the workbook is saved only when every step succeeds; a failure closes it without saving
+- the script never writes the registry and never changes AccessVBOM (it only checks that AccessVBOM is already 1)
+- RevR, RevS and RevT filenames are refused as edit targets
+
+The build pushes `vba\`, runs `ApplyRevVWorkbookFixes` (absolute `$N$4` / `$N$5` sheathing names, one plywood spelling, PLY alias stock rows cleared, AH35 mirroring `opt_Skid`, job-specific TBD note), sets `AppRev` to `="Rev V"`, and generates the reference crate. `ApplyRevVWorkbookFixes` itself does not change `AppRev`, so a test run can upgrade a temporary copy of Rev U without renaming that revision.
+
+Then run `tests\run_tests.bat` on a PC with Excel. Checks that do not need Excel or SolidWorks:
+
+`python tests\test_revv_checks.py`
+
+SolidWorks: import `sw_macros\ExportCrateWeldment.bas` again (Rev T.4) using `sw_macros\SW_REBUILD_STEPS.md`. `%TEMP%\swcheck\sw_build_u.py` is not in this repo. `tests\sw_macro_port.py` is the pure-Python stand-in for the T.4 cut-list, notch-skip, volume and oversize rules.
 
 ## Tests
 

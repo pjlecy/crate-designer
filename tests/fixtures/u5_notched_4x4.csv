@@ -1,0 +1,22 @@
+MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis,SpliceID
+SKI-1,Skid,4x4,1,2,0,1.75,2,43.875,1.75,43.875,Skid,3.5,3.5,Z,
+SKI-2,Skid,4x4,1,20,0,1.75,20,43.875,1.75,43.875,Skid,3.5,3.5,Z,
+SKI-3,Skid,4x4,1,40,0,1.75,40,43.875,1.75,43.875,Skid,3.5,3.5,Z,
+STR-1,Stringer,2x6,1,0,4,5,51.875,4,5,51.875,Stringer,5.5,1.5,Z,
+DEC-1,Deck,2x6,1,10,0,6.75,10,40,6.75,40,Deck,5.5,1.5,Z,
+SR-1,SideRail,2x4,1,0,2,8,51.875,2,8,51.875,Side rail,3.5,1.5,Y,
+SV-1,SideVert,2x4,1,6,2,8,6,2,37,29,Side vert,3.5,1.5,Y,
+ER-1,EndRail,2x4,1,2,0,8,2,40,8,40,End rail,3.5,1.5,X,
+EV-1,EndVert,2x4,1,2,6,8,2,6,35.5,27.5,End vert,3.5,1.5,X,
+LX-1,LidCross,2x4,1,8,0,40,8,28,40,28,Lid cross,3.5,1.5,Z,
+LK-1,LidCleat,2x4,1,4,0,41,4,43.875,41,43.875,Lid cleat,3.5,1.5,Z,
+BM-1,Stringer,2x8,1,0,12,5,51.875,12,5,51.875,Stringer 2x8,7.25,1.5,Z,
+PAN-1,PanelSide,osb7/16,1,0,1.7,3,60,1.7,39,36,Side wall,36,0.4375,Y,
+PAN-2,PanelEnd,osb7/16,1,1.7,0,4.5,1.7,31.125,39,31.125,End wall,31.125,0.4375,X,
+PAN-3,PanelLid,osb7/16,1,0,0,39,60,35,39,35,Lid,35,0.4375,Z,
+NCH-1,Notch,4x4,1,2,5,0.75,2,14,0.75,9,notch,3.5,1.5,Z,SKI-1
+NCH-2,Notch,4x4,1,2,30,0.75,2,39,0.75,9,notch,3.5,1.5,Z,SKI-1
+NCH-3,Notch,4x4,1,20,5,0.75,20,14,0.75,9,notch,3.5,1.5,Z,SKI-2
+NCH-4,Notch,4x4,1,20,30,0.75,20,39,0.75,9,notch,3.5,1.5,Z,SKI-2
+NCH-5,Notch,4x4,1,40,5,0.75,40,14,0.75,9,notch,3.5,1.5,Z,SKI-3
+NCH-6,Notch,4x4,1,40,30,0.75,40,39,0.75,9,notch,3.5,1.5,Z,SKI-3

@@ -2,8 +2,8 @@
 - pushes every vba/ module,
 - greys superseded SkidBuild (AH35), adds NotchWidth/NotchDepth (AH58/59),
 - CONSTRUCTION OPTIONS block AD62:AH81 with named cells and DV lists,
-- opt_WallSheath / opt_LidSheath on N4/N5 (shown in the block as mirrors),
-- stock lumber/sheet rows, Purchase Summary TBD formulas,
+- opt_WallSheath / opt_LidSheath on N4/N5 as absolute names $N$4 / $N$5 (shown in the block as mirrors),
+- stock lumber rows (no second PLY sheet SKU), Purchase Summary TBD formulas,
 - AppRev = Rev U, reference crate Generate (44 pieces).
 Usage: python pack7_build.py <RevU.xlsm>"""
 from __future__ import annotations
@@ -90,10 +90,8 @@ STOCK_LUMBER = [
     ("6x6", 144, "Yes", "TBD", "price TBD - enter unit cost"),
     ("6x6", 192, "Yes", "TBD", "price TBD - enter unit cost"),
 ]
-STOCK_SHEETS = [
-    ("PLY 1/2", 48, 96, "Yes", "TBD", "price TBD - enter unit cost"),
-    ("PLY 3/4", 48, 96, "Yes", "TBD", "price TBD - enter unit cost"),
-]
+# Plywood stays on the priced "Plywood 1/2" / "Plywood 3/4" rows already on Stock Sheets.
+# "PLY 1/2" and "PLY 3/4" are aliases of those SKUs, not extra rows and not extra prices.
 
 
 def band(ws, addr: str, text: str) -> None:
@@ -182,13 +180,13 @@ def main() -> None:
         ws.Range(f"AD{note_row}").Font.Color = SLATE
 
         # N4/N5 names and sheathing DV
-        sheet_dv = "OSB 7/16,PLY 1/2,PLY 3/4,(none),Plywood 1/4,Plywood 3/8,Plywood 1/2,Plywood 5/8,Plywood 3/4,OSB 1/2"
-        for addr, nm in (("N4", "opt_WallSheath"), ("N5", "opt_LidSheath")):
+        sheet_dv = "OSB 7/16,Plywood 1/2,Plywood 3/4,(none),Plywood 1/4,Plywood 3/8,Plywood 5/8,OSB 1/2"
+        for addr, nm in (("$N$4", "opt_WallSheath"), ("$N$5", "opt_LidSheath")):
             try:
                 wb.Names(nm).Delete()
             except Exception:
                 pass
-            wb.Names.Add(nm, f"='{DES}'!${addr}")
+            wb.Names.Add(nm, f"='{DES}'!{addr}")
             add_dv(ws.Range(addr), sheet_dv)
             ws.Range(addr).Value = "OSB 7/16"
 
@@ -216,12 +214,12 @@ def main() -> None:
             val.Merge()
             val.ClearContents()
             if name == "_mirror_wall":
-                val.Formula = '=IF(TRIM(N4)="","OSB 7/16",N4)'
+                val.Formula = '=IF(TRIM($N$4)="","OSB 7/16",$N$4)'
                 grey(val)
                 ws.Range(f"AD{r + 1}:AH{r + 1}").Merge()
                 ws.Range(f"AD{r + 1}").Value = note
             elif name == "_mirror_lid":
-                val.Formula = '=IF(TRIM(N5)="","OSB 7/16",N5)'
+                val.Formula = '=IF(TRIM($N$5)="","OSB 7/16",$N$5)'
                 grey(val)
                 ws.Range(f"AD{r + 1}:AH{r + 1}").Merge()
                 ws.Range(f"AD{r + 1}").Value = note
@@ -257,17 +255,12 @@ def main() -> None:
             sl.Cells(r, 6).Value = None
             sl.Cells(r, 7).Value = None
             sl.Cells(r, 8).Value = None
-        # Stock Sheets rows 15-16
+        # Drop alias sheet rows (ClearContents, not Delete: purchase formulas are row-indexed).
         ss = wb.Worksheets("Stock Sheets")
-        for i, (mat, w, h, act, sup, notes) in enumerate(STOCK_SHEETS):
-            r = 15 + i
-            ss.Cells(r, 1).Value = mat
-            ss.Cells(r, 2).Value = w
-            ss.Cells(r, 3).Value = h
-            ss.Cells(r, 4).Value = act
-            ss.Cells(r, 5).Value = sup
-            ss.Cells(r, 6).Value = notes
-            ss.Cells(r, 7).Value = None
+        for r in range(5, 55):
+            alias = str(ss.Cells(r, 1).Value or "").replace(" ", "").lower()
+            if alias in ("ply1/2", "ply3/4"):
+                ss.Range(ss.Cells(r, 1), ss.Cells(r, 7)).ClearContents()
 
         # Purchase Summary TBD
         ps = wb.Worksheets("Purchase Summary")
@@ -293,6 +286,8 @@ def main() -> None:
         )
         ps.Range("G5").Formula = '=SUMIF($G$40:$G$139,"<>TBD",$G$40:$G$139)'
         ps.Range("G26").Formula = '=SUMIF($G$160:$G$209,"<>TBD",$G$160:$G$209)'
+
+        run_macro(xl, "ApplyRevVWorkbookFixes")
 
         # Reference crate inputs
         ws.Range("K2").Value = 56.125

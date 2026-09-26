@@ -55,7 +55,64 @@ Public Sub SetTestInputOverrides(ByVal spec As String)
     Next i
 End Sub
 
+' Wall / lid sheathing names must be absolute. A row-relative name ($N4) follows the active cell.
+Public Function SheathFixedAddr(ByVal nm As String) As String
+    Select Case LCase$(Trim$(nm))
+        Case "opt_wallsheath": SheathFixedAddr = "$N$4"
+        Case "opt_lidsheath": SheathFixedAddr = "$N$5"
+    End Select
+End Function
+
+Private Function HasAbsAddr(ByVal refers As String, ByVal addr As String) As Boolean
+    Dim u As String, p As Long, n As Long, ch As String
+    u = Replace(LCase$(refers), " ", "")
+    addr = LCase$(addr)
+    n = Len(addr)
+    p = InStr(u, addr)
+    Do While p > 0
+        If p + n - 1 >= Len(u) Then HasAbsAddr = True: Exit Function
+        ch = Mid$(u, p + n, 1)
+        If ch < "0" Or ch > "9" Then HasAbsAddr = True: Exit Function
+        p = InStr(p + 1, u, addr)
+    Loop
+End Function
+
+' True when the name's RefersTo contains the absolute address ($N$4, not $N4).
+Public Function SheathNameIsAbsolute(ByVal nm As String) As Boolean
+    Dim addr As String, refers As String
+    addr = SheathFixedAddr(nm)
+    If Len(addr) = 0 Then SheathNameIsAbsolute = True: Exit Function
+    On Error Resume Next
+    refers = CStr(ThisWorkbook.Names(nm).RefersTo & "")
+    On Error GoTo 0
+    SheathNameIsAbsolute = HasAbsAddr(refers, addr)
+End Function
+
+' Recreate opt_WallSheath / opt_LidSheath as absolute references to Designer!N4 / N5.
+Public Sub EnsureAbsoluteSheathNames()
+    Dim pair As Variant, nm As String, addr As String
+    For Each pair In Array(Array("opt_WallSheath", "$N$4"), Array("opt_LidSheath", "$N$5"))
+        nm = CStr(pair(0)): addr = CStr(pair(1))
+        On Error Resume Next
+        ThisWorkbook.Names(nm).Delete
+        Err.Clear
+        ThisWorkbook.Names.Add Name:=nm, RefersTo:="='Designer Calculator'!" & addr
+        On Error GoTo 0
+    Next pair
+End Sub
+
 Public Function ShopCell(ByVal nm As String) As Range
+    Dim addr As String
+    addr = SheathFixedAddr(nm)
+    ' A relative name resolves against the active cell (row 3 reads N6). Always read N4 / N5 directly.
+    If Len(addr) > 0 Then
+        If Not SheathNameIsAbsolute(nm) Then
+            On Error Resume Next
+            Set ShopCell = ThisWorkbook.Worksheets("Designer Calculator").Range(addr)
+            On Error GoTo 0
+            Exit Function
+        End If
+    End If
     On Error Resume Next
     Set ShopCell = ThisWorkbook.Names(nm).RefersToRange
     On Error GoTo 0
@@ -140,6 +197,7 @@ End Sub
 Public Sub OutPanel(ByVal desc As String, ByVal mat As String, ByVal w As Double, ByVal h As Double, ByVal qty As Long, ByVal note As String)
     Dim i As Long
     If qty <= 0 Then Exit Sub
+    mat = CanonicalSheet(mat)
     For i = 1 To gPanN
         If gPanDesc(i) = desc And gPanMat(i) = mat And Abs(gPanW(i) - w) < 0.00005 And Abs(gPanH(i) - h) < 0.00005 And gPanNote(i) = note Then
             gPanQty(i) = gPanQty(i) + qty
@@ -190,9 +248,11 @@ Private Function GussetMaterial(ByVal t As Double) As String
         nm = Trim$(CStr(st.Cells(r, 1).Value & ""))
         If Len(nm) > 0 And UCase$(Trim$(CStr(st.Cells(r, 4).Value & ""))) = "YES" Then
             If Abs(PanelThick(nm) - t) < 0.02 Then
-                If LCase$(Left$(nm, 7)) = "plywood" Then GussetMaterial = nm: Exit Function
-                If Len(alt) = 0 Then alt = nm
+                If IsPlyAlias(nm) Then GoTo NextGus
+                If LCase$(Left$(CanonicalSheet(nm), 7)) = "plywood" Then GussetMaterial = CanonicalSheet(nm): Exit Function
+                If Len(alt) = 0 Then alt = CanonicalSheet(nm)
             End If
+NextGus:
         End If
     Next r
     GussetMaterial = alt
