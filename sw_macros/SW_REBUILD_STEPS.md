@@ -1,7 +1,7 @@
-# Rebuilding the SolidWorks macro (Rev T.3)
+# Rebuilding the SolidWorks macro (Rev T.4)
 
 `ExportCrateWeldment.bas` in this folder is the macro **source**. A real `.swp` has to be made once, inside
-SolidWorks, on a PC that has it. None of the Rev S, Rev T, Rev T.1, Rev T.2 or Rev T.3 macro changes have been run in
+SolidWorks, on a PC that has it. None of the Rev S, Rev T, Rev T.1, Rev T.2, Rev T.3 or Rev T.4 macro changes have been run in
 SolidWorks yet; the reference check in section 4 is the acceptance test. The source compiles as VBA
 (`python tests\build\sw_macro_syntax_check.py` compiles it in a scratch Excel workbook, with SolidWorks calls stubbed;
 nothing SolidWorks-related runs).
@@ -28,6 +28,7 @@ says the macro has not been built.
 
 | Rev | Area | Change |
 |---|---|---|
+| T.4 | Notch targets, cut proof, panel keys | A member id that appears as a Notch target (column P) is left out of every Structural Member group and built as a solid box, which is the only path that cuts the notch. A group whose members are all targets does not open a sketch. The tool is **0.01 in** oversized on the open faces only: both width faces, and below the bottom (`z = 0`). The length along the skid is unchanged, and Excel notch quantities are unchanged. `Operations2` counts a cut only when `errCode` is 0, exactly one body comes back, and the volume drops by more than 0.01 in³ and not more than the tool volume; otherwise the pre-cut copy is restored and the notch is a failure. Notch rows (and any row with an empty cut key) are omitted from the expected cut-list groups. A panel cut key is `panel\|material\|thickness\|size`, so the same sheet size in two materials stays two items; OSB item names stay `OSB 36x60`. `tests\sw_macro_port.py` checks these rules in Python. `%TEMP%\swcheck\sw_build_u.py` is not in this repo |
 | T.3 | 4-way notch rows | CSV rows with `Group` = `Notch` are **not** bodies or cut-list items. Column **P** (`SpliceID`) holds the target skid's `MemberID`; when that lumber member is built as a solid box, each matching notch box is subtracted from its temporary body with `Body2.Operations2` (SWBODYCUT) **before** `CreateFeatureFromBody3`, so the member keeps one feature, its name, its folder and its cut-list item. Notch rows use the same X/Y/Z box columns as a solid member; `ProfileKey` is the skid lumber (`4x4`, `6x6`, …). A CSV with no notch rows behaves exactly as before. `ProfileWH` also knows `2x8` and `6x6`. The finish message adds `4-way notch cuts applied: N` and, when any fail, `Notch cuts FAILED: N` |
 | T.2 | Cut-list Description | A cut-list item's **Description** is the material only, as on the workplace BOMs: lumber the CSV ProfileKey (`2x6`, `2x4`), panels the material and sheet thickness as a fraction (`OSB 7/16`). The length stays in **LENGTH**; item names, LENGTH, PANEL SIZE, QUANTITY and the grouping check are unchanged. A MIXED item keeps its `MIXED: ...` Description |
 | T.1 | Names | Every body is named from its CSV group, position and size in CSV axes (independent of `MATCH_REFERENCE_AXES`): `Skid 2 (lower) 2x6 x 35`, `Stringer 3 2x6 x 60`, `Deck 07 2x6 x 31.125`, `Side L rail 1 2x4 x 60`, `End front vert 2 2x4 x 27.5`, `Lid cleat 1 2x4 x 60`, `Lid cross 1 2x4 x 28`, `Side wall L OSB 36x60`, `End wall front OSB 31.125x34.5`, `Lid OSB 35x60` (split sheets add `(k of n)`); other groups `<Group> <n> <profile> x <len>`. A clash gets ` #2` and is counted in the finish message |

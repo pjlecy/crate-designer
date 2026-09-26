@@ -4,6 +4,11 @@ Option Explicit
 
 Private Const JOB_FORMAT As String = "crate-designer-job"
 Private gLastBomLines As Long
+Public gJobLoadWarn As String
+
+Public Function LastJobLoadWarn() As String
+    LastJobLoadWarn = gJobLoadWarn
+End Function
 
 Private Function DesignerWs() As Worksheet
     Set DesignerWs = ThisWorkbook.Worksheets("Designer Calculator")
@@ -352,6 +357,7 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
     Dim spec As Variant, f As Variant, v As Variant, n As Long, wasProt As Boolean, ev As Boolean
     txt = ReadUtf8(path)
     Set d = ParseJsonPairs(txt)
+    gJobLoadWarn = ""
     If CStr(d("format") & "") <> JOB_FORMAT Then Err.Raise vbObjectError + 513, , path & " is not a crate designer job file"
     Set ws = DesignerWs()
     wasProt = ws.ProtectContents
@@ -376,9 +382,18 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
         End If
     Next f
     If Not d.Exists("opt_skid") And d.Exists("skid_build") Then
-        v = SkidFromBuild(CStr(d("skid_build")))
-        If Len(v) > 0 Then ws.Range("AF64").Value = v
+        v = SkidFromBuild(CStr(d("skid_build") & ""))
+        If Len(CStr(v)) > 0 Then
+            ws.Range("AF64").Value = v
+        ElseIf Len(Trim$(CStr(d("skid_build") & ""))) > 0 Then
+            gJobLoadWarn = "Skid build """ & CStr(d("skid_build")) & _
+                """ is not recognised (expected 2-ply 2x6, 3-ply 2x6 or 4x6 flat): Skid (AF64) left blank so it defaults to 2x6 stacked flat x2"
+            ws.Range("T10").Value = "WARNING: " & gJobLoadWarn
+            ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+            ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        End If
     End If
+    ShowSkidBuildSuperseded ws
     gLastBomLines = RestoreBom(ws, d)
     Application.EnableEvents = ev
     UpdatePalletModeUI ws
@@ -399,6 +414,10 @@ Restore:
     Err.Raise errNo, , errDesc
 End Function
 
+Private Function LoadWarnSuffix() As String
+    If Len(gJobLoadWarn) > 0 Then LoadWarnSuffix = vbCrLf & vbCrLf & "WARNING: " & gJobLoadWarn
+End Function
+
 Public Sub LoadJob()
     Dim p As Variant, n As Long
     On Error Resume Next
@@ -409,10 +428,10 @@ Public Sub LoadJob()
     n = LoadJobFromFile(CStr(p))
     If gLastBomLines >= 0 Then
         MsgBox "Loaded " & n & " fields and the saved BOM (" & gLastBomLines & " lines) from" & vbCrLf & CStr(p) & vbCrLf & vbCrLf & _
-               "Generate would replace this BOM with one rebuilt from the inputs.", vbInformation, "Load job"
+               "Generate would replace this BOM with one rebuilt from the inputs." & LoadWarnSuffix(), vbInformation, "Load job"
     Else
         MsgBox "Loaded " & n & " fields from" & vbCrLf & CStr(p) & vbCrLf & vbCrLf & _
-               "Press Generate to rebuild the BOM from these inputs.", vbInformation, "Load job"
+               "Press Generate to rebuild the BOM from these inputs." & LoadWarnSuffix(), vbInformation, "Load job"
     End If
     Exit Sub
 Fail:

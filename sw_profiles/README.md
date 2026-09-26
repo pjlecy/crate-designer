@@ -2,7 +2,7 @@
 
 Rectangular **actual-size** lumber profiles for Structural Member. The macro reads
 `profile_map.csv` in this folder first (key, file name, width, thickness), so a new
-size only needs a row there plus its profile file. Built-in fallback sizes match the table.
+size only needs a row there plus its profile file. `CreateLumberProfiles` uses the map keys when the map is non-empty, so every lumber size in the Excel option list (`1x4`, `1x6`, `2x3`, `2x4`, `2x6`, `2x8`, `4x4`, `4x6`, `6x6`) has a row. Built-in fallback sizes match the table.
 
 | Key | Size (in) | File |
 |---|---|---|
@@ -11,8 +11,10 @@ size only needs a row there plus its profile file. Built-in fallback sizes match
 | 2x3 | 2.5 × 1.5 | `2x3.sldlfp` |
 | 2x4 | 3.5 × 1.5 | `2x4.sldlfp` |
 | 2x6 | 5.5 × 1.5 | `2x6.sldlfp` |
+| 2x8 | 7.25 × 1.5 | `2x8.sldlfp` |
 | 4x4 | 3.5 × 3.5 | `4x4.sldlfp` |
 | 4x6 | 5.5 × 3.5 | `4x6.sldlfp` |
+| 6x6 | 5.5 × 5.5 | `6x6.sldlfp` |
 
 No `.sldlfp` files are in the repository yet; they have to be made once in SolidWorks.
 

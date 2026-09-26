@@ -20,8 +20,15 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' Rev T.3 (fix pack 7): CSV rows with Group Notch (column P = target MemberID): notch boxes are subtracted
 ' from the target skid's temporary body before its feature is created (verified in SolidWorks via the Python
 ' port, 2026-09-25). They are not bodies or cut-list items.
+' Rev T.4: notch targets are always solid boxes (never Structural Members). The tool is 0.01 in oversized
+' on the open faces (width, and below z = 0) so the boolean is not coplanar; Excel cut quantities are unchanged.
+' A cut counts only when Operations2 returns errCode 0, one body, and the volume drops by more than 0.01 in^3
+' (and not more than the tool). Otherwise the pre-cut copy is restored and gNotchFail increments. Notch rows
+' are skipped in the cut-list group check. Panel cut keys include material and thickness.
+' The SolidWorks Python port that was used to check T.3 (%TEMP%\swcheck\sw_build_u.py) is not in this repo.
+' tests\sw_macro_port.py is the pure-Python stand-in for the T.4 cut-list, notch-skip, volume and oversize rules.
 '
-' Rev S, Rev T, Rev T.1, Rev T.2 and Rev T.3 source changes are NOT yet tested inside SolidWorks; the .bas
+' Rev S, Rev T, Rev T.1, Rev T.2, Rev T.3 and Rev T.4 source changes are NOT yet tested inside SolidWorks; the .bas
 ' itself is untested in SolidWorks.
 
 Option Explicit
@@ -58,10 +65,12 @@ Private Type CrateMember
     longSide As Double     ' panels: larger sheet extent
     nm As String           ' feature (and body) name
     fold As Long           ' 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other
-    cutKey As String       ' profile|length or panel|size
+    cutKey As String       ' profile|length or panel|material|thickness|size
     cutTxt As String       ' "2x6 x 35" / "OSB 36x60"
     matTxt As String       ' cut-list Description: "2x6" / "OSB 7/16"
     built As Long          ' BUILT_NONE / BUILT_STRUCT / BUILT_BOX
+    notchOk As Boolean     ' this Notch row's cut passed the volume check
+    notchFailCounted As Boolean
 End Type
 
 Dim swApp As Object
@@ -72,6 +81,8 @@ Dim gUsed As Object      ' feature names given so far (case-insensitive)
 Dim gDupFixed As Long, gRenameFail As Long, gPropFail As Long
 Dim gNotchCuts As Long, gNotchFail As Long   ' T.3 notch subtracts on the temporary body before the feature
 Const SW_BODY_CUT As Long = 15902             ' swBodyOperationType.SWBODYCUT
+Const NOTCH_OVERSIZE As Double = 0.01         ' inches: open faces of the notch tool (width and below the bottom)
+Const NOTCH_VOL_TOL As Double = 0.01          ' cubic inches: a cut must remove more than this, and not more than the tool
 
 Sub main()
     ExportCrateWeldment
@@ -490,6 +501,89 @@ Fail:
     Set MemberBody = Nothing
 End Function
 
+' "PLY 1/2" / "plywood3/4" (CSV profile keys have no spaces) -> the stock name "Plywood 1/2".
+Function CanonicalPanel(ByVal prof As String) As String
+    Dim u As String
+    u = NormKey(prof)
+    Select Case u
+        Case "ply1/2", "plywood1/2": CanonicalPanel = "Plywood 1/2"
+        Case "ply3/4", "plywood3/4": CanonicalPanel = "Plywood 3/4"
+        Case Else: CanonicalPanel = Trim$(prof)
+    End Select
+End Function
+
+' Body volume in cubic inches. -1 if SolidWorks did not return a volume.
+Function BodyVolumeIn3(ByVal body As Object) As Double
+    Dim mp As Variant, v As Double, m3 As Double
+    BodyVolumeIn3 = -1
+    If body Is Nothing Then Exit Function
+    On Error Resume Next
+    mp = body.GetMassProperties(1#)
+    On Error GoTo 0
+    If Not IsArray(mp) Then Exit Function
+    If UBound(mp) < 3 Then Exit Function
+    If LBound(mp) = 0 Then v = CDbl(mp(3)) Else If UBound(mp) >= 4 Then v = CDbl(mp(4)) Else Exit Function
+    m3 = 0.0254 * 0.0254 * 0.0254
+    If m3 <= 0 Then Exit Function
+    BodyVolumeIn3 = v / m3
+End Function
+
+' Subtract every Notch row aimed at notchFor. The tool is oversized on the open faces only
+' (both sides of the width, and below the bottom). Excel's notch size is not changed.
+' Success: errCode 0, exactly one body, volume drop in (NOTCH_VOL_TOL, tool volume + tol].
+' Failure restores the uncut copy and counts gNotchFail once for that notch.
+Sub ApplyNotchCuts(ByRef body As Object, ByVal notchFor As String)
+    Dim saved As Object, tool As Object, cutBody As Object, res As Variant
+    Dim q(0 To 5) As Double, k As Long, errCode As Long
+    Dim vol0 As Double, vol1 As Double, volTool As Double, drop As Double, okCut As Boolean
+
+    If body Is Nothing Or Len(notchFor) = 0 Then Exit Sub
+    For k = 1 To gN
+        If gMem(k).isNotch And gMem(k).notchTarget = notchFor Then
+            okCut = False
+            MappedEnds k, q
+            Set saved = Nothing
+            On Error Resume Next
+            Set saved = body.Copy
+            On Error GoTo 0
+            Set tool = MemberBody(False, q(0), q(1), q(2) - NOTCH_OVERSIZE / 2#, q(3), q(4), q(5) - NOTCH_OVERSIZE / 2#, _
+                                  gMem(k).faceW + 2# * NOTCH_OVERSIZE, gMem(k).thickH + NOTCH_OVERSIZE, MapAxis(gMem(k).thickAx))
+            If saved Is Nothing Or tool Is Nothing Then
+                gNotchFail = gNotchFail + 1
+                gMem(k).notchFailCounted = True
+            Else
+                vol0 = BodyVolumeIn3(saved)
+                volTool = BodyVolumeIn3(tool)
+                errCode = 0
+                res = Empty
+                On Error Resume Next
+                res = body.Operations2(SW_BODY_CUT, tool, errCode)
+                On Error GoTo 0
+                If errCode = 0 And IsArray(res) Then
+                    If UBound(res) - LBound(res) + 1 = 1 Then
+                        Set cutBody = res(LBound(res))
+                        vol1 = BodyVolumeIn3(cutBody)
+                        If vol0 >= 0 And vol1 >= 0 And volTool >= 0 And Not cutBody Is Nothing Then
+                            drop = vol0 - vol1
+                            If drop > NOTCH_VOL_TOL And drop <= volTool + NOTCH_VOL_TOL Then
+                                Set body = cutBody
+                                okCut = True
+                                gMem(k).notchOk = True
+                                gNotchCuts = gNotchCuts + 1
+                            End If
+                        End If
+                    End If
+                End If
+                If Not okCut Then
+                    Set body = saved
+                    gNotchFail = gNotchFail + 1
+                    gMem(k).notchFailCounted = True
+                End If
+            End If
+        End If
+    Next k
+End Sub
+
 ' One member as a solid (CSV inches). Panels: the start/end points are opposite corners of the
 ' sheet and thick is the sheet thickness along thickAxis. Lumber: the points are the centreline,
 ' face is the width across it and thick is along thickAxis (so diagonals come out angled).
@@ -501,38 +595,13 @@ Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
     ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String, _
     Optional ByVal notchFor As String = "") As Object
 
-    Dim body As Object, feat As Object, tool As Object, res As Variant
-    Dim q(0 To 5) As Double, k As Long, errCode As Long
+    Dim body As Object, feat As Object
+    Dim q(0 To 5) As Double
 
     Set AddMemberBox = Nothing
     Set body = MemberBody(isPanel, x1, y1, z1, x2, y2, z2, faceIn, thickIn, thickAxis)
     If body Is Nothing Then Exit Function
-
-    If Len(notchFor) > 0 Then
-        For k = 1 To gN
-            If gMem(k).isNotch And gMem(k).notchTarget = notchFor Then
-                MappedEnds k, q
-                Set tool = MemberBody(False, q(0), q(1), q(2), q(3), q(4), q(5), _
-                                      gMem(k).faceW, gMem(k).thickH, MapAxis(gMem(k).thickAx))
-                If tool Is Nothing Then
-                    gNotchFail = gNotchFail + 1
-                Else
-                    errCode = 0
-                    res = body.Operations2(SW_BODY_CUT, tool, errCode)
-                    If IsArray(res) Then
-                        If UBound(res) - LBound(res) + 1 = 1 Then
-                            Set body = res(LBound(res))
-                            gNotchCuts = gNotchCuts + 1
-                        Else
-                            gNotchFail = gNotchFail + 1
-                        End If
-                    Else
-                        gNotchFail = gNotchFail + 1
-                    End If
-                End If
-            End If
-        Next k
-    End If
+    If Len(notchFor) > 0 Then ApplyNotchCuts body, notchFor
 
     Set feat = Part.CreateFeatureFromBody3(body, False, 0)
     If feat Is Nothing Then Set feat = Part.CreateFeatureFromBody3(body, False, 1)
@@ -609,9 +678,16 @@ Sub SetCutInfo(ByVal i As Long)
             Next j
             .sizeTxt = NumTxt(MinD(a, b)) & "x" & NumTxt(MaxD(a, b))
             .longSide = MaxD(a, b)
-            .cutKey = "panel|" & .sizeTxt
-            .cutTxt = PanelLabel(.prof) & " " & .sizeTxt
-            .matTxt = PanelLabel(.prof) & " " & FracTxt(.thickH)
+            ' Material and thickness stay in the key so an OSB wall and a plywood deck of the same size
+            ' do not collapse into one cut-list group. The item name stays readable (OSB 36x60).
+            .cutKey = "panel|" & NormKey(CanonicalPanel(.prof)) & "|" & NumTxt(.thickH) & "|" & .sizeTxt
+            If InStr(NormKey(.prof), "ply") > 0 Then
+                .cutTxt = CanonicalPanel(.prof) & " " & .sizeTxt
+                .matTxt = CanonicalPanel(.prof)
+            Else
+                .cutTxt = PanelLabel(.prof) & " " & .sizeTxt
+                .matTxt = PanelLabel(.prof) & " " & FracTxt(.thickH)
+            End If
         Else
             If .lenIn <= 0 Then .lenIn = Sqr((.p(3) - .p(0)) ^ 2 + (.p(4) - .p(1)) ^ 2 + (.p(5) - .p(2)) ^ 2)
             .cutKey = NormKey(.prof) & "|" & NumTxt(.lenIn)
@@ -825,7 +901,8 @@ End Function
 ' Weldment cut list: SolidWorks groups identical bodies into cut-list items. Each item is renamed after its
 ' cut key and gets Description and LENGTH (panels also PANEL SIZE). SolidWorks' own QUANTITY (linked to the
 ' body count) is kept. The items are compared with the CSV grouping (profile + length, panels by size), the
-' same grouping as the Excel Cut List. Returns the finish-message paragraph.
+' same grouping as the Excel Cut List (panels: material + thickness + size). Notch rows and
+' any row that never received a cut key are not groups. Returns the finish-message paragraph.
 Function FinishCutList(ByVal Part As Object, ByVal nameIdx As Object, ByVal weldOk As Long) As String
     Dim feat As Object, nxt As Object, bf As Object, subF As Object, ibf As Object, cpm As Object
     Dim bodies As Variant, b As Long, idx As Long, first As Long, qty As Long, got As Long, nUnknown As Long
@@ -837,10 +914,12 @@ Function FinishCutList(ByVal Part As Object, ByVal nameIdx As Object, ByVal weld
     Set expTxt = CreateObject("Scripting.Dictionary")
     Set swQty = CreateObject("Scripting.Dictionary")
     For idx = 1 To gN
+        If gMem(idx).isNotch Or Len(gMem(idx).cutKey) = 0 Then GoTo NextExp
         If gMem(idx).built <> BUILT_STRUCT Then
             expQty(gMem(idx).cutKey) = expQty(gMem(idx).cutKey) + 1
             If Not expTxt.Exists(gMem(idx).cutKey) Then expTxt(gMem(idx).cutKey) = gMem(idx).cutTxt
         End If
+NextExp:
     Next idx
 
     ' Errors below leave the object Nothing / the text empty; each result is read into a variable before it
@@ -994,6 +1073,7 @@ Sub ExportCrateWeldment()
     Dim midX As Double, midY As Double
     Dim structFeats As Collection, folderFeats(1 To 5) As Collection, folderOk(1 To 5) As Boolean
     Dim structFolderOk As Boolean
+    Dim targets As Object, draw As Collection
 
     Set swApp = Application.SldWorks
     root = DesignerRoot()
@@ -1111,6 +1191,14 @@ Cont:
     Set weldFeat = Part.FeatureManager.InsertWeldmentFeature()
     On Error GoTo 0
 
+    ' Notch targets are never Structural Members: the notch cut only exists on the solid-box path.
+    ' A group whose every member is a notch target does not open a sketch and is not a fallback.
+    Set targets = CreateObject("Scripting.Dictionary")
+    targets.CompareMode = vbTextCompare
+    For i = 1 To gN
+        If gMem(i).isNotch And Len(gMem(i).notchTarget) > 0 Then targets(gMem(i).notchTarget) = True
+    Next i
+
     ' Structural Members, only for a profile that has a file in sw_profiles\: one feature per profile + run
     ' axis + thickness axis group, named "<profile> members <run>-run", all of them (with their 3D sketches)
     ' in one "Structural members" folder. UNTESTED: no profile files exist on the test PC.
@@ -1120,38 +1208,44 @@ Cont:
         If k <> "|panel|" And InStr(CStr(k), "|D|") = 0 Then profFile = ProfileFile(root, Split(CStr(k), "|")(0))
 
         If Len(profFile) > 0 Then
-            Part.Insert3DSketch2 True
+            Set draw = New Collection
             For Each item In dict(k)
-                MappedEnds CLng(item), q
-                Part.SketchManager.CreateLine InchToM(q(0)), InchToM(q(1)), InchToM(q(2)), _
-                                              InchToM(q(3)), InchToM(q(4)), InchToM(q(5))
+                If Not targets.Exists(gMem(CLng(item)).id) Then draw.Add CLng(item)
             Next item
-            Part.Insert3DSketch2 True
-
-            On Error Resume Next
-            Set sketchFeat = Nothing
-            Set sketchFeat = Part.FeatureByPositionReverse(0)
-            sketchName = ""
-            sketchName = sketchFeat.Name
-            Part.ClearSelection2 True
-            Part.Extension.SelectByID2 sketchName, "SKETCH", 0, 0, 0, False, 0, Nothing, 0
-            Set feat = Nothing
-            Set feat = Part.FeatureManager.InsertStructuralWeldment5(profFile, 1, True, Nothing, Nothing, Nothing, Nothing)
-            If feat Is Nothing Then Set feat = Part.FeatureManager.InsertStructuralWeldment4(profFile, 1, True, Nothing)
-            If feat Is Nothing Then Set feat = Part.FeatureManager.InsertStructuralWeldment3(profFile, 1, True)
-            On Error GoTo 0
-
-            If Not sketchFeat Is Nothing Then structFeats.Add sketchFeat
-            If Not feat Is Nothing Then
-                weldOk = weldOk + 1
-                i = CLng(dict(k).Item(1))
-                RenameFeat feat, UniqueName(gMem(i).prof & " members " & gMem(i).runAx & "-run")
-                structFeats.Add feat
-                For Each item In dict(k)
-                    gMem(CLng(item)).built = BUILT_STRUCT
+            If draw.Count > 0 Then
+                Part.Insert3DSketch2 True
+                For Each item In draw
+                    MappedEnds CLng(item), q
+                    Part.SketchManager.CreateLine InchToM(q(0)), InchToM(q(1)), InchToM(q(2)), _
+                                                  InchToM(q(3)), InchToM(q(4)), InchToM(q(5))
                 Next item
-            Else
-                usedFallback = True
+                Part.Insert3DSketch2 True
+
+                On Error Resume Next
+                Set sketchFeat = Nothing
+                Set sketchFeat = Part.FeatureByPositionReverse(0)
+                sketchName = ""
+                sketchName = sketchFeat.Name
+                Part.ClearSelection2 True
+                Part.Extension.SelectByID2 sketchName, "SKETCH", 0, 0, 0, False, 0, Nothing, 0
+                Set feat = Nothing
+                Set feat = Part.FeatureManager.InsertStructuralWeldment5(profFile, 1, True, Nothing, Nothing, Nothing, Nothing)
+                If feat Is Nothing Then Set feat = Part.FeatureManager.InsertStructuralWeldment4(profFile, 1, True, Nothing)
+                If feat Is Nothing Then Set feat = Part.FeatureManager.InsertStructuralWeldment3(profFile, 1, True)
+                On Error GoTo 0
+
+                If Not sketchFeat Is Nothing Then structFeats.Add sketchFeat
+                If Not feat Is Nothing Then
+                    weldOk = weldOk + 1
+                    i = CLng(draw.Item(1))
+                    RenameFeat feat, UniqueName(gMem(i).prof & " members " & gMem(i).runAx & "-run")
+                    structFeats.Add feat
+                    For Each item In draw
+                        gMem(CLng(item)).built = BUILT_STRUCT
+                    Next item
+                Else
+                    usedFallback = True
+                End If
             End If
         ElseIf k <> "|panel|" Then
             usedFallback = True
@@ -1182,12 +1276,14 @@ NextBox:
         Next i
     Next f
 
+    ' A notch counts as placed only when its target was built as a box and that cut passed the volume check.
+    ' A cut that already incremented gNotchFail is not counted again here.
     For i = 1 To gN
         If gMem(i).isNotch Then
             For f = 1 To gN
-                If Not gMem(f).isNotch And gMem(f).id = gMem(i).notchTarget And gMem(f).built <> BUILT_NONE Then GoTo OrphanOk
+                If Not gMem(f).isNotch And gMem(f).id = gMem(i).notchTarget And gMem(f).built = BUILT_BOX And gMem(i).notchOk Then GoTo OrphanOk
             Next f
-            gNotchFail = gNotchFail + 1
+            If Not gMem(i).notchFailCounted Then gNotchFail = gNotchFail + 1
 OrphanOk:
         End If
     Next i

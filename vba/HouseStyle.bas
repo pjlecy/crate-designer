@@ -273,23 +273,37 @@ Public Function NormSkidBuild(ByVal s As String) As String
 End Function
 
 ' Largest active stock sheet of a material (long x short); 96 x 48 when the material is not stocked.
+' PLY aliases resolve to the priced Plywood row when that row exists.
 Public Function SheetSize(ByVal mat As String, ByRef sl As Double, ByRef ss As Double) As Boolean
-    Dim st As Worksheet, r As Long, a As Double, b As Double, best As Double
+    Dim st As Worksheet, want As String
     sl = 96: ss = 48
     On Error Resume Next
     Set st = ThisWorkbook.Worksheets("Stock Sheets")
     On Error GoTo 0
     If st Is Nothing Then Exit Function
+    want = CanonicalSheet(mat)
+    If SheetSizeScan(st, want, True, sl, ss) Then SheetSize = True: Exit Function
+    SheetSize = SheetSizeScan(st, want, False, sl, ss)
+End Function
+
+Private Function SheetSizeScan(ByVal st As Worksheet, ByVal want As String, ByVal exactOnly As Boolean, _
+    ByRef sl As Double, ByRef ss As Double) As Boolean
+    Dim r As Long, a As Double, b As Double, best As Double, raw As String
     For r = 5 To 54
-        If UCase$(Trim$(CStr(st.Cells(r, 1).Value & ""))) = UCase$(Trim$(mat)) And _
-           UCase$(Trim$(CStr(st.Cells(r, 4).Value & ""))) = "YES" Then
-            a = Val(st.Cells(r, 2).Value & ""): b = Val(st.Cells(r, 3).Value & "")
-            If a * b > best Then
-                best = a * b
-                If a >= b Then sl = a: ss = b Else sl = b: ss = a
-                SheetSize = True
-            End If
+        raw = Trim$(CStr(st.Cells(r, 1).Value & ""))
+        If UCase$(Trim$(CStr(st.Cells(r, 4).Value & ""))) <> "YES" Then GoTo NextRow
+        If exactOnly Then
+            If StrComp(raw, want, vbTextCompare) <> 0 Then GoTo NextRow
+        ElseIf StrComp(CanonicalSheet(raw), want, vbTextCompare) <> 0 Then
+            GoTo NextRow
         End If
+        a = Val(st.Cells(r, 2).Value & ""): b = Val(st.Cells(r, 3).Value & "")
+        If a * b > best Then
+            best = a * b
+            If a >= b Then sl = a: ss = b Else sl = b: ss = a
+            SheetSizeScan = True
+        End If
+NextRow:
     Next r
 End Function
 

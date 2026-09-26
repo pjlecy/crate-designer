@@ -22,7 +22,7 @@ Private Const CutListStartRow As Long = 5
 Private Const CutListCol As Long = 10
 
 Private Function NormMat(ByVal s As String) As String
-    NormMat = UCase$(Trim$(s))
+    NormMat = UCase$(CanonicalSheet(s))
 End Function
 
 Private Function IsYes(ByVal v As Variant) As Boolean
