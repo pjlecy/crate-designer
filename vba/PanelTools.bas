@@ -534,10 +534,10 @@ NextR:
     On Error GoTo 0
 
     If capped > 0 Then
-        statusCell.Value = "Nest OK — WARNING: " & capped & " line(s) qty capped at " & MaxPieceQty
+        statusCell.Value = "Nest OK - capped " & capped & " line(s)"
         statusCell.Interior.Color = RGB(255, 243, 205)
     Else
-        statusCell.Value = "Nest OK — auto-updates on panel edits"
+        statusCell.Value = "Nest OK (auto)"
         statusCell.Interior.Color = RGB(220, 252, 231)
     End If
 

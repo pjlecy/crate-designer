@@ -280,7 +280,7 @@ Public Sub ShowSkidBuildSuperseded(Optional ByVal ws As Worksheet)
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
-    If Trim$(CStr(Evaluate("AppRev") & "")) = "Rev W" Then
+    If LayoutRevAtLeastW() Then
         RevWReapplyRetiredCells ws
         On Error GoTo 0
         Exit Sub
@@ -367,7 +367,16 @@ Public Sub ApplyRevVWorkbookFixes()
     ws.Range("D7").Formula = "='Purchase Summary'!A6"
 End Sub
 
-' Rev W layout: cream input / result / retired styles, status line, buttons, labels and shop wording.
+' True when AppRev is Rev W or later (layout rev W+).
+Public Function LayoutRevAtLeastW() As Boolean
+    Dim rev As String, letter As String
+    rev = Trim$(CStr(Evaluate("AppRev") & ""))
+    If Left$(rev, 4) <> "Rev " Or Len(rev) < 5 Then Exit Function
+    letter = UCase$(Mid$(rev, 5, 1))
+    LayoutRevAtLeastW = (letter >= "W")
+End Function
+
+' Layout rev W+: cream input / result / retired styles, status line, buttons, labels and shop wording.
 Public Sub EnsureRevWStyles(Optional ByVal ws As Worksheet)
     Dim wb As Workbook
     Set wb = ThisWorkbook
@@ -416,7 +425,7 @@ Private Sub RevWApplyStyle(ByVal rng As Range, ByVal styleName As String, ByVal 
 End Sub
 
 Private Function RevWSheetDropdownList() As String
-    ' Rev W: stocked sheets with a price first, then (none), then sheets with no price yet (listed last).
+    ' Stocked sheets with a price first, then (none), then sheets with no price yet (listed last).
     ' Names match Stock Sheets exactly so Generate can price them; no "(no price)" suffix in the value.
     Dim st As Worksheet, r As Long, nm As String, price As Double
     Dim priced As String, unpriced As String, seen As String
@@ -735,5 +744,128 @@ Public Sub ApplyRevWWorkbookFixes()
     win.ScrollRow = 1
     win.ScrollColumn = 1
     If Application.UserControl Then ws.Range("A1").Select
+    On Error GoTo 0
+End Sub
+
+Public Sub ApplyRevXTextFit()
+    Dim wb As Workbook, ws As Worksheet, ps As Worksheet, cut As Worksheet
+    Dim nm As Variant, r As Long, t As String, note As String
+    Set wb = ThisWorkbook
+    ApplyRevWWorkbookFixes
+    On Error Resume Next
+    Set ws = wb.Worksheets("Designer Calculator")
+    ws.Unprotect Password:=""
+    Set ps = wb.Worksheets("Purchase Summary")
+    If Not ps Is Nothing Then ps.Unprotect Password:=""
+    Set cut = wb.Worksheets("Cut List")
+    If Not cut Is Nothing Then cut.Unprotect Password:=""
+
+    ws.Range("J2").Value = "Length (in) *"
+    ws.Range("L2").Value = "Width (in) *"
+    ws.Range("J3").Value = "Height (in) *  0=pallet"
+    ws.Range("L7").Value = "Clear inside"
+    ws.Range("J6").Value = "Skid height"
+    ws.Range("J7").Value = "Weight tier"
+    ws.Range("J11").Value = "Top gap (in)"
+    ws.Range("L11").Value = "Bottom cushion (in)"
+    ws.Range("L10").Value = "Lay-down OK?"
+    ws.Range("L10").WrapText = False
+    ws.Range("J8").Value = "1 Size > 2 Options > 3 Generate > 4 Export > 5 Cut List"
+    ws.Range("J8").WrapText = False
+    ws.Range("J8").Font.Size = 9
+    note = "Enter product L x W x H (+ gaps); Generate sizes skids, stringers, deck, walls and lid. K4:M7 show counts. Limits: HOUSE STYLE INPUTS; member choices: CONSTRUCTION OPTIONS."
+    ws.Range("E10").Value = "Enter L x W x H; press Generate"
+    SetRangeNote ws.Range("E10"), note
+    ws.Range("Q5").Value = "Panels"
+    ws.Range("T5").Value = "Sheets"
+    ws.Range("X5").Value = "Efficiency"
+    ws.Range("O12").Value = "Desc."
+    ws.Range("Q12").Value = "W (in)"
+    ws.Range("R12").Value = "H (in)"
+    ws.Range("T12").Value = "Notes"
+    ws.Range("U12").Value = "Sheet"
+    ws.Range("X12").Value = "Rem (in²)"
+    ws.Range("Z12").Value = "Valid."
+    For Each nm In Array("O12", "Q12", "R12", "T12", "U12", "X12", "Z12")
+        ws.Range(CStr(nm)).Font.Size = 9
+    Next nm
+    For Each nm In Array("M7", "G10", "P11", "K7")
+        ws.Range(CStr(nm)).Font.Size = 9
+    Next nm
+
+    ws.Range("J9:M9").WrapText = False
+    ws.Range("J9:M9").ShrinkToFit = False
+    SetupT10Display ws
+
+    For Each nm In Array("AD24", "AD40", "AD41", "AD42", "AD43", "AD60")
+        With ws.Range(CStr(nm)).MergeArea
+            .WrapText = True
+            .VerticalAlignment = xlTop
+        End With
+    Next nm
+    ws.Rows(24).RowHeight = 30
+    ws.Rows("40:43").RowHeight = 28
+    ws.Rows(60).RowHeight = 36
+    ws.Range("AD63").WrapText = True
+    ws.Range("AD63").Font.Size = 9
+    ws.Range("AH35").Font.Size = 9
+
+    For r = 83 To 97
+        ws.Range("A" & r).WrapText = True
+        ws.Range("A" & r).Font.Size = 9
+    Next r
+
+    ws.Range("A100:H103").Merge
+    ws.Range("A100").Value = ""
+    ws.Range("A100").WrapText = True
+    ws.Range("A100").VerticalAlignment = xlTop
+    ws.Range("A100").Font.Size = 9
+    ws.Range("A100").Font.Color = RGB(100, 116, 139)
+
+    If Not ps Is Nothing Then
+        t = CStr(ps.Range("A3").Value & "")
+        If Len(t) > 0 And InStr(1, UCase$(t), "PRICE WARNING", vbTextCompare) > 0 Then
+            SetRangeNote ps.Range("A3"), t
+            ps.Range("A3").Value = "PRICE WARNING (hover for details)"
+        End If
+        ps.Range("A22").Value = "COMBINED COST"
+        ps.Range("I8").Value = "Est. avg (quote)"
+        For r = 9 To 60
+            t = CStr(ps.Cells(r, 9).Value & "")
+            If InStr(1, t, "Est. US retail", vbTextCompare) > 0 Or InStr(1, t, ChrW(8212), vbTextCompare) > 0 Then
+                ps.Cells(r, 9).Value = "Est. avg (quote)"
+            End If
+        Next r
+        ps.Columns("I").ColumnWidth = 14
+    End If
+
+    UpdateStatusLine ws
+    RefreshT10Display ws
+    On Error GoTo 0
+End Sub
+
+Private Sub SetupT10Display(ByVal ws As Worksheet)
+    On Error Resume Next
+    ws.Range("T10:AA11").UnMerge
+    ws.Range("U10:AA11").Merge
+    ws.Range("U10:AA11").WrapText = False
+    ws.Range("U10:AA11").ShrinkToFit = False
+    ws.Range("U10:AA11").Font.Size = 9
+    ws.Range("U10:AA11").VerticalAlignment = xlCenter
+    ws.Range("T10").NumberFormat = ";;;"
+    On Error GoTo 0
+End Sub
+
+Public Sub SetRangeNote(ByVal rng As Range, ByVal txt As String)
+    On Error Resume Next
+    rng.ClearComments
+    If Len(Trim$(txt)) = 0 Then Exit Sub
+    rng.AddComment txt
+    With rng.Comment
+        .Visible = False
+        .Shape.TextFrame.AutoSize = False
+        .Shape.Width = 320
+        .Shape.Height = 120
+    End With
     On Error GoTo 0
 End Sub
