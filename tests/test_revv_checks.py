@@ -134,6 +134,14 @@ def main() -> int:
           and 'Case "2x8": w = 7.25: h = 1.5' in macro and 'Case "6x6": w = 5.5: h = 5.5' in macro,
           str({k: (mapped[k]["WidthIn"], mapped[k]["HeightIn"]) for k in ("2x8", "6x6")}))
     check("canonical sheet mapping", canonical_sheet("PLY 1/2") == "Plywood 1/2" and canonical_sheet("plywood 3/4") == "Plywood 3/4")
+    check("PLY 3/4 and Plywood 3/4 share one nest key",
+          canonical_sheet("PLY 3/4").upper() == canonical_sheet("Plywood 3/4").upper())
+    house = (ROOT / "vba" / "HouseStyle.bas").read_text(encoding="utf-8")
+    splices = (ROOT / "vba" / "Splices.bas").read_text(encoding="utf-8")
+    panels = (ROOT / "vba" / "PanelTools.bas").read_text(encoding="utf-8")
+    check("SW panel rows and the BOM store the canonical sheet name",
+          "gPnlMat(gPnlN) = CanonicalSheet(mat)" in house and "mat = CanonicalSheet(mat)" in splices)
+    check("the nest pools on that canonical name", "NormMat = UCase$(CanonicalSheet(s))" in panels)
 
     if FAILS:
         print(f"\n{len(FAILS)} FAIL")

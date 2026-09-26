@@ -815,7 +815,7 @@ Private Sub AddPnl(ByVal group As String, ByVal desc As String, ByVal mat As Str
     ByVal t As Double, ByVal axis As String, ByVal note As String)
     If gPnlN >= UBound(gPnlDesc) Then Exit Sub
     gPnlN = gPnlN + 1
-    gPnlGroup(gPnlN) = group: gPnlDesc(gPnlN) = desc: gPnlMat(gPnlN) = mat: gPnlW(gPnlN) = w: gPnlH(gPnlN) = h
+    gPnlGroup(gPnlN) = group: gPnlDesc(gPnlN) = desc: gPnlMat(gPnlN) = CanonicalSheet(mat): gPnlW(gPnlN) = w: gPnlH(gPnlN) = h
     gPnlX1(gPnlN) = x1: gPnlY1(gPnlN) = y1: gPnlZ1(gPnlN) = z1
     gPnlX2(gPnlN) = x2: gPnlY2(gPnlN) = y2: gPnlZ2(gPnlN) = z2
     gPnlT(gPnlN) = t: gPnlAxis(gPnlN) = axis: gPnlNote(gPnlN) = note

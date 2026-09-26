@@ -1062,6 +1062,31 @@ def ply_shared_sku_case(xl, wb, tmpdir: Path) -> Case:
         c.check("side walls and the deck are both Plywood 3/4",
                 bool(side) and bool(deck) and all(m == "Plywood 3/4" for m in side + deck),
                 "; ".join(f"{d}={m}" for d, m in mats))
+        prefs = []
+        for r in range(13, 43):
+            desc = str(ws.Cells(r, 15).Value or "")
+            mat = str(ws.Cells(r, 16).Value or "")
+            if mat == "Plywood 3/4" and (desc.startswith("Side wall") or desc.startswith("Deck")):
+                prefs.append((desc, str(ws.Cells(r, 21).Value or "")))
+        pooled = [p for p in prefs if p[1] == "(pooled)"]
+        sized = [p for p in prefs if p[1] not in ("", "(pooled)")]
+        c.check("PLY deck and plywood walls share one nest",
+                bool(pooled) and bool(sized),
+                "; ".join(f"{d} pref {p}" for d, p in prefs) or "no plywood lines")
+        cl = wb.Worksheets("Cut List")
+        sheet_mats, cut_desc = [], []
+        for r in range(5, 80):
+            kind = str(cl.Cells(r, 10).Value or "")
+            if kind == "":
+                break
+            mat = str(cl.Cells(r, 12).Value or "")
+            if kind == "SHEET" and mat.lower() == "plywood 3/4":
+                sheet_mats.append(mat)
+            if kind == "CUT" and mat == "Plywood 3/4":
+                cut_desc.append(str(cl.Cells(r, 13).Value or ""))
+        c.check("cut list nests deck and side walls on Plywood 3/4",
+                bool(sheet_mats) and any(d.startswith("Side") for d in cut_desc) and any("Deck" in d for d in cut_desc),
+                f"sheets {sheet_mats}; cuts {cut_desc[:8]}")
         ps = wb.Worksheets("Purchase Summary")
         bought = []
         for r in range(160, 210):

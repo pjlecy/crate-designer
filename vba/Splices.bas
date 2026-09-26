@@ -197,6 +197,7 @@ End Sub
 Public Sub OutPanel(ByVal desc As String, ByVal mat As String, ByVal w As Double, ByVal h As Double, ByVal qty As Long, ByVal note As String)
     Dim i As Long
     If qty <= 0 Then Exit Sub
+    mat = CanonicalSheet(mat)
     For i = 1 To gPanN
         If gPanDesc(i) = desc And gPanMat(i) = mat And Abs(gPanW(i) - w) < 0.00005 And Abs(gPanH(i) - h) < 0.00005 And gPanNote(i) = note Then
             gPanQty(i) = gPanQty(i) + qty
