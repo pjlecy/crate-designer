@@ -1,8 +1,8 @@
-# Rebuilding the SolidWorks macro (Rev T.2)
+# Rebuilding the SolidWorks macro (Rev T.3)
 
 `ExportCrateWeldment.bas` in this folder is the macro **source**. A real `.swp` has to be made once, inside
-SolidWorks, on a PC that has it. None of the Rev S, Rev T, Rev T.1 or Rev T.2 macro changes have been run in SolidWorks
-yet; the reference check in section 4 is the acceptance test. The source compiles as VBA
+SolidWorks, on a PC that has it. None of the Rev S, Rev T, Rev T.1, Rev T.2 or Rev T.3 macro changes have been run in
+SolidWorks yet; the reference check in section 4 is the acceptance test. The source compiles as VBA
 (`python tests\build\sw_macro_syntax_check.py` compiles it in a scratch Excel workbook, with SolidWorks calls stubbed;
 nothing SolidWorks-related runs).
 
@@ -28,6 +28,7 @@ says the macro has not been built.
 
 | Rev | Area | Change |
 |---|---|---|
+| T.3 | 4-way notch rows | CSV rows with `Group` = `Notch` are **not** bodies or cut-list items. Column **P** (`SpliceID`) holds the target skid's `MemberID`; after all bodies are built the macro subtracts each notch box from that member with `ApplyNotchCuts`. Notch rows use the same X/Y/Z box columns as a solid member; `ProfileKey` is the skid lumber (`4x4`, `6x6`, …). A CSV with no notch rows behaves exactly as before. `ProfileWH` also knows `2x8` and `6x6`. The finish message adds `4-way notch cuts applied: N` when any notch subtracts succeed |
 | T.2 | Cut-list Description | A cut-list item's **Description** is the material only, as on the workplace BOMs: lumber the CSV ProfileKey (`2x6`, `2x4`), panels the material and sheet thickness as a fraction (`OSB 7/16`). The length stays in **LENGTH**; item names, LENGTH, PANEL SIZE, QUANTITY and the grouping check are unchanged. A MIXED item keeps its `MIXED: ...` Description |
 | T.1 | Names | Every body is named from its CSV group, position and size in CSV axes (independent of `MATCH_REFERENCE_AXES`): `Skid 2 (lower) 2x6 x 35`, `Stringer 3 2x6 x 60`, `Deck 07 2x6 x 31.125`, `Side L rail 1 2x4 x 60`, `End front vert 2 2x4 x 27.5`, `Lid cleat 1 2x4 x 60`, `Lid cross 1 2x4 x 28`, `Side wall L OSB 36x60`, `End wall front OSB 31.125x34.5`, `Lid OSB 35x60` (split sheets add `(k of n)`); other groups `<Group> <n> <profile> x <len>`. A clash gets ` #2` and is counted in the finish message |
 | T.1 | Folders | Feature tree folders **Base** (Skid, Stringer, Deck), **Side walls** (SideRail, SideVert, PanelSide), **End walls** (EndRail, EndVert, PanelEnd), **Lid** (LidCleat, LidCross, PanelLid, LidJoist), and **Other** only when needed (e.g. `Diag`). Bodies are built in folder order so each folder's features are consecutive. Structural Members (untested path) go in one **Structural members** folder |
@@ -43,9 +44,10 @@ says the macro has not been built.
 
 The macro reads `sw_placement.csv` columns A–O:
 `MemberID, Group, ProfileKey, QtyInstance, X1, Y1, Z1, X2, Y2, Z2, Length, Description, FaceIn, ThickIn, ThickAxis`
-(column P `SpliceID` is informational). For lumber, X1..Z2 is the member centreline. For panels (`Group` starting
-with `Panel`) X1..Z2 are opposite corners of the sheet and `ThickAxis` is the sheet normal. See
-`docs\SW_EXPORT_GEOMETRY.md`.
+Column P `SpliceID` is informational for splice pieces (`SPn`) and, since T.3, holds the **target `MemberID`** for
+`Notch` rows (the skid body to cut). For lumber, X1..Z2 is the member centreline. For panels (`Group` starting
+with `Panel`) X1..Z2 are opposite corners of the sheet and `ThickAxis` is the sheet normal. For `Notch` rows X1..Z2
+are opposite corners of the cut box in CSV axes. See `docs\SW_EXPORT_GEOMETRY.md`.
 
 ## 3. Weldment profiles (optional)
 

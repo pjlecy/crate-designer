@@ -17,6 +17,8 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' Description, LENGTH and PANEL SIZE filled in.
 ' Rev T.2 (fix pack 7): a cut-list item's Description is the material only (2x6, 2x4, OSB 7/16); the
 ' length stays in LENGTH.
+' Rev T.3 (fix pack 7): CSV rows with Group Notch (column P = target MemberID) are subtracted from that
+' skid body after the solid boxes are built; they are not bodies or cut-list items.
 '
 ' Rev S, Rev T, Rev T.1 and Rev T.2 source changes are NOT yet tested inside SolidWorks.
 
@@ -37,6 +39,7 @@ Const MSG_MAX As Long = 1000              ' a VBA MsgBox shows only about 1024 c
 
 ' One CSV row. Coordinates, axes and names are in CSV axes; MapPoint / MapAxis apply only when building.
 Private Type CrateMember
+    id As String           ' MemberID (column A)
     grp As String          ' Group as written
     prof As String         ' ProfileKey as written
     p(0 To 5) As Double    ' X1, Y1, Z1, X2, Y2, Z2
@@ -45,6 +48,8 @@ Private Type CrateMember
     thickAx As String      ' ThickAxis
     runAx As String        ' X / Y / Z, D = angled
     isPanel As Boolean
+    isNotch As Boolean     ' Group Notch: a cut box subtracted from another member (not a body)
+    notchTarget As String  ' target MemberID (column P)
     lenIn As Double        ' Length (column K)
     desc As String         ' Description
     sizeTxt As String      ' panels: sheet size, smaller first ("36x60")
@@ -63,6 +68,8 @@ Dim gMem() As CrateMember
 Dim gN As Long
 Dim gUsed As Object      ' feature names given so far (case-insensitive)
 Dim gDupFixed As Long, gRenameFail As Long, gPropFail As Long
+Dim gNotchCuts As Long   ' notch rows subtracted from skid bodies (T.3)
+Const SW_COMBINE_SUBTRACT As Long = 1   ' swBodyOperationType_Subtract
 
 Sub main()
     ExportCrateWeldment
@@ -258,6 +265,8 @@ Function ProfileWH(ByVal key As String, ByRef w As Double, ByRef h As Double) As
         Case "2x6": w = 5.5: h = 1.5
         Case "4x4": w = 3.5: h = 3.5
         Case "4x6": w = 5.5: h = 3.5
+        Case "2x8": w = 7.25: h = 1.5
+        Case "6x6": w = 5.5: h = 5.5
         Case Else: w = 3.5: h = 1.5: ProfileWH = False: Exit Function
     End Select
     ProfileWH = True
@@ -332,7 +341,7 @@ Sub CreateLumberProfiles()
     dir = root & "\sw_profiles\"
     If Not fso.FolderExists(dir) Then fso.CreateFolder dir
 
-    If gProfMap.Count > 0 Then keys = gProfMap.keys Else keys = Array("1x4", "1x6", "2x3", "2x4", "2x6", "4x4", "4x6")
+    If gProfMap.Count > 0 Then keys = gProfMap.keys Else keys = Array("1x4", "1x6", "2x3", "2x4", "2x6", "2x8", "4x4", "4x6", "6x6")
     okCount = 0
     For i = LBound(keys) To UBound(keys)
         key = CStr(keys(i))
@@ -533,6 +542,7 @@ End Function
 ' Folder, cut key and cut-list texts of member i (lumber: profile + CSV length; panels: sheet size).
 Sub SetCutInfo(ByVal i As Long)
     Dim ext(0 To 2) As Double, ta As Long, j As Long, a As Double, b As Double
+    If gMem(i).isNotch Then Exit Sub
     With gMem(i)
         .fold = FolderOf(.grp)
         If .isPanel Then
@@ -652,12 +662,15 @@ Sub NameMembers(ByVal midX As Double, ByVal midY As Double)
     ReDim cx(1 To gN): ReDim cy(1 To gN): ReDim cz(1 To gN)
     ReDim pairBk(1 To gN): ReDim pairIdx(1 To gN)
     For i = 1 To gN
+        If gMem(i).isNotch Then GoTo NextCx
         cx(i) = (gMem(i).p(0) + gMem(i).p(3)) / 2#
         cy(i) = (gMem(i).p(1) + gMem(i).p(4)) / 2#
         cz(i) = (gMem(i).p(2) + gMem(i).p(5)) / 2#
+NextCx:
     Next i
 
     For i = 1 To gN
+        If gMem(i).isNotch Then GoTo NextBk
         g = LCase$(gMem(i).grp)
         If cy(i) < midY Then sd = "L" Else sd = "R"
         If cx(i) < midX Then en = "front" Else en = "back"
@@ -672,18 +685,22 @@ Sub NameMembers(ByVal midX As Double, ByVal midY As Double)
             Case "endvert", "panelend": bk(i) = g & en: s1(i) = cy(i)
             Case Else: bk(i) = "*" & g: s1(i) = i
         End Select
+NextBk:
     Next i
 
     ' skid stacks: pair index by centre X, plies by Z inside the stack
     For i = 1 To gN
         pairBk(i) = "-"
+        If gMem(i).isNotch Then GoTo NextPair
         If bk(i) = "skid" Then
             pairIdx(i) = DistinctRank(i, bk, s1)
             pairBk(i) = "skid" & pairIdx(i)
         End If
+NextPair:
     Next i
 
     For i = 1 To gN
+        If gMem(i).isNotch Then GoTo NextNm
         g = LCase$(gMem(i).grp)
         If cy(i) < midY Then sd = "L" Else sd = "R"
         If cx(i) < midX Then en = "front" Else en = "back"
@@ -715,8 +732,45 @@ Sub NameMembers(ByVal midX As Double, ByVal midY As Double)
             End Select
         End If
         gMem(i).nm = UniqueName(nm)
+NextNm:
     Next i
 End Sub
+
+' Subtract every Notch row from its target member body (column P = MemberID). UNTESTED in SolidWorks.
+Function ApplyNotchCuts(ByVal Part As Object, ByVal nameIdx As Object) As Long
+    Dim i As Long, j As Long, tIdx As Long, q(0 To 5) As Double
+    Dim toolFeat As Object, targetFeat As Object, toolBodies As Variant, targetBodies As Variant
+    Dim combineFeat As Object, ok As Long, tNm As String
+    ApplyNotchCuts = 0
+    For i = 1 To gN
+        If Not gMem(i).isNotch Then GoTo NextN
+        tIdx = 0
+        For j = 1 To gN
+            If Not gMem(j).isNotch And gMem(j).id = gMem(i).notchTarget Then tIdx = j: Exit For
+        Next j
+        If tIdx = 0 Then GoTo NextN
+        tNm = gMem(tIdx).nm
+        If Not nameIdx.Exists(tNm) Then GoTo NextN
+        MappedEnds i, q
+        Set toolFeat = AddMemberBox(Part, False, q(0), q(1), q(2), q(3), q(4), q(5), _
+                                    gMem(i).faceW, gMem(i).thickH, MapAxis(gMem(i).thickAx))
+        If toolFeat Is Nothing Then GoTo NextN
+        On Error Resume Next
+        Set targetFeat = Part.FeatureByName(tNm)
+        If targetFeat Is Nothing Then GoTo NextN
+        toolBodies = toolFeat.GetBodies2(1, False)
+        targetBodies = targetFeat.GetBodies2(1, False)
+        If IsEmpty(toolBodies) Or IsEmpty(targetBodies) Then GoTo NextN
+        Part.ClearSelection2 True
+        targetBodies(0).Select2 False, 0
+        toolBodies(0).Select2 True, 0
+        Set combineFeat = Part.FeatureManager.InsertCombineFeature(SW_COMBINE_SUBTRACT, toolBodies, targetBodies)
+        If Not combineFeat Is Nothing Then ok = ok + 1
+        On Error GoTo 0
+NextN:
+    Next i
+    ApplyNotchCuts = ok
+End Function
 
 ' Moves feats into a new feature tree folder. They must be consecutive in the tree.
 Function MakeFolder(ByVal Part As Object, ByVal feats As Collection, ByVal folderName As String) As Boolean
@@ -971,25 +1025,31 @@ Sub ExportCrateWeldment()
             p1(i) = Val(cols(4 + i)): p2(i) = Val(cols(7 + i))
         Next i
         runAx = RunAxis(p2(0) - p1(0), p2(1) - p1(1), p2(2) - p1(2))
-        ' Bounding box in CSV axes (angled members: end points only, they sit inside the frame)
-        ta = InStr("XYZ", Left$(axis & " ", 1)) - 1
-        ra = InStr("XYZ", runAx) - 1
-        For i = 0 To 2
-            lo = MinD(p1(i), p2(i)): hi = MaxD(p1(i), p2(i))
-            If isPanel Then
-                If i = ta Then lo = (p1(i) + p2(i)) / 2# - thickH / 2#: hi = lo + thickH
-            ElseIf ra >= 0 And ta >= 0 And i <> ra Then
-                If i = ta Then half = thickH / 2# Else half = faceW / 2#
-                lo = lo - half: hi = hi + half
-            End If
-            If nBodies = 0 Or lo < bbLo(i) Then bbLo(i) = lo
-            If nBodies = 0 Or hi > bbHi(i) Then bbHi(i) = hi
-        Next i
-        nBodies = nBodies + 1
-        grp = Trim$(cols(1))
-        grpCount(grp) = grpCount(grp) + 1
         gN = gN + 1
         If gN > UBound(gMem) Then ReDim Preserve gMem(1 To 2 * gN)
+        gMem(gN).id = Trim$(cols(0))
+        gMem(gN).isNotch = (grp = "notch")
+        gMem(gN).notchTarget = ""
+        If gMem(gN).isNotch And UBound(cols) >= 15 Then gMem(gN).notchTarget = Trim$(cols(15))
+        If Not gMem(gN).isNotch Then
+            ' Bounding box in CSV axes (angled members: end points only, they sit inside the frame)
+            ta = InStr("XYZ", Left$(axis & " ", 1)) - 1
+            ra = InStr("XYZ", runAx) - 1
+            For i = 0 To 2
+                lo = MinD(p1(i), p2(i)): hi = MaxD(p1(i), p2(i))
+                If isPanel Then
+                    If i = ta Then lo = (p1(i) + p2(i)) / 2# - thickH / 2#: hi = lo + thickH
+                ElseIf ra >= 0 And ta >= 0 And i <> ra Then
+                    If i = ta Then half = thickH / 2# Else half = faceW / 2#
+                    lo = lo - half: hi = hi + half
+                End If
+                If nBodies = 0 Or lo < bbLo(i) Then bbLo(i) = lo
+                If nBodies = 0 Or hi > bbHi(i) Then bbHi(i) = hi
+            Next i
+            nBodies = nBodies + 1
+            grpCount(Trim$(cols(1))) = grpCount(Trim$(cols(1))) + 1
+        End If
+        grp = Trim$(cols(1))
         gMem(gN).grp = grp
         gMem(gN).prof = Trim$(cols(2))
         For i = 0 To 2
@@ -1000,6 +1060,7 @@ Sub ExportCrateWeldment()
         gMem(gN).lenIn = Val(cols(10)): gMem(gN).desc = Trim$(cols(11))
         gMem(gN).built = BUILT_NONE
         SetCutInfo gN
+        If gMem(gN).isNotch Then GoTo Cont
         If isPanel Then
             key = "|panel|"
         Else
@@ -1091,6 +1152,7 @@ Cont:
     For f = 1 To 5
         Set folderFeats(f) = New Collection
         For i = 1 To gN
+            If gMem(i).isNotch Then GoTo NextBox
             If gMem(i).fold = f And gMem(i).built = BUILT_NONE Then
                 MappedEnds i, q
                 Set feat = AddMemberBox(Part, gMem(i).isPanel, q(0), q(1), q(2), q(3), q(4), q(5), _
@@ -1105,8 +1167,11 @@ Cont:
                     folderFeats(f).Add feat
                 End If
             End If
+NextBox:
         Next i
     Next f
+
+    gNotchCuts = ApplyNotchCuts(Part, nameIdx)
 
     If structFeats.Count > 0 Then structFolderOk = MakeFolder(Part, structFeats, "Structural members")
     For f = 1 To 5
@@ -1149,6 +1214,7 @@ Cont:
     If gDupFixed > 0 Then msg = msg & vbCrLf & "Duplicate names fixed: " & gDupFixed
     If gRenameFail > 0 Then msg = msg & vbCrLf & "Names SolidWorks did not accept: " & gRenameFail
     If gPropFail > 0 Then msg = msg & vbCrLf & "Cut-list properties not written: " & gPropFail
+    If gNotchCuts > 0 Then msg = msg & vbCrLf & "4-way notch cuts applied: " & gNotchCuts
     msg = msg & vbCrLf & vbCrLf & cutTxt & vbCrLf & vbCrLf & _
           "Reference crate (inside 56.125 x 31.125 x 33): 44 bodies, 60 x 35 x 40.9375 in" & _
           IIf(MATCH_REFERENCE_AXES, " (35 x 40.9375 x 60 in these axes)", "") & "," & vbCrLf & _
