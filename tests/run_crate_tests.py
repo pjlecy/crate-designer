@@ -35,8 +35,8 @@ import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
 OLD_REVS = ROOT / "_archive" / "old_revs"
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevW.xlsm"
-REV = "W"
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevX.xlsm"
+REV = "X"
 
 
 def rev_workbook(filename: str) -> Path:
@@ -671,8 +671,10 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
     c.check("No other Rev letter in cells, formulas, shapes, headers or VBA", not stale, "; ".join(stale)[:220] or f"{len(hits)} Rev {REV} hit(s)")
     xl.Calculate()
     ws = wb.Worksheets(DES)
-    if REV == "W":
-        want = {(DES, "J8"): "1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase",
+    if REV in ("W", "X"):
+        j8 = ("1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase"
+              if REV == "W" else "1 Size > 2 Options > 3 Generate > 4 Export > 5 Cut List")
+        want = {(DES, "J8"): j8,
                 ("Cut List", "J1"): f"Panel Cut List \u2014 Rev {REV} (sheets)"}
     else:
         want = {(DES, "J8"): f"Rev {REV}: Generate, then Export to SolidWorks",
@@ -985,13 +987,16 @@ def revv_fixes_case(xl, wb) -> Case:
 
 
 def revw_fixes_case(xl, wb) -> Case:
-    """Rev W layout fixes on the temporary copy (includes Rev V sheathing fixes)."""
-    c = Case("RevW workbook fixes on this copy")
+    """Rev W / Rev X layout fixes on the temporary copy (includes Rev V sheathing fixes)."""
+    c = Case("RevW workbook fixes on this copy" if REV == "W" else "RevW+RevX workbook fixes on this copy")
+    rebuild = "tests\\build\\revw_build.py" if REV == "W" else "tests\\build\\revx_build.py"
     try:
         run_macro(xl, "ApplyRevWWorkbookFixes")
+        if REV == "X":
+            run_macro(xl, "ApplyRevXTextFit")
     except Exception as e:
         c.check("ApplyRevWWorkbookFixes is in the workbook", False,
-                f"{type(e).__name__}: {e}"[:160] + " — rebuild with tests\\build\\revw_build.py or sync_vba.py push")
+                f"{type(e).__name__}: {e}"[:160] + f" — rebuild with {rebuild} or sync_vba.py push")
         return c
     wall = str(wb.Names("opt_WallSheath").RefersTo or "")
     lid = str(wb.Names("opt_LidSheath").RefersTo or "")
@@ -1034,6 +1039,41 @@ def _status_line_text(wb) -> str:
         return str(val or "")
     except Exception:
         return str(wb.Worksheets(DES).Range("J9").Value or "")
+
+
+def revx_textfit_case(xl, wb) -> Case:
+    c = Case("RevX text-fit checks")
+    ws = wb.Worksheets(DES)
+    status = _status_line_text(wb)
+    c.check("status line is short (<=70 chars)", len(status) <= 70, status[:80])
+    try:
+        sl = wb.Names("StatusLine").RefersToRange.MergeArea.Cells(1, 1)
+        note = ""
+        try:
+            note = str(sl.Comment.Text())
+        except Exception:
+            pass
+        c.check("status line has a note with full detail", len(note) > len(status), note[:80] or status[:60])
+    except Exception as e:
+        c.check("status line note", False, f"{type(e).__name__}: {e}"[:120])
+    t10_full = str(ws.Range("T10").Value or "")
+    if t10_full.startswith("Geometry OK"):
+        c.check("T10 value still holds full geometry message", "NOTE:" in t10_full or "no warnings" in t10_full, t10_full[:120])
+    for r, h in ((9, 32), (10, 16), (11, 18)):
+        got = float(ws.Rows(r).RowHeight)
+        c.check(f"row {r} height unchanged ({h})", abs(got - h) < 0.1, str(got))
+    c.check("J9:M9 WrapText off", not ws.Range("J9:M9").WrapText, str(ws.Range("J9:M9").WrapText))
+    for addr, text, max_len in (
+        ("J2", "Length (in) *", 20),
+        ("L2", "Width (in) *", 20),
+        ("J8", "1 Size > 2 Options > 3 Generate > 4 Export > 5 Cut List", 60),
+        ("E10", "Enter L x W x H; press Generate", 40),
+        ("Q5", "Panels", 12),
+    ):
+        val = str(ws.Range(addr).Value or "")
+        c.check(f"{addr} label", val == text, val)
+        c.check(f"{addr} label fits cell (len<={max_len})", len(val) <= max_len, val)
+    return c
 
 
 def revw_harness_case(xl, wb, tmpdir: Path) -> Case:
@@ -1419,7 +1459,7 @@ def main() -> int:
         try:
             xl.CalculateFull()
             head = headline(wb, wb_path)
-            if REV == "W":
+            if REV in ("W", "X"):
                 cases.append(revw_fixes_case(xl, wb))
             else:
                 cases.append(revv_fixes_case(xl, wb))
@@ -1458,13 +1498,21 @@ def main() -> int:
                         break
             else:
                 cases.append(shop_inputs_case(wb, "end of run"))
-                if REV == "W":
+                if REV in ("W", "X"):
                     for fn in (revw_harness_case, failed_generate_harness_case):
                         print(f"running {fn.__name__}", flush=True)
                         try:
                             cases.append(fn(xl, wb, tmpdir))
                         except Exception as e:
                             c = Case(fn.__name__)
+                            c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
+                            cases.append(c)
+                    if REV == "X":
+                        print("running revx_textfit_case", flush=True)
+                        try:
+                            cases.append(revx_textfit_case(xl, wb))
+                        except Exception as e:
+                            c = Case("revx_textfit_case")
                             c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                             cases.append(c)
                     cases.append(p8_blank_saved_case(xl, wb_path, tmpdir))

@@ -11,6 +11,8 @@ everything the shop needs to build it:
 - `Exports\sw_placement.csv`, which a SolidWorks macro turns into a 3D part.
 
 Main file: `Lumber_Efficiency_Designer_Calculator_RevW.xlsm` (**Rev W**, layout and portability fixes from Rev V).
+`Lumber_Efficiency_Designer_Calculator_RevX.xlsm` (**Rev X**, text-fit / overflow fixes on the Rev W layout — status line,
+T10 display, header labels, Purchase Summary wording). The test harness defaults to Rev X when present.
 `Lumber_Efficiency_Designer_Calculator_RevV.xlsm` remains in the repo root while Peter has it open; move it to
 `_archive\old_revs\` when closed. Rev R–Rev U are in `_archive\old_revs\` (byte-identical archives). See
 `FIRST_RUN_NEW_PC.md` for setup on another PC.
