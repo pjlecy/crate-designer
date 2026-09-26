@@ -41,7 +41,12 @@ Private Function StatusLineShort(ByVal errPart As String, ByVal unchecked As Str
         If InStr(1, UCase$(errPart), "STALE", vbTextCompare) > 0 Then
             parts = Left$(errPart, 70)
         ElseIf Left$(errPart, 8) = "WARNING:" Then
-            parts = "WARNING - hover for details"
+            If LayoutRevAtLeastZ() Then
+                parts = "WARNING"
+                If DesignRulesAvailable() Then parts = parts & " | " & DesignRulesStatusShort()
+            Else
+                parts = "WARNING - hover for details"
+            End If
         ElseIf Left$(errPart, 12) = "INPUT ERROR:" Or Left$(errPart, 12) = "DESIGN FAIL:" Then
             parts = "GENERATE FAILED - hover for details"
         Else
@@ -60,7 +65,7 @@ Private Function StatusLineShort(ByVal errPart As String, ByVal unchecked As Str
         End If
     End If
     If Len(parts) = 0 Then parts = "Ready - enter size and press Generate"
-    StatusLineShort = Left$(parts, 90)
+    StatusLineShort = Left$(parts, 120)
 End Function
 
 Private Function T10DisplaySummary(ByVal fullText As String) As String
@@ -236,10 +241,12 @@ Public Sub UpdateStatusLine(Optional ByVal ws As Worksheet, Optional ByVal overr
 
     If LayoutRevAtLeastX() Then
         c.Value = StatusLineShort(errPart, unchecked, okPart, overrideMsg)
-        c.WrapText = False
+        ' Rev Z: rule summary + weight phrase needs the second line of row 9 (32 pt tall, 9 pt text)
+        c.WrapText = LayoutRevAtLeastZ()
+        If LayoutRevAtLeastZ() Then c.Font.Size = 8
         c.ShrinkToFit = False
-        If LayoutRevAtLeastZ() And Len(okPart) > 0 And Len(errPart) = 0 Then
-            parts = parts & vbCrLf & DesignRulesHoverDetail()
+        If LayoutRevAtLeastZ() And (Len(errPart) = 0 Or Left$(errPart, 8) = "WARNING:") Then
+            If DesignRulesAvailable() Then parts = parts & vbCrLf & DesignRulesHoverDetail()
         End If
         SetRangeNote c.Cells(1, 1), parts
         On Error Resume Next

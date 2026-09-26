@@ -19,8 +19,10 @@ from xl_safe import ROOT, edit_workbook, run_macro, set_module_code  # noqa: E40
 DES = "Designer Calculator"
 DEFAULT_SRC = Path(os.environ.get("TEMP", "/tmp")) / "revz" / "RevY_src.xlsm"
 BUILD_DIR = Path(os.environ.get("TEMP", "/tmp")) / "revz" / "build"
-# Reference with PanelSpanMax=24 adds 23 members vs Rev Y (13 frame: side +4 vert +2 rail, end +2 vert +2 rail,
-# lid +1 long +2 cross; plus 10 seam/follow-on pieces from PlanAllSeams).
+# Reference with PanelSpanMax=24 adds 23 pieces vs Rev Y (44 -> 67): 13 more frame / cleat lines (each side wall
+# +2 verticals +1 rail, each end wall +1 vertical +1 rail, lid +1 long +2 cross cleats). Verticals run full height
+# but mid rails are cut between verticals and lid cross cleats between long cleats, so the lines become 23 pieces:
+# side walls 4 -> 9 each (+10), end walls 4 -> 7 each (+6), lid 4 -> 11 (+7).
 REF_PIECES_DEFAULT_RULES = 67
 REF_PRICE_DEFAULT_RULES = 326.40
 

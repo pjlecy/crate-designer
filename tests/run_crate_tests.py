@@ -1070,7 +1070,7 @@ def revx_textfit_case(xl, wb) -> Case:
     c = Case("RevX text-fit checks")
     ws = wb.Worksheets(DES)
     status = _status_line_text(wb)
-    max_status = 90 if REV == "Z" else 70
+    max_status = 120 if REV == "Z" else 70  # Rev Z: rule summary + required weight phrase, wrapped to 2 lines
     c.check(f"status line is short (<={max_status} chars)", len(status) <= max_status, status[:80])
     detail = str(ws.Range("A100").Value or "")
     c.check("status detail cell has full text", len(detail) > len(status), detail[:80] or status[:60])
@@ -1082,7 +1082,10 @@ def revx_textfit_case(xl, wb) -> Case:
     for r, h in ((9, 32), (10, 16), (11, 18)):
         got = float(ws.Rows(r).RowHeight)
         c.check(f"row {r} height unchanged ({h})", abs(got - h) < 0.1, str(got))
-    c.check("J9:M9 WrapText off", not ws.Range("J9:M9").WrapText, str(ws.Range("J9:M9").WrapText))
+    if REV == "Z":  # Rev Z wraps the status onto the second line of the 32 pt row
+        c.check("J9:M9 WrapText on (Rev Z)", bool(ws.Range("J9").WrapText), str(ws.Range("J9").WrapText))
+    else:
+        c.check("J9:M9 WrapText off", not ws.Range("J9:M9").WrapText, str(ws.Range("J9:M9").WrapText))
     for addr, text, max_len in (
         ("J2", "Length (in) *", 20),
         ("L2", "Width (in) *", 20),
@@ -1270,11 +1273,17 @@ def revz_reference_case(xl, wb, tmpdir: Path) -> Case:
         c.check("default rules: OD 60 x 35 x 40.9375", "60" in od and "35" in od and "40.9375" in od, od)
         c.check("status has weight unknown phrase", "weight unknown" in status.lower(), status[:160])
         c.check("all three rules OK on status", "Cleats" in status and "Fork OK" in status, status[:160])
+        c.check("rule 1 status counts the added pieces (+23)", str(ws.Range("AH95").Value or "") == "OK +23 pcs",
+                str(ws.Range("AH95").Value))
+        c.check("status short text shows Cleats +23", "Cleats +23" in status, status[:160])
+        note = str(ws.Range("A100").Value or "")
+        c.check("fork spread range 17.5-42 in (tines at the inner / outer opening edges)", "set tines 17.5-42 in" in note, note[:400])
         run_macro(xl, "SetTestInputOverrides", "PanelSpanMax=")
         run_macro(xl, "GenerateCrate", True)
         xl.Calculate()
         pcs_off = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
         c.check("rule off: 44 pieces", pcs_off == 44, f"got {pcs_off:g}")
+        c.check("rule off: rule 1 status off", str(ws.Range("AH95").Value or "") == "off", str(ws.Range("AH95").Value))
         c.check("rule off: price unchanged", abs((num(ws.Range("C7").Value) or 0) - 287.70) < 0.05,
                 str(ws.Range("C7").Value))
     except Exception as e:
@@ -1301,6 +1310,8 @@ def revz_small_long_case(xl, wb, tmpdir: Path) -> Case:
             pcs = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
             if label.startswith("small 24"):
                 small_on = pcs
+                c.check("small crate: rule 1 status OK (nothing added)", str(ws.Range("AH95").Value or "") == "OK",
+                        str(ws.Range("AH95").Value))
             else:
                 c.check("small crate: rule on equals rule off", small_on == pcs, f"on {small_on:g} off {pcs:g}")
         vals = {**BASE, "K2": 96, "M2": 40, "K3": 40, "M3": 0}
@@ -1316,6 +1327,8 @@ def revz_small_long_case(xl, wb, tmpdir: Path) -> Case:
         pcs_on = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
         bodies_on = export_bodies(read_placement(csv_path)) if csv_path.exists() else []
         c.check("long crate: rule on adds members", pcs_on > pcs_off, f"on {pcs_on:g} off {pcs_off:g}")
+        c.check("long crate: rule 1 status = actual BOM delta", str(ws.Range("AH95").Value or "") == f"OK +{int(pcs_on - pcs_off)} pcs",
+                f"{ws.Range('AH95').Value} vs delta {pcs_on - pcs_off:g}")
         c.check("long crate: CSV row count increases", len(bodies_on) > len(bodies_off),
                 f"on {len(bodies_on)} off {len(bodies_off)}")
         t10 = str(ws.Range("T10").Value or "")
@@ -1367,6 +1380,13 @@ def revz_tip_weight_fork_case(xl, wb, tmpdir: Path) -> Case:
         xl.Calculate()
         stack_stat = str(ws.Range("AH97").Value or "")
         c.check("under 500 lb: stack OK", "stack OK" in stack_stat, stack_stat)
+        c.check("under 500 lb: no WARNING from blank tier limits", not str(ws.Range("T10").Value or "").startswith("WARNING"),
+                str(ws.Range("T10").Value)[:200])
+        c.check("under 500 lb: status shows the class", "weight under 500 lb" in _status_line_text(wb), _status_line_text(wb)[:160])
+        ws.Range("AE7").Value = "<500 lb"
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        c.check("'<500 lb' spelling parses as the class", "stack OK" in str(ws.Range("AH97").Value or ""), str(ws.Range("AH97").Value))
         ws.Range("AE7").Value = 3000
         run_macro(xl, "GenerateCrate", True)
         xl.Calculate()
@@ -1385,6 +1405,11 @@ def revz_tip_weight_fork_case(xl, wb, tmpdir: Path) -> Case:
                 str(ws.Range("AH97").Value))
         c.check("Do not stack: note", "DO NOT STACK" in str(ws.Range("T10").Value or "").upper(),
                 str(ws.Range("T10").Value)[:200])
+        set_inputs(xl, ws, {**BASE, "K2": 24, "M2": 18, "K3": 48, "M3": 0})
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        c.check("Do not stack still checks tip-over (tall narrow)", str(ws.Range("AH97").Value or "") == "needs attention"
+                and "tip-over" in str(ws.Range("T10").Value or "").lower(), str(ws.Range("AH97").Value))
         set_inputs(xl, ws, ref)
         ws.Range("AE7").Value = ""
         ws.Range("AH93").Value = ""

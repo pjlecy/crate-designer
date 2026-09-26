@@ -24,6 +24,8 @@ Public gRuleForkDet As String
 Public gRuleStackStat As String
 Public gRuleStackDet As String
 Public gWeightLine As String
+' House span limits before the rule 1 cap (EvaluateRule1 compares against them).
+Private gHouseSV As Double, gHouseHR As Double, gHouseSL As Double, gHouseSS As Double
 
 Private Type Rule1Counts
     nVS As Long
@@ -41,18 +43,23 @@ Public Function WeightInput(ByVal raw As Variant, ByRef lb As Double, ByRef cls 
     s = Trim$(CStr(raw & ""))
     lb = 0: cls = ""
     If Len(s) = 0 Then WeightInput = False: Exit Function
-    If IsNumeric(s) Then
-        lb = CDbl(s)
+    u = LCase$(Replace(Replace(Replace(s, " ", ""), ",", ""), ChrW(8211), "-"))
+    u = Replace(u, ChrW(8212), "-")
+    If Right$(u, 3) = "lbs" Then
+        u = Left$(u, Len(u) - 3)
+    ElseIf Right$(u, 2) = "lb" Then
+        u = Left$(u, Len(u) - 2)
+    End If
+    If IsNumeric(u) Then
+        lb = CDbl(u)
         If lb > 0 Then WeightInput = True
         Exit Function
     End If
-    u = LCase$(Replace(Replace(Replace(s, " ", ""), ",", ""), ChrW(8211), "-"))
-    u = Replace(u, ChrW(8212), "-")
-    If u = "under500lb" Or u = "<500" Or u = "under500" Then
+    If u = "under500" Or u = "<500" Then
         lb = 500: cls = "under 500 lb": WeightInput = True
-    ElseIf u = "500-1500lb" Or u = "500to1500lb" Then
+    ElseIf u = "500-1500" Or u = "500to1500" Then
         lb = 1500: cls = "500-1,500 lb": WeightInput = True
-    ElseIf u = "over1500lb" Or u = ">1500" Or u = "over1500" Then
+    ElseIf u = "over1500" Or u = ">1500" Then
         lb = 1500: cls = "over 1,500 lb": WeightInput = True
     End If
 End Function
@@ -66,6 +73,7 @@ End Function
 Public Sub ApplyPanelSpanCap(ByRef g As CrateGeom, ByRef panelSpan As Double, ByRef ruleOff As Boolean)
     Dim p As Double
     panelSpan = 0: ruleOff = True
+    gHouseSV = g.sVert: gHouseHR = g.hRail: gHouseSL = g.sLid: gHouseSS = g.sLidShort
     If ShopNum("PanelSpanMax", p) And p > 0 Then
         panelSpan = p: ruleOff = False
         If g.hasWalls Then
@@ -92,6 +100,21 @@ Private Sub CountMembers(ByRef g As CrateGeom, ByRef c As Rule1Counts)
     End If
 End Sub
 
+' Pieces of one wall frame as BuildHouseMembers cuts them: full-height verticals, top and bottom rails,
+' mid rails cut between verticals, optional diagonals (seam doubling is not counted).
+Private Function WallPieces(ByVal nV As Long, ByVal nR As Long, ByVal diag As Boolean) As Long
+    Dim p As Long
+    p = nV + IIf(nR >= 2, 2, nR)
+    If nR > 2 Then p = p + (nR - 2) * (nV - 1)
+    If diag And nV > 1 And nR > 1 Then p = p + (nV - 1) * (nR - 1)
+    WallPieces = p
+End Function
+
+' Lid: long cleats run full length, cross cleats are cut between the long cleats.
+Private Function LidPieces(ByVal nLL As Long, ByVal nLX As Long) As Long
+    If nLL > 1 Then LidPieces = nLL + nLX * (nLL - 1) Else LidPieces = nLL + nLX
+End Function
+
 Private Function LargestBay(ByVal span As Double, ByVal s As Double, ByVal m As Double) As Double
     Dim n As Long, bay As Double
     n = NEven(span, s, m)
@@ -104,25 +127,33 @@ End Function
 Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal ruleOff As Boolean)
     Dim base As Rule1Counts, cap As Rule1Counts
     Dim origSV As Double, origHR As Double, origSL As Double, origSS As Double
-    Dim addN As Long, parts As String, maxBayIn As Double, bayW As Double, bayL As Double
+    Dim addN As Long, addP As Long, parts As String, maxBayIn As Double, bayW As Double, bayL As Double, dg As Boolean
     gRuleCleatsStat = "off": gRuleCleatsDet = ""
     If ruleOff Then Exit Sub
-    origSV = g.sVert: origHR = g.hRail: origSL = g.sLid: origSS = g.sLidShort
+    ' g already holds the capped limits (ApplyPanelSpanCap); count again with the house limits for the base line
+    origSV = gHouseSV: origHR = gHouseHR: origSL = gHouseSL: origSS = gHouseSS
+    CountMembers g, cap
     g.sVert = origSV: g.hRail = origHR: g.sLid = origSL: g.sLidShort = origSS
     CountMembers g, base
-    g.sVert = Application.Min(origSV, panelSpan)
-    g.hRail = Application.Min(origHR, panelSpan)
-    g.sLid = Application.Min(origSL, panelSpan)
-    g.sLidShort = Application.Min(origSS, panelSpan)
-    CountMembers g, cap
-    addN = 0
+    If g.hasWalls Then
+        g.sVert = Application.Min(origSV, panelSpan)
+        g.hRail = Application.Min(origHR, panelSpan)
+    End If
+    If g.hasLid Then
+        g.sLid = Application.Min(origSL, panelSpan)
+        g.sLidShort = Application.Min(origSS, panelSpan)
+    End If
+    addN = 0: addP = 0: dg = (g.diag Or g.diagForced)
     If g.hasWalls Then
         addN = addN + 2 * (cap.nVS - base.nVS) + 2 * (cap.nRS - base.nRS) + 2 * (cap.nVE - base.nVE) + 2 * (cap.nRE - base.nRE)
+        addP = addP + 2 * (WallPieces(cap.nVS, cap.nRS, dg) - WallPieces(base.nVS, base.nRS, dg)) + _
+                      2 * (WallPieces(cap.nVE, cap.nRE, dg) - WallPieces(base.nVE, base.nRE, dg))
         parts = "side walls +" & (cap.nVS - base.nVS) & " verticals +" & (cap.nRS - base.nRS) & " rail each, " & _
                 "end walls +" & (cap.nVE - base.nVE) & " vertical +" & (cap.nRE - base.nRE) & " rail each"
     End If
     If g.hasLid Then
         addN = addN + (cap.nLL - base.nLL) + (cap.nLX - base.nLX)
+        addP = addP + LidPieces(cap.nLL, cap.nLX) - LidPieces(base.nLL, base.nLX)
         If Len(parts) > 0 Then parts = parts & ", "
         parts = parts & "lid +" & (cap.nLL - base.nLL) & " long +" & (cap.nLX - base.nLX) & " cross cleats"
     End If
@@ -143,11 +174,13 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
         If bayW > maxBayIn Then maxBayIn = bayW
         If bayL > maxBayIn Then maxBayIn = bayL
     End If
-    If addN <= 0 Then
+    If addN <= 0 Or addP <= 0 Then
         gRuleCleatsStat = "OK"
         gRuleCleatsDet = "no extra members needed (max bay " & NumTxt(maxBayIn) & " in, limit " & NumTxt(panelSpan) & " in)"
     Else
-        gRuleCleatsStat = "OK +" & addN & " cleats"
+        gRuleCleatsStat = "OK +" & addP & " pcs"
+        parts = parts & " = " & addN & " more frame / cleat lines, +" & addP & " pieces (verticals run full height; " & _
+            "mid rails and lid cross cleats are cut between them)"
         gRuleCleatsDet = parts & " (bays were up to " & NumTxt(Application.Max(origSV, origHR)) & " x " & _
             NumTxt(Application.Max(origSL, origSS)) & " in, max " & NumTxt(panelSpan) & " in; largest remaining bay " & _
             NumTxt(maxBayIn) & " in)"
@@ -167,7 +200,7 @@ Private Sub ForkSpreadPair(ByRef g As CrateGeom, ByRef iBest As Long, ByRef jBes
     nGap = g.nSkid - 1
     iBest = 1: jBest = nGap: best = 1E+30
     For i = 1 To nGap
-        For j = i To nGap
+        For j = i + 1 To nGap
             ci = OpeningCenter(g, i)
             cj = OpeningCenter(g, j)
             If Abs((ci + cj) / 2# - g.ODL / 2#) < best - 0.001 Or _
@@ -210,19 +243,22 @@ Public Sub EvaluateRule2(ByRef g As CrateGeom)
     End If
     If spreadSet And spreadMax > 0 And g.nSkid > 1 Then
         ForkSpreadPair g, i1, i2
-        inner1 = g.skidX(i1) + g.sF
-        inner2 = g.skidX(i2)
-        outer1 = g.skidX(i1)
-        outer2 = g.skidX(i2) + g.sF
-        If tineSet And tineW > 0 Then
-            sMin = (inner2 - inner1) + 2# * tineW
-            sMax = (outer2 + g.forkGap) - outer1
-        Else
-            sMin = inner2 - inner1
-            sMax = outer2 + g.forkGap - outer1
-        End If
+        ' opening k spans skidX(k) + sF .. skidX(k + 1): tines at the inner edges of the pair give the least spread,
+        ' at the outer edges the largest
+        inner1 = g.skidX(i1 + 1)
+        inner2 = g.skidX(i2) + g.sF
+        outer1 = g.skidX(i1) + g.sF
+        outer2 = g.skidX(i2 + 1)
+        sMin = inner2 - inner1
+        If tineSet And tineW > 0 Then sMin = sMin + 2# * tineW
+        sMax = outer2 - outer1
         usable = Application.Min(sMax, spreadMax)
-        gRuleForkDet = "opening " & NumTxt(g.forkGap) & " x " & NumTxt(g.hSkid) & "; set tines " & NumTxt(sMin) & "-" & NumTxt(usable) & " in outside"
+        If sMin > usable + 0.001 Then
+            gRuleForkDet = "opening " & NumTxt(g.forkGap) & " x " & NumTxt(g.hSkid) & "; no tine setting fits (needs " & _
+                NumTxt(sMin) & " in outside, openings / forklift allow " & NumTxt(usable) & " in)"
+        Else
+            gRuleForkDet = "opening " & NumTxt(g.forkGap) & " x " & NumTxt(g.hSkid) & "; set tines " & NumTxt(sMin) & "-" & NumTxt(usable) & " in outside"
+        End If
         If sMin > spreadMax + 0.001 Then
             reason = reason & IIf(Len(reason) > 0, "; ", "") & "spread " & NumTxt(sMin) & " in > max " & NumTxt(spreadMax) & " in"
             AddWarn g, "Fork spread needs at least " & NumTxt(sMin) & " in outside, over ForkSpreadMax " & NumTxt(spreadMax) & " in"
@@ -314,40 +350,41 @@ Public Sub FinishDesignRules(ByRef g As CrateGeom)
     Dim tipMax As Double, lidFb As Double, pcf As Double, psf As Double
     Dim wtCls As String, wtLb As Double, wtSet As Boolean, dns As String
     Dim ratio As Double, narrow As Double, tare As Double, P As Double, q As Double
-    Dim stress As Double, fam As String
-    gRuleStackStat = "OK": gRuleStackDet = ""
-    dns = UCase$(Trim$(ShopText("DoNotStack")))
-    If dns = "YES" Or dns = "Y" Then
-        gRuleStackStat = "Do not stack"
-        gRuleStackDet = "Do not stack flag set"
-        AddNote g, "Mark crate DO NOT STACK"
-        GoTo WeightLine
-    End If
+    Dim stress As Double, fam As String, tipBad As Boolean
+    gRuleStackStat = "OK": gRuleStackDet = "": tipBad = False
+    wtSet = WeightInput(ShopText("JobWeight"), wtLb, wtCls)
     If Not g.palletOnly Then
         If Not ShopNum("TipRatioMax", tipMax) Or tipMax <= 0 Then tipMax = 1.5
         narrow = Application.Min(g.ODL, g.ODW)
         If narrow > 0 Then
             ratio = g.ODH / narrow
             If ratio > tipMax + 0.001 Then
+                tipBad = True
                 gRuleStackStat = "needs attention"
                 gRuleStackDet = "tip-over ratio " & NumTxt(ratio) & " (H " & NumTxt(g.ODH) & " / base " & NumTxt(narrow) & ", max " & NumTxt(tipMax) & ")"
                 AddWarn g, "tip-over risk: height " & NumTxt(g.ODH) & " is " & NumTxt(ratio) & " x the narrow base " & _
                     NumTxt(narrow) & " (max " & NumTxt(tipMax) & ") - widen the base / add outriggers / brace in transit"
+            Else
+                gRuleStackDet = "tip-over ratio " & NumTxt(ratio) & " OK (max " & NumTxt(tipMax) & ")"
             End If
         End If
     End If
-    wtSet = WeightInput(ShopText("JobWeight"), wtLb, wtCls)
+    dns = UCase$(Trim$(ShopText("DoNotStack")))
+    If dns = "YES" Or dns = "Y" Then
+        If Not tipBad Then gRuleStackStat = "Do not stack"
+        gRuleStackDet = gRuleStackDet & IIf(Len(gRuleStackDet) > 0, "; ", "") & "Do not stack flag set - no stack check"
+        AddNote g, "Mark crate DO NOT STACK"
+        GoTo WeightLine
+    End If
     If Not wtSet Then
         AddNote g, "stackable: unknown (no weight)"
         If gRuleStackStat = "OK" Then gRuleStackStat = "tip OK, stack ?"
-        If InStr(1, gRuleStackDet, "stack", vbTextCompare) = 0 Then
-            gRuleStackDet = gRuleStackDet & IIf(Len(gRuleStackDet) > 0, "; ", "") & "no weight for stack check"
-        End If
+        gRuleStackDet = gRuleStackDet & IIf(Len(gRuleStackDet) > 0, "; ", "") & "stackable: unknown (no weight)"
         GoTo WeightLine
     End If
     If WeightNeedsAttention(wtCls) Then
         gRuleStackStat = "needs attention"
-        gRuleStackDet = wtCls & ": enter actual weight or engineer the lid"
+        gRuleStackDet = gRuleStackDet & IIf(Len(gRuleStackDet) > 0, "; ", "") & wtCls & ": enter actual weight or engineer the lid"
         AddWarn g, "over 1,500 lb: enter the actual weight or engineer the lid"
         GoTo WeightLine
     End If
@@ -358,7 +395,7 @@ Public Sub FinishDesignRules(ByRef g As CrateGeom)
     P = wtLb + tare
     q = P / (g.ODL * g.ODW)
     stress = StackBeamStress(g, q, fam)
-    gRuleStackDet = "model: " & fam & " as simple beams under uniform load - confirm; stress " & NumTxt(stress) & _
+    gRuleStackDet = gRuleStackDet & IIf(Len(gRuleStackDet) > 0, "; ", "") & "model: " & fam & " as simple beams under uniform load - confirm; stress " & NumTxt(stress) & _
         " psi vs " & NumTxt(lidFb) & " psi; load " & NumTxt(P) & " lb (tare " & NumTxt(tare) & " lb)"
     If stress > lidFb + 0.001 Then
         gRuleStackStat = "needs attention"
@@ -371,7 +408,7 @@ WeightLine:
     If wtSet Then
         gWeightLine = "weight " & NumTxt(wtLb) & " lb" & IIf(Len(wtCls) > 0, " (" & wtCls & ")", "")
     Else
-        gWeightLine = "weight unknown – house style assumed"
+        gWeightLine = "weight unknown " & ChrW(8211) & " house style assumed"
     End If
     WriteDesignRuleResults
 End Sub
@@ -380,53 +417,121 @@ Public Sub WriteDesignRuleResults()
     Dim c As Range
     On Error Resume Next
     Set c = ShopCell("RuleCleats")
-    If Not c Is Nothing Then c.Value = gRuleCleatsStat
+    If Not c Is Nothing Then c.Value = gRuleCleatsStat: PutRuleDetail c, gRuleCleatsDet
     Set c = ShopCell("RuleFork")
-    If Not c Is Nothing Then c.Value = gRuleForkStat
+    If Not c Is Nothing Then c.Value = gRuleForkStat: PutRuleDetail c, gRuleForkDet
     Set c = ShopCell("RuleStack")
-    If Not c Is Nothing Then c.Value = gRuleStackStat
+    If Not c Is Nothing Then c.Value = gRuleStackStat: PutRuleDetail c, gRuleStackDet
     On Error GoTo 0
 End Sub
+
+' Detail text in AI next to each result (kept so the status line survives a reopen / VBA reset).
+Private Sub PutRuleDetail(ByVal c As Range, ByVal txt As String)
+    With c.Offset(0, 1)
+        .Value = txt
+        .Font.Size = 8
+        .Font.Color = SLATE
+        .WrapText = False
+    End With
+End Sub
+
+' After a reopen or VBA reset the module variables are empty: reload them from the result cells.
+Private Sub RestoreRuleGlobals()
+    Dim c As Range, lb As Double, cls As String
+    If Len(gRuleCleatsStat & gRuleForkStat & gRuleStackStat) > 0 Then Exit Sub
+    On Error Resume Next
+    Set c = ShopCell("RuleCleats")
+    If Not c Is Nothing Then
+        gRuleCleatsStat = CStr(c.Value & ""): gRuleCleatsDet = CStr(c.Offset(0, 1).Value & "")
+    End If
+    Set c = Nothing: Set c = ShopCell("RuleFork")
+    If Not c Is Nothing Then
+        gRuleForkStat = CStr(c.Value & ""): gRuleForkDet = CStr(c.Offset(0, 1).Value & "")
+    End If
+    Set c = Nothing: Set c = ShopCell("RuleStack")
+    If Not c Is Nothing Then
+        gRuleStackStat = CStr(c.Value & ""): gRuleStackDet = CStr(c.Offset(0, 1).Value & "")
+    End If
+    If Len(gRuleCleatsStat & gRuleForkStat & gRuleStackStat) > 0 Then
+        If WeightInput(ShopText("JobWeight"), lb, cls) Then
+            gWeightLine = "weight " & NumTxt(lb) & " lb" & IIf(Len(cls) > 0, " (" & cls & ")", "")
+        Else
+            gWeightLine = "weight unknown " & ChrW(8211) & " house style assumed"
+        End If
+    End If
+    On Error GoTo 0
+End Sub
+
+Public Function DesignRulesAvailable() As Boolean
+    RestoreRuleGlobals
+    DesignRulesAvailable = (Len(gRuleCleatsStat & gRuleForkStat & gRuleStackStat) > 0)
+End Function
 
 Public Sub ClearDesignRuleResults()
     gRuleCleatsStat = "": gRuleCleatsDet = "": gRuleForkStat = "": gRuleForkDet = ""
     gRuleStackStat = "": gRuleStackDet = "": gWeightLine = ""
     On Error Resume Next
-    ShopCell("RuleCleats").ClearContents
-    ShopCell("RuleFork").ClearContents
-    ShopCell("RuleStack").ClearContents
+    ShopCell("RuleCleats").Resize(1, 2).ClearContents
+    ShopCell("RuleFork").Resize(1, 2).ClearContents
+    ShopCell("RuleStack").Resize(1, 2).ClearContents
     On Error GoTo 0
 End Sub
 
 Public Function DesignRulesStatusShort() As String
-    Dim p As String
+    Dim p As String, sep As String, w As String, a As Long, b As Long
+    RestoreRuleGlobals
+    sep = " " & ChrW(183) & " "
     p = ""
-    If Len(gRuleCleatsStat) > 0 Then p = "Cleats " & RuleShortPart(gRuleCleatsStat)
-    If Len(gRuleForkStat) > 0 Then
-        p = p & IIf(Len(p) > 0, " · ", "") & "Fork " & RuleShortPart(gRuleForkStat)
-    End If
-    If Len(gRuleStackStat) > 0 Then
-        p = p & IIf(Len(p) > 0, " · ", "") & RuleStackShort(gRuleStackStat)
-    End If
-    If Len(gWeightLine) > 0 Then p = p & IIf(Len(p) > 0, " | ", "") & gWeightLine
+    If Len(gRuleCleatsStat) > 0 Then p = CleatsShort(gRuleCleatsStat)
+    If Len(gRuleForkStat) > 0 Then p = p & IIf(Len(p) > 0, sep, "") & ForkShort(gRuleForkStat)
+    If Len(gRuleStackStat) > 0 Then p = p & IIf(Len(p) > 0, sep, "") & RuleStackShort(gRuleStackStat)
+    w = gWeightLine
+    a = InStr(1, w, "("): b = InStrRev(w, ")")
+    If a > 0 And b > a Then w = "weight " & Mid$(w, a + 1, b - a - 1)
+    If Len(w) > 0 Then p = p & IIf(Len(p) > 0, " | ", "") & w
     DesignRulesStatusShort = p
 End Function
 
-Private Function RuleShortPart(ByVal s As String) As String
-    RuleShortPart = s
+Private Function CleatsShort(ByVal s As String) As String
+    If Left$(s, 4) = "OK +" Then
+        CleatsShort = "Cleats +" & Split(Mid$(s, 5), " ")(0)
+    ElseIf s = "off" Then
+        CleatsShort = "Cleats off"
+    Else
+        CleatsShort = "Cleats " & s
+    End If
+End Function
+
+Private Function ForkShort(ByVal s As String) As String
+    If s = "OK, 4-way suggested" Then
+        ForkShort = "Fork OK, 4-way?"
+    Else
+        ForkShort = "Fork " & s
+    End If
 End Function
 
 Private Function RuleStackShort(ByVal s As String) As String
     Select Case s
         Case "tip OK, stack ?": RuleStackShort = "Tip OK, stack ?"
         Case "tip OK, stack OK": RuleStackShort = "Tip OK, stack OK"
-        Case "Do not stack": RuleStackShort = "Do not stack"
+        Case "Do not stack": RuleStackShort = "Tip OK, do not stack"
+        Case "needs attention"
+            If InStr(1, gRuleStackDet, "tip-over ratio", vbTextCompare) > 0 And InStr(1, gRuleStackDet, " OK (max", vbTextCompare) = 0 Then
+                If Left$(gWeightLine, 14) = "weight unknown" Or InStr(1, gRuleStackDet, "Do not stack flag", vbTextCompare) > 0 Then
+                    RuleStackShort = "Tip needs attention"
+                Else
+                    RuleStackShort = "Tip/stack needs attention"
+                End If
+            Else
+                RuleStackShort = "Stack needs attention"
+            End If
         Case Else: RuleStackShort = s
     End Select
 End Function
 
 Public Function DesignRulesHoverDetail() As String
     Dim s As String
+    RestoreRuleGlobals
     s = "Rule 1 cleats: " & gRuleCleatsStat & IIf(Len(gRuleCleatsDet) > 0, " - " & gRuleCleatsDet, "")
     s = s & vbCrLf & "Rule 2 fork: " & gRuleForkStat & IIf(Len(gRuleForkDet) > 0, " - " & gRuleForkDet, "")
     s = s & vbCrLf & "Rule 3 stack/tip: " & gRuleStackStat & IIf(Len(gRuleStackDet) > 0, " - " & gRuleStackDet, "")
@@ -435,6 +540,7 @@ Public Function DesignRulesHoverDetail() As String
 End Function
 
 Public Function DesignRulesNeedsAttention() As Boolean
+    RestoreRuleGlobals
     DesignRulesNeedsAttention = (InStr(1, gRuleForkStat, "needs attention", vbTextCompare) > 0) Or _
         (InStr(1, gRuleStackStat, "needs attention", vbTextCompare) > 0)
 End Function
@@ -525,7 +631,10 @@ Private Sub RuleInputRow(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal nm A
     Set cBas = ws.Range("AI" & rowNum)
     cLbl.Value = lbl
     cLbl.Font.Size = 9
-    cLbl.WrapText = True
+    ' one readable line: label spans AD:AG and shrinks to fit (wrapped text in a single-height row showed only the first words)
+    ws.Range("AD" & rowNum & ":AG" & rowNum).Merge
+    cLbl.WrapText = False
+    cLbl.ShrinkToFit = True
     cLbl.VerticalAlignment = xlTop
     cVal.Interior.Color = INPUT_FILL
     cVal.Font.Size = 11
@@ -541,8 +650,8 @@ Private Sub RuleInputRow(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal nm A
     cBas.Value = basis
     cBas.Font.Size = 8
     cBas.Font.Color = SLATE
-    cBas.WrapText = True
-    cBas.ShrinkToFit = True
+    cBas.WrapText = False  ' basis overflows to the right (AJ onward is empty)
+    cBas.ShrinkToFit = False
     cBas.VerticalAlignment = xlTop
     SetRangeNote cVal, basis
     On Error Resume Next
