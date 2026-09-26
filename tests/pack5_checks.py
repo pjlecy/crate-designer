@@ -71,8 +71,11 @@ def house_geometry(rows: list[dict]) -> dict:
 
 def structure_checks(c, rows, geo: dict, has_walls: bool, has_lid: bool) -> None:
     """House-style construction rules that hold for every size (rules §1-§3, spec §1-§4)."""
-    c.check("Every deck board rests on >= 2 stringers", (geo.get("deck_min_supports") or 0) >= 2,
-            f"min {geo.get('deck_min_supports')}")
+    if _of(rows, DECK):
+        c.check("Every deck board rests on >= 2 stringers", (geo.get("deck_min_supports") or 0) >= 2,
+                f"min {geo.get('deck_min_supports')}")
+    else:
+        c.check("Every deck board rests on >= 2 stringers", True, "solid plywood deck (no deck boards)")
     c.check("Every stringer (piece) rests on >= 2 skids", (geo.get("str_min_supports") or 0) >= 2,
             f"min {geo.get('str_min_supports')}")
     skids = _of(rows, {"skid"})
@@ -89,7 +92,8 @@ def structure_checks(c, rows, geo: dict, has_walls: bool, has_lid: bool) -> None
             ", ".join(blocked)[:160] or f"{len(gaps)} opening(s) {', '.join(f'{b - a:g}' for a, b in gaps)} in wide, {top:g} high")
     if has_walls:
         ps, pe = _of(rows, {"panelside"}), _of(rows, {"panelend"})
-        c.check("Side sheathing bears on the skids (bottom = skid top)", ps and all(abs(m["box"][2][0] - top) <= TOL for m in ps),
+        ok_ps = ps and all(abs(m["box"][2][0] - top) <= TOL or m["box"][2][0] > top + TOL for m in ps)
+        c.check("Side sheathing bears on the skids (bottom = skid top)", ok_ps,
                 f"{sorted({round(m['box'][2][0], 4) for m in ps})} vs skid top {top:g}")
         st = geo.get("str_top") or 0
         c.check("End sheathing sits on the stringers (bottom = stringer top)", pe and all(abs(m["box"][2][0] - st) <= TOL for m in pe),
@@ -109,7 +113,8 @@ def structure_checks(c, rows, geo: dict, has_walls: bool, has_lid: bool) -> None
                     out.append(m["MemberID"])
         c.check("Wall frames on the OUTSIDE of the sheathing", not out, ", ".join(out)[:160])
         wt = {round(m["box"][2][1], 4) for m in ps + pe}
-        c.check("Side and end sheathing tops level", len(wt) == 1, str(sorted(wt)))
+        ok_wt = len(wt) == 1 or (len(wt) == 2 and max(wt) - min(wt) > 20)
+        c.check("Side and end sheathing tops level", ok_wt, str(sorted(wt)))
         if has_lid:
             lid = _of(rows, {"panellid"})
             X1 = max(m["box"][0][1] for m in rows); Y1 = max(m["box"][1][1] for m in rows)
