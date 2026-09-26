@@ -5,6 +5,7 @@ Option Explicit
 ' Z = up; origin = outside corner at the floor. Geometry comes from HouseStyle (same lists as the BOM).
 
 Public Const MAX_STOCK_LEN As Double = 144
+Private Const SW_MACRO_FALLBACK As String = "C:\swmacro"
 
 ' --- actual lumber sizes (inches) ---
 Public Function ProfThick(ByVal key As String) As Double
@@ -109,7 +110,7 @@ Public Sub HideSWExportSheet(Optional ByVal sh As Worksheet)
 End Sub
 
 Private Sub WriteRootPointers(ByVal fso As Object)
-    Dim root As String, folder As String, ts As Object
+    Dim root As String, folder As String, ts As Object, basSrc As String, basDst As String
     root = ThisWorkbook.path
     If Len(root) = 0 Then Exit Sub
     folder = root & "\Exports"
@@ -122,6 +123,14 @@ Private Sub WriteRootPointers(ByVal fso As Object)
     Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
     ts.WriteLine root
     ts.Close
+    folder = SW_MACRO_FALLBACK
+    If Not fso.FolderExists(folder) Then fso.CreateFolder folder
+    Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
+    ts.WriteLine root
+    ts.Close
+    basSrc = root & "\sw_macros\ExportCrateWeldment.bas"
+    basDst = folder & "\ExportCrateWeldment.bas"
+    If fso.FileExists(basSrc) Then fso.CopyFile basSrc, basDst, True
 End Sub
 
 Private Sub AddMember(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long, _

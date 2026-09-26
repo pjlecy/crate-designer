@@ -47,11 +47,10 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     Dim n As Long
     Dim root As String, csvPath As String, macroPath As String, exePath As String
     Dim fso As Object
-    Dim i As Long, j As Long
+    Dim i As Long
     Dim statusCell As Range
     Dim runErr As Long
-    Dim modules As Variant, procs As Variant
-    Dim launched As Boolean
+    Dim summary As String, failDetail As String, statusLine As String
 
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     Set statusCell = ws.Range("P8")
@@ -95,18 +94,6 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     statusCell.Font.Color = RGB(22, 101, 52)
     statusCell.Font.Size = 8
 
-    If Not fso.FileExists(macroPath) Then
-        statusCell.Value = "CSV ready — build ExportCrateWeldment.swp first (sw_macros\SW_REBUILD_STEPS.md)"
-        If Not silent Then
-            MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & csvPath & vbCrLf & vbCrLf & _
-                   "The SolidWorks macro has not been built yet:" & vbCrLf & _
-                   "import sw_macros\ExportCrateWeldment.bas in SolidWorks and save it as" & vbCrLf & _
-                   "sw_macros\ExportCrateWeldment.swp (see sw_macros\SW_REBUILD_STEPS.md).", _
-                   vbInformation, "Export to SolidWorks"
-        End If
-        GoTo Finish
-    End If
-
     On Error Resume Next
     Set swApp = GetObject(, "SldWorks.Application")
     On Error GoTo 0
@@ -114,25 +101,15 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     If swApp Is Nothing Then
         exePath = FindSolidWorksExe()
         If Len(exePath) = 0 Then
-            statusCell.Value = "CSV ready — SolidWorks not installed on this PC"
-            If Not silent Then
-                MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & _
-                       csvPath & vbCrLf & vbCrLf & _
-                       "SolidWorks was not found on this PC." & vbCrLf & _
-                       "On a PC with SolidWorks:" & vbCrLf & _
-                       "  1. Optional: run CreateLumberProfiles once" & vbCrLf & _
-                       "  2. Tools > Macro > Run > ExportCrateWeldment.swp (main)" & vbCrLf & _
-                       "     (builds solids even without weldment profiles)", _
-                       vbInformation, "Export to SolidWorks"
-            End If
-            GoTo Finish
+            failDetail = "SolidWorks was not found on this PC."
+            GoTo SwFail
         End If
 
         statusCell.Value = "Starting SolidWorks..."
         On Error Resume Next
         Shell """" & exePath & """", vbNormalFocus
         On Error GoTo 0
-        For i = 1 To 40
+        For i = 1 To 120
             Application.Wait Now + TimeSerial(0, 0, 1)
             On Error Resume Next
             Set swApp = GetObject(, "SldWorks.Application")
@@ -142,53 +119,67 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     End If
 
     If swApp Is Nothing Then
-        statusCell.Value = "CSV ready — open SolidWorks, then click Export again"
+        failDetail = "SolidWorks did not start within 120 seconds."
+        GoTo SwFail
+    End If
+
+    swApp.Visible = True
+    statusCell.Value = "Building crate in SolidWorks..."
+    Application.StatusBar = "Building crate in SolidWorks..."
+    ' Wait up to 5 minutes for SolidWorks COM instead of the default OLE-server-busy prompt.
+    On Error Resume Next
+    Application.OLERequestPendingTimeout = 300000
+    On Error GoTo 0
+
+    summary = ""
+    On Error GoTo BuildErr
+    summary = SWDirectBuild.BuildCrateFromCsv(root, True)
+    On Error GoTo 0
+    Application.StatusBar = False
+
+    If Left$(summary, 2) = "OK" Then
+        statusLine = SwBuildStatusLine(summary)
+        statusCell.Value = "Built in SolidWorks: " & statusLine
+        statusCell.Font.Color = RGB(22, 101, 52)
+        statusCell.Font.Size = 8
         If Not silent Then
-            MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & _
-                   csvPath & vbCrLf & vbCrLf & _
-                   "Open SolidWorks, then click Export to SolidWorks again.", _
-                   vbInformation, "Export to SolidWorks"
+            MsgBox summary & vbCrLf & vbCrLf & "Switch to SolidWorks to see the part.", vbInformation, "Export to SolidWorks"
         End If
         GoTo Finish
     End If
 
-    swApp.Visible = True
-    launched = False
-    ' Try common module/proc names; preferred entry is main
-    modules = Array("ExportCrateWeldment", "Macro1", "")
-    procs = Array("main", "ExportCrateWeldment")
-    For i = LBound(modules) To UBound(modules)
-        For j = LBound(procs) To UBound(procs)
-            On Error Resume Next
-            Err.Clear
-            swApp.RunMacro2 macroPath, CStr(modules(i)), CStr(procs(j)), 1, runErr
-            If Err.Number = 0 And runErr = 0 Then
-                launched = True
-                On Error GoTo 0
-                GoTo AfterRun
+    failDetail = summary
+    If fso.FileExists(macroPath) Then
+        On Error Resume Next
+        Err.Clear
+        swApp.RunMacro2 macroPath, "ExportCrateWeldment", "main", 1, runErr
+        If Err.Number = 0 And runErr = 0 Then
+            statusCell.Value = "Built via ExportCrateWeldment.swp (direct build failed)"
+            statusCell.Font.Color = RGB(22, 101, 52)
+            If Not silent Then
+                MsgBox "Direct build failed; the .swp macro ran instead." & vbCrLf & vbCrLf & _
+                       "Check SolidWorks for the new part.", vbInformation, "Export to SolidWorks"
             End If
-            Err.Clear
-            On Error GoTo 0
-        Next j
-    Next i
+            GoTo Finish
+        End If
+        Err.Clear
+        On Error GoTo 0
+    End If
+    GoTo SwFail
 
-AfterRun:
-    If Not launched Then
-        statusCell.Value = "CSV ready — run ExportCrateWeldment.swp (main) in SolidWorks"
-        If Not silent Then
-            MsgBox "SolidWorks is open. Layout CSV is ready." & vbCrLf & vbCrLf & _
-                   "Tools > Macro > Run > sw_macros\ExportCrateWeldment.swp" & vbCrLf & _
-                   "(runs main - builds solids; profiles optional)." & vbCrLf & vbCrLf & _
-                   "Optional first time: run CreateLumberProfiles in that file.", _
-                   vbInformation, "Export to SolidWorks"
-        End If
-    Else
-        statusCell.Value = "SolidWorks macro launched (" & n & " members)"
-        If Not silent Then
-            MsgBox "Sent " & n & " members to SolidWorks." & vbCrLf & _
-                   "Check SolidWorks for the new part (weldment and/or solid boxes).", _
-                   vbInformation, "Export to SolidWorks"
-        End If
+BuildErr:
+    Application.StatusBar = False
+    failDetail = "ERROR: " & Err.Description
+    GoTo SwFail
+
+SwFail:
+    Application.StatusBar = False
+    statusCell.Value = "CSV written — SolidWorks build failed"
+    statusCell.Font.Color = RGB(185, 28, 28)
+    statusCell.Font.Size = 8
+    If Not silent Then
+        MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & csvPath & vbCrLf & vbCrLf & _
+               failDetail & vbCrLf & vbCrLf & SwFallbackSteps(), vbExclamation, "Export to SolidWorks"
     End If
 
 Finish:
@@ -197,6 +188,34 @@ Finish:
     ProtectDesignerSheet ws
     On Error GoTo 0
 End Sub
+
+Private Function SwBuildStatusLine(ByVal summary As String) As String
+    Dim bodies As String, cut As String, p As Long, q As Long
+    bodies = "?"
+    cut = "?"
+    p = InStr(1, summary, "Bodies in the CSV:", vbTextCompare)
+    If p > 0 Then
+        q = InStr(p, summary, vbCrLf)
+        bodies = Trim$(Mid$(summary, p + Len("Bodies in the CSV:"), IIf(q > p, q - p - Len("Bodies in the CSV:"), 80)))
+        If InStr(bodies, " ") > 0 Then bodies = Left$(bodies, InStr(bodies, " ") - 1)
+    End If
+    p = InStr(1, summary, "Cut list items:", vbTextCompare)
+    If p > 0 Then
+        q = InStr(p, summary, vbCrLf)
+        cut = Trim$(Mid$(summary, p + Len("Cut list items:"), IIf(q > p, q - p - Len("Cut list items:"), 40)))
+        If InStr(cut, " ") > 0 Then cut = Left$(cut, InStr(cut, " ") - 1)
+    End If
+    SwBuildStatusLine = bodies & " bodies, " & cut & " cut-list items"
+End Function
+
+Private Function SwFallbackSteps() As String
+    SwFallbackSteps = "Manual fallback in SolidWorks:" & vbCrLf & _
+        "1. Tools > Macro > New... > save as C:\swmacro\ExportCrateWeldment.swp" & vbCrLf & _
+        "2. In the VBA editor: File > Import File... > C:\swmacro\ExportCrateWeldment.bas > Open" & vbCrLf & _
+        "3. Delete the empty Module1, File > Save, close the editor" & vbCrLf & _
+        "4. Tools > Macro > Run... > pick the .swp > main" & vbCrLf & vbCrLf & _
+        "Export copies the .bas to C:\swmacro\ and writes C:\swmacro\crate_root.txt on each export."
+End Function
 
 Private Function FindSolidWorksExe() As String
     Dim fso As Object, p As String
