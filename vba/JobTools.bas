@@ -103,8 +103,12 @@ Public Sub SetupTravelerPrint()
     Set cl = ThisWorkbook.Worksheets("Cut List")
     lastRow = Application.Max(6, cl.Cells(cl.Rows.Count, 1).End(xlUp).row, cl.Cells(cl.Rows.Count, 10).End(xlUp).row)
     FitWide cl, "$A$1:$S$" & lastRow, "$1:$5", True
-    lastRow = 81: lastCol = 40
-    ShapesExtent DesignerWs(), "NestDiag", lastRow, lastCol
+    If LayoutRevAtLeastAA() Then
+        lastRow = 103: lastCol = 40
+    Else
+        lastRow = 81: lastCol = 40
+        ShapesExtent DesignerWs(), "NestDiag", lastRow, lastCol
+    End If
     FitWide DesignerWs(), "$A$1:$AN$" & lastRow, "", True
     FitWide ThisWorkbook.Worksheets("Purchase Summary"), "$A$1:$K$36", "$1:$2", False
     Set lay = ThisWorkbook.Worksheets("Layout")

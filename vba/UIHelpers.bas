@@ -65,7 +65,7 @@ Private Function StatusLineShort(ByVal errPart As String, ByVal unchecked As Str
         End If
     End If
     If Len(parts) = 0 Then parts = "Ready - enter size and press Generate"
-    StatusLineShort = Left$(parts, 120)
+    StatusLineShort = Left$(parts, 200)
 End Function
 
 Private Function T10DisplaySummary(ByVal fullText As String) As String
@@ -108,14 +108,20 @@ Public Sub EnsureT10DisplayLayout(ByVal ws As Worksheet)
     On Error Resume Next
     ws.Unprotect Password:=""
     ws.Range("T10:AA11").UnMerge
-    ws.Range("AB10:AE10").Merge
-    ws.Range("AB10:AE10").WrapText = False
-    ws.Range("AB10:AE10").ShrinkToFit = False
-    ws.Range("AB10:AE10").Font.Size = 9
-    ws.Range("AB10:AE10").VerticalAlignment = xlCenter
+    If LayoutRevAtLeastAA() Then
+        ws.Range("AB10:AE10").UnMerge
+        ws.Range("AB10:AE10").ClearContents
+        ws.Range("AB10:AE10").Locked = True
+    Else
+        ws.Range("AB10:AE10").Merge
+        ws.Range("AB10:AE10").WrapText = False
+        ws.Range("AB10:AE10").ShrinkToFit = False
+        ws.Range("AB10:AE10").Font.Size = 9
+        ws.Range("AB10:AE10").VerticalAlignment = xlCenter
+        ws.Range("AB10:AE10").Locked = False
+    End If
     ws.Range("T10").NumberFormat = ";;;"
     ws.Range("T10").Locked = False
-    ws.Range("AB10:AE10").Locked = False
     If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
     On Error GoTo 0
 End Sub
@@ -135,6 +141,12 @@ Public Sub ApplyT10Message(ByVal ws As Worksheet, ByVal fullText As String, ByVa
     End If
     On Error Resume Next
     ws.Range("T10:AA11").UnMerge
+    If LayoutRevAtLeastAA() Then
+        On Error GoTo 0
+        ws.Range("T10").NumberFormat = ";;;"
+        ws.Range("T10").Locked = False
+        Exit Sub
+    End If
     ws.Range("AB10:AE10").Merge
     On Error GoTo 0
     ws.Range("T10").NumberFormat = ";;;"
@@ -167,7 +179,7 @@ End Sub
 Public Sub ClearT10Message(Optional ByVal ws As Worksheet)
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     ws.Range("T10").ClearContents
-    If LayoutRevAtLeastX() Then
+    If LayoutRevAtLeastX() And Not LayoutRevAtLeastAA() Then
         ws.Range("AB10:AE10").ClearContents
         ws.Range("AB10:AE10").ClearComments
     End If
@@ -241,9 +253,13 @@ Public Sub UpdateStatusLine(Optional ByVal ws As Worksheet, Optional ByVal overr
 
     If LayoutRevAtLeastX() Then
         c.Value = StatusLineShort(errPart, unchecked, okPart, overrideMsg)
-        ' Rev Z: rule summary + weight phrase needs the second line of row 9 (32 pt tall, 9 pt text)
+        ' Rev Z+: rule summary + weight phrase needs the second line of row 9 (32 pt tall, 8-9 pt text)
         c.WrapText = LayoutRevAtLeastZ()
-        If LayoutRevAtLeastZ() Then c.Font.Size = 8
+        If LayoutRevAtLeastAA() Then
+            c.Font.Size = 8
+        ElseIf LayoutRevAtLeastZ() Then
+            c.Font.Size = 8
+        End If
         c.ShrinkToFit = False
         If LayoutRevAtLeastZ() And (Len(errPart) = 0 Or Left$(errPart, 8) = "WARNING:") Then
             If DesignRulesAvailable() Then parts = parts & vbCrLf & DesignRulesHoverDetail()
@@ -1032,7 +1048,19 @@ Private Sub WriteHouseOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom)
         ws.Range("K6").Value = Round(g.deckGap, 4)
     End If
     ws.Range("M6").Value = Round(g.hSkid, 4)
-    ws.Range("K7").Value = g.tier
+    If LayoutRevAtLeastAA() Then
+        If Not g.weightSet Then
+            ws.Range("K7").Value = ChrW(8211)
+            SetRangeNote ws.Range("K7"), "enter weight in AE7"
+        Else
+            ws.Range("K7").Value = g.tier
+            On Error Resume Next
+            ws.Range("K7").ClearComments
+            On Error GoTo 0
+        End If
+    Else
+        ws.Range("K7").Value = g.tier
+    End If
     Set c = ShopCell("ForkOpening")
     If Not c Is Nothing Then c.Value = g.forkText
 End Sub
@@ -1385,11 +1413,17 @@ Public Sub UpdatePalletModeUI(Optional ByVal ws As Worksheet)
         ws.Range("N5").Font.Color = RGB(100, 116, 139)
         ws.Range("N5").Locked = True
     Else
-        ws.Range("N3").Value = "Wall material"
+        If LayoutRevAtLeastAA() Then
+            ' Rev AA: one header; the "< walls" / "< lid" labels sit beside N4 / N5 in O4 / O5.
+            ws.Range("N3").Value = "Sheathing material"
+            ws.Range("N6").Value = ""
+        Else
+            ws.Range("N3").Value = "Wall material"
+            ws.Range("N6").Value = "Lid material"
+        End If
         ws.Range("N3").Font.Color = RGB(100, 116, 139)
         ws.Range("N3").Font.Size = 8
         ws.Range("N3").Interior.Color = RGB(226, 232, 240)
-        ws.Range("N6").Value = "Lid material"
         ws.Range("N6").Font.Color = RGB(100, 116, 139)
         ws.Range("N6").Font.Size = 8
         ws.Range("N6").Interior.Color = RGB(226, 232, 240)

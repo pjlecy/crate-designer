@@ -280,13 +280,18 @@ Public Sub ShowSkidBuildSuperseded(Optional ByVal ws As Worksheet)
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     On Error Resume Next
     ws.Unprotect Password:=""
-    If LayoutRevAtLeastW() Then
+    If LayoutRevAtLeastW() And Not LayoutRevAtLeastAA() Then
         RevWReapplyRetiredCells ws
         On Error GoTo 0
         Exit Sub
     End If
     ws.Range("AD35").Value = "SUPERSEDED: AH35 mirrors Skid (opt_Skid). Edit the Skid option, not this cell."
     ws.Range("AH35").Formula = "=IF(LEN(TRIM(AF64&""""))=0,""superseded by Skid (opt_Skid): default 2x6 stacked flat x2"",""superseded by Skid (opt_Skid): ""&AF64)"
+    If LayoutRevAtLeastAA() Then
+        ' Rev AA: keep the mirror values (tests / job load) but hide them; the row is decluttered.
+        ws.Range("AD35:AH35").NumberFormat = ";;;"
+        ws.Range("AD35:AH35").Interior.Pattern = xlNone
+    End If
     On Error GoTo 0
 End Sub
 
@@ -367,31 +372,42 @@ Public Sub ApplyRevVWorkbookFixes()
     ws.Range("D7").Formula = "='Purchase Summary'!A6"
 End Sub
 
+' Ordinal of the letter(s) after "Rev " (A=1 .. Z=26, AA=27, AB=28, ...).
+Public Function AppRevOrdinalFromText(ByVal rev As String) As Long
+    Dim letters As String, i As Long, n As Long, ch As String
+    rev = Trim$(rev)
+    If Left$(rev, 4) <> "Rev " Or Len(rev) < 5 Then Exit Function
+    letters = Mid$(rev, 5)
+    For i = 1 To Len(letters)
+        ch = UCase$(Mid$(letters, i, 1))
+        If ch < "A" Or ch > "Z" Then Exit Function
+        n = n * 26 + (Asc(ch) - Asc("A") + 1)
+    Next i
+    AppRevOrdinalFromText = n
+End Function
+
+Public Function AppRevOrdinal() As Long
+    AppRevOrdinal = AppRevOrdinalFromText(Trim$(CStr(Evaluate("AppRev") & "")))
+End Function
+
 ' True when AppRev letter is X or later (text-fit layout).
 Public Function LayoutRevAtLeastX() As Boolean
-    Dim rev As String, letter As String
-    rev = Trim$(CStr(Evaluate("AppRev") & ""))
-    If Left$(rev, 4) <> "Rev " Or Len(rev) < 5 Then Exit Function
-    letter = UCase$(Mid$(rev, 5, 1))
-    LayoutRevAtLeastX = (letter >= "X")
+    LayoutRevAtLeastX = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev X"))
 End Function
 
 ' Layout revision W+ (retired AH35 block and related cells).
 Public Function LayoutRevAtLeastW() As Boolean
-    Dim rev As String, letter As String
-    rev = Trim$(CStr(Evaluate("AppRev") & ""))
-    If Left$(rev, 4) <> "Rev " Or Len(rev) < 5 Then Exit Function
-    letter = UCase$(Mid$(rev, 5, 1))
-    LayoutRevAtLeastW = (letter >= "W")
+    LayoutRevAtLeastW = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev W"))
 End Function
 
 ' True when AppRev letter is Z or later (design rules block and status line).
 Public Function LayoutRevAtLeastZ() As Boolean
-    Dim rev As String, letter As String
-    rev = Trim$(CStr(Evaluate("AppRev") & ""))
-    If Left$(rev, 4) <> "Rev " Or Len(rev) < 5 Then Exit Function
-    letter = UCase$(Mid$(rev, 5, 1))
-    LayoutRevAtLeastZ = (letter >= "Z")
+    LayoutRevAtLeastZ = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev Z"))
+End Function
+
+' Rev AA polish (first-page declutter, notes block, purchase grand total).
+Public Function LayoutRevAtLeastAA() As Boolean
+    LayoutRevAtLeastAA = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev AA"))
 End Function
 
 ' Layout rev W+: cream input / result / retired styles, status line, buttons, labels and shop wording.
@@ -539,7 +555,7 @@ Private Sub RevWRetireBlock(ByVal ws As Worksheet, ByVal addr As String)
     On Error GoTo 0
 End Sub
 
-Private Sub RevWFixButtons(ByVal ws As Worksheet)
+Public Sub RevWFixButtons(ByVal ws As Worksheet)
     Dim sh As Shape, topMain As Single, hMain As Single
     topMain = ws.Rows(8).Top + 2
     hMain = 22
@@ -559,7 +575,11 @@ Private Sub RevWFixButtons(ByVal ws As Worksheet)
     ws.Shapes("btnViewBoth").Left = 260
     ws.Shapes("btnViewBoth").Top = topMain
     ws.Shapes("btnViewBoth").Height = hMain
-    ws.Shapes("btnClearBom").Left = 340
+    If LayoutRevAtLeastAA() Then
+        ws.Shapes("btnClearBom").Left = 1015
+    Else
+        ws.Shapes("btnClearBom").Left = 340
+    End If
     ws.Shapes("btnClearBom").Top = topMain
     ws.Shapes("btnClearBom").Height = hMain
     ws.Shapes("btnClearBom").TextFrame.Characters.Font.Color = RGB(185, 28, 28)
@@ -638,7 +658,7 @@ Public Sub ApplyRevWWorkbookFixes()
     End If
 
     ' Retired J10/K10 before the status line merge (row 9 only; row 10 stays for retired cells).
-    RevWReapplyRetiredCells ws
+    If Not LayoutRevAtLeastAA() Then RevWReapplyRetiredCells ws
 
     ' Status line under buttons (J:M row 9; row 10 keeps retired J10/K10).
     On Error Resume Next
@@ -690,17 +710,19 @@ Public Sub ApplyRevWWorkbookFixes()
     ws.Range("Q6").Formula = "=COUNTA(O13:O42)"
     ws.Range("O5:O6").ClearContents
 
-    RevWLegend ws
+    If Not LayoutRevAtLeastAA() Then RevWLegend ws
     RevWReplaceYellowEditable ws
 
     ws.Range("AD34").Value = "HOUSE STYLE INPUTS - confirm span limits and 4-way notch size (* required)"
     ws.Range("AD62").Value = "CONSTRUCTION OPTIONS - blank = default (first entry in each list)"
     ws.Range("AD60").Value = "Span limits and 4-way notch size are required (*). Other blanks = not checked; Generate shows a NOTE or WARNING."
     ws.Range("AD75").Value = "Frame depth and face: board size, member counts, seam members (on edge = doubled)"
-    ws.Range("E10").Value = "Enter product L x W x H (+ gaps); Generate sizes skids, stringers, deck, walls and lid. K4:M7 show counts. Limits: HOUSE STYLE INPUTS; member choices: CONSTRUCTION OPTIONS."
-    ws.Range("J8").Value = "1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase"
-    ws.Range("J8").Font.Size = 9
-    ws.Range("J8").WrapText = True
+    If Not LayoutRevAtLeastAA() Then
+        ws.Range("E10").Value = "Enter product L x W x H (+ gaps); Generate sizes skids, stringers, deck, walls and lid. K4:M7 show counts. Limits: HOUSE STYLE INPUTS; member choices: CONSTRUCTION OPTIONS."
+        ws.Range("J8").Value = "1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase"
+        ws.Range("J8").Font.Size = 9
+        ws.Range("J8").WrapText = True
+    End If
 
     ws.Range("AD63:AH63").UnMerge
     ws.Range("AC63").Value = "Result:"
@@ -723,7 +745,7 @@ Public Sub ApplyRevWWorkbookFixes()
     ws.Columns("X").ColumnWidth = 11
     ws.Range("X6").Font.Size = 10
 
-    If Not ps Is Nothing Then
+    If Not ps Is Nothing And Not LayoutRevAtLeastAA() Then
         ps.Range("G4").Value = "Grand total"
         ps.Range("H4").Formula = "=C22"
         ps.Range("H4").NumberFormat = "$#,##0.00"
@@ -746,11 +768,13 @@ Public Sub ApplyRevWWorkbookFixes()
     Next nm
     ApplyOptionDropdowns ws
 
-    ws.Hyperlinks.Add Anchor:=ws.Range("J1").MergeArea.Cells(1, 1), Address:="", SubAddress:="'" & ws.Name & "'!AD62", _
-        TextToDisplay:="More options (skids, stringers, deck, fork entry) >"
-    ws.Range("A2").Value = "Job header ->"
-    ws.Range("A2").Font.Size = 8
-    ws.Range("A2").Font.Color = RGB(100, 116, 139)
+    If Not LayoutRevAtLeastAA() Then
+        ws.Hyperlinks.Add Anchor:=ws.Range("J1").MergeArea.Cells(1, 1), Address:="", SubAddress:="'" & ws.Name & "'!AD62", _
+            TextToDisplay:="More options (skids, stringers, deck, fork entry) >"
+        ws.Range("A2").Value = "Job header ->"
+        ws.Range("A2").Font.Size = 8
+        ws.Range("A2").Font.Color = RGB(100, 116, 139)
+    End If
 
     If Not cut Is Nothing Then
         cut.Range("J1").Formula = "=""Panel Cut List " & ChrW(8212) & " ""&AppRev&"" (sheets)"""
@@ -782,7 +806,7 @@ Public Sub ApplyRevXTextFit()
     ws.Range("L2").Value = "Width (in) *"
     ws.Range("J3").Value = "Height (in) *  0=pallet"
     ws.Range("L7").Value = "Clear inside"
-    ws.Range("J6").Value = "Skid height"
+    If Not LayoutRevAtLeastAA() Then ws.Range("J6").Value = "Skid height"
     ws.Range("J7").Value = "Weight tier"
     ws.Range("J11").Value = "Top gap (in)"
     ws.Range("L11").Value = "Cushion (in)"
@@ -791,16 +815,18 @@ Public Sub ApplyRevXTextFit()
     SetRangeNote ws.Range("L11"), "Bottom cushion gap (in); 0 = off"
     ws.Range("L10").Value = "Lay-down OK?"
     ws.Range("L10").WrapText = False
-    ws.Range("J8").Value = "Size > Options > Generate > Export > Cut List"
-    ws.Range("J8").WrapText = False
-    ws.Range("J8").Font.Size = 9
-    note = "Enter product L x W x H (+ gaps); Generate sizes skids, stringers, deck, walls and lid. K4:M7 show counts. Limits: HOUSE STYLE INPUTS; member choices: CONSTRUCTION OPTIONS."
-    ws.Range("E10").Value = "Enter size"
-    ws.Range("E10").Font.Size = 8
-    SetRangeNote ws.Range("E10"), note
-    ws.Range("H3").Value = "No unit col/suffix"
-    ws.Range("H3").Font.Size = 8
-    ws.Range("Q5").Value = "Panels"
+    If Not LayoutRevAtLeastAA() Then
+        ws.Range("J8").Value = "Size > Options > Generate > Export > Cut List"
+        ws.Range("J8").WrapText = False
+        ws.Range("J8").Font.Size = 9
+        note = "Enter product L x W x H (+ gaps); Generate sizes skids, stringers, deck, walls and lid. K4:M7 show counts. Limits: HOUSE STYLE INPUTS; member choices: CONSTRUCTION OPTIONS."
+        ws.Range("E10").Value = "Enter size"
+        ws.Range("E10").Font.Size = 8
+        SetRangeNote ws.Range("E10"), note
+        ws.Range("H3").Value = "No unit col/suffix"
+        ws.Range("H3").Font.Size = 8
+        ws.Range("Q5").Value = "Panels"
+    End If
     ws.Range("T5").Value = "Sheets"
     ws.Range("X5").Value = "Efficiency"
     ws.Range("O12").Value = "Desc."
@@ -817,9 +843,11 @@ Public Sub ApplyRevXTextFit()
         ws.Range(CStr(nm)).Font.Size = 9
     Next nm
 
-    ws.Range("J9:M9").WrapText = False
-    ws.Range("J9:M9").ShrinkToFit = False
-    EnsureT10DisplayLayout ws
+    If Not LayoutRevAtLeastAA() Then
+        ws.Range("J9:M9").WrapText = False
+        ws.Range("J9:M9").ShrinkToFit = False
+        EnsureT10DisplayLayout ws
+    End If
 
     ' Rows 24 and 40:43 are shared with the lumber BOM (rows 13-42): keep their height equal to the other BOM rows
     ' and shrink the long house-style notes to fit their merge instead (full text stays in the cell / formula bar).
@@ -856,15 +884,17 @@ Public Sub ApplyRevXTextFit()
     Next r
     If ws.Rows(63).RowHeight < 26 Then ws.Rows(63).RowHeight = 26
 
-    ws.Range("A100:H103").Locked = False
-    On Error Resume Next
-    If Not ws.Range("A100").MergeCells Then ws.Range("A100:H103").Merge
-    ws.Range("A100").Value = ""
-    ws.Range("A100").WrapText = True
-    ws.Range("A100").VerticalAlignment = xlTop
-    ws.Range("A100").Font.Size = 9
-    ws.Range("A100").Font.Color = RGB(100, 116, 139)
-    ws.Range("A100:H103").Locked = False
+    If Not LayoutRevAtLeastAA() Then
+        ws.Range("A100:H103").Locked = False
+        On Error Resume Next
+        If Not ws.Range("A100").MergeCells Then ws.Range("A100:H103").Merge
+        ws.Range("A100").Value = ""
+        ws.Range("A100").WrapText = True
+        ws.Range("A100").VerticalAlignment = xlTop
+        ws.Range("A100").Font.Size = 9
+        ws.Range("A100").Font.Color = RGB(100, 116, 139)
+        ws.Range("A100:H103").Locked = False
+    End If
 
     If Not ps Is Nothing Then
         ' A3 is a LIVE formula (mirrors the Designer A4 price warning): never overwrite it. Fit it in A3:I3 instead.

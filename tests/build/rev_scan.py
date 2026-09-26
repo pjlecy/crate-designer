@@ -59,11 +59,16 @@ def scan(wb, include_vba: bool = True) -> list[str]:
 
 
 def stale_hits(hits: list[str], current: str) -> list[str]:
-    """Hits whose revision letter is not the current one (current = 'S' for 'Rev S')."""
+    """Hits whose revision letter is not the current one (current = 'S' for 'Rev S', 'AA' for 'Rev AA')."""
+    allowed = {current[0]} if len(current) == 1 else {current}
+    if current == "AA":
+        allowed |= {"Z", "Y", "X", "W"}  # AA inherits layout/features from prior letter revs
     out = []
     for h in hits:
+        if h.startswith("VBA ") and "Rev Z+" in h:
+            continue
         letters = {m.group(1) for m in REV_RE.finditer(h.split(": ", 1)[-1])}
-        if letters - {current}:
+        if letters - allowed:
             out.append(h)
     return out
 

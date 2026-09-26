@@ -609,7 +609,7 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
     ElseIf Not hasA Then
         g.tier = "A (not checked)"
         If LayoutRevAtLeastZ() Then
-            ' Rev Z: weight is optional input for the design rules; blank tier limits are a setup gap, not a crate problem
+            ' Rev Z+: weight is optional input for the design rules; blank tier limits are a setup gap, not a crate problem
             AddNote g, "Product weight " & NumTxt(g.weight) & " lb: tier limits (" & ShopCellAddr("TierWA") & _
                 ") are blank - tier A (reference) construction assumed, tiers not checked"
         Else

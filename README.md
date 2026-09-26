@@ -15,7 +15,10 @@ Main file: `Lumber_Efficiency_Designer_Calculator_RevW.xlsm` (**Rev W**, layout 
 T10 display, header labels, Purchase Summary wording). `Lumber_Efficiency_Designer_Calculator_RevY.xlsm` (**Rev Y**,
 SolidWorks export builds the model Y-up: base on the Top Plane at Y = 0, crate length along X, width along -Z).
 `Lumber_Efficiency_Designer_Calculator_RevZ.xlsm` (**Rev Z**, three editable design rules: panel-span cleats,
-fork/handling checks, stacking / tip-over; weight input accepts lb or a class). The test harness defaults to Rev Z when present.
+fork/handling checks, stacking / tip-over; weight input accepts lb or a class).
+`Lumber_Efficiency_Designer_Calculator_RevAA.xlsm` (**Rev AA**, polish and first-page declutter on Rev Z: cleaner
+status line, notes block, purchase grand total, links to shop settings / design rules / job header / more options).
+The test harness defaults to Rev AA when present.
 `Lumber_Efficiency_Designer_Calculator_RevV.xlsm` remains in the repo root while Peter has it open; move it to
 `_archive\old_revs\` when closed. Rev R–Rev U are in `_archive\old_revs\` (byte-identical archives). See
 `FIRST_RUN_NEW_PC.md` for setup on another PC.
@@ -305,6 +308,26 @@ Every threshold is editable and labelled **shop default - confirm** (not from a 
 **Product weight (AE7)** accepts a number (lb) or a class (`under 500 lb`, `500-1,500 lb`, `over 1,500 lb`).
 Blank weight runs every check that does not need weight and shows **weight unknown – house style assumed** on
 the status line. The three rule results appear in J9:M9 after Generate (full detail in the hover note and A100).
+
+## Rev AA polish and declutter
+
+Rev AA keeps every Rev Z input and named cell at the same address. Layout changes are labels, styles, validation,
+links and hidden clutter only — geometry, BOM, prices and `Exports\sw_placement.csv` stay the same as Rev Z.
+
+**First page (rows 1–11):** core size inputs, materials, buttons, key results and the status line (J9). Flow hint,
+colour key and status detail moved into the **NOTES & REFERENCE** block (A82:I103). Stale hints (E10, H3, E7) are
+hover notes on C7 / G3 or hidden.
+
+**Links:** J10 **Settings & design rules >** (AD83), J1 **More options >** (AD62), A2 **Job header >** (AD1). Side
+section band AD12 **SHOP SETTINGS & RULES** with **< Back to top** links on AD34 / AD62 / AD83.
+
+**Purchase Summary:** G4 **Grand total (lumber + sheets)** and G5 `=C22` (same combined cost as Designer C7).
+
+**Weight:** label on AD7; AE6 stays the **Designed by** input. AE7 validation is information-style; K7 shows **–**
+with a hover when weight is blank.
+
+Rebuild: copy Rev Z to `%TEMP%\revaa\RevZ_src.xlsm`, then `python tests\build\revaa_build.py`. Static checks:
+`python tests\test_revaa_checks.py`.
 
 ## Rebuild Rev Z
 

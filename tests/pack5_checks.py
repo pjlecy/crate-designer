@@ -228,9 +228,12 @@ def count_checks(c, ws, spec: str, rev: str = "") -> None:
             continue
         a, w = (x.strip() for x in p.split("=", 1))
         v = ws.Range(a).Value
-        if rev == "Z" and a == "K7" and w == "A (not checked)" and str(v) == "A":
-            w = "A"
-        ok = (abs((num(v) or 0) - float(w)) < 1e-4 and num(v) is not None) if num(w) is not None else str(v) == w
+        if rev in ("Z", "AA") and a == "K7" and w == "A (not checked)" and str(v) in ("A", "\u2013", "-"):
+            ok, w = True, str(v)
+        elif rev == "Z" and a == "K7" and w == "A (not checked)" and str(v) == "A":
+            ok, w = True, "A"
+        else:
+            ok = (abs((num(v) or 0) - float(w)) < 1e-4 and num(v) is not None) if num(w) is not None else str(v) == w
         c.check(f"Designer {a} = hand calc {w}", ok, f"got {v!r}")
 
 

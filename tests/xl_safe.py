@@ -27,7 +27,8 @@ PROTECTED = {"lumber_efficiency_designer_calculator_revr.xlsm", "lumber_efficien
              "lumber_efficiency_designer_calculator_revv.xlsm",
              "lumber_efficiency_designer_calculator_revw.xlsm",
              "lumber_efficiency_designer_calculator_revx.xlsm",
-             "lumber_efficiency_designer_calculator_revy.xlsm"}
+             "lumber_efficiency_designer_calculator_revy.xlsm",
+             "lumber_efficiency_designer_calculator_revz.xlsm"}
 SEC_KEYS = [rf"Software\Microsoft\Office\{v}\Excel\Security" for v in ("16.0", "15.0")]
 _MISSING = object()
 

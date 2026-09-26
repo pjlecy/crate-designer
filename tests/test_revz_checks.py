@@ -26,6 +26,7 @@ def main() -> int:
     xl_safe = (ROOT / "tests" / "xl_safe.py").read_text(encoding="utf-8")
     check("xl_safe protects RevX", "revx.xlsm" in xl_safe)
     check("xl_safe protects RevY", "revy.xlsm" in xl_safe)
+    check("xl_safe protects RevZ", "revz.xlsm" in xl_safe)
 
     rules = (ROOT / "vba" / "DesignRules.bas").read_text(encoding="utf-8")
     check("DesignRules.bas exists", (ROOT / "vba" / "DesignRules.bas").exists())
@@ -46,9 +47,10 @@ def main() -> int:
     check("revz_build asserts 44 with rule off", "pcs_off == 44" in revz_build)
 
     harness = (ROOT / "tests" / "run_crate_tests.py").read_text(encoding="utf-8")
-    check("harness default workbook is RevZ", "RevZ.xlsm" in harness and "DEFAULT_WB" in harness)
-    check("harness runs W/X/Y/Z layout cases", 'REV in ("W", "X", "Y", "Z")' in harness)
+    check("harness default workbook uses DEFAULT_WB", "DEFAULT_WB" in harness)
+    check("harness runs W/X/Y/Z layout cases via rev_at_least", 'rev_at_least("W")' in harness)
     check("harness has revz harness cases", "revz_reference_case" in harness)
+    check("harness runs revz cases for AA via rev_at_least", 'rev_at_least("Z")' in harness)
 
     pack5 = (ROOT / "tests" / "pack5_checks.py").read_text(encoding="utf-8")
     check("pack5_checks panel span cap", "cap_panel_span_limits" in pack5)

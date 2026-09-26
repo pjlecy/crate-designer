@@ -10,7 +10,7 @@ Private Const RULE_HDR As Long = 83
 Private Const RULE_FIRST As Long = 84
 Private Const RULE_RESULT_HDR As Long = 94
 Private Const RULE_RESULT_FIRST As Long = 95
-Private Const INPUT_FILL As Long = 16448228   ' RGB(252,245,228)
+Private Const INPUT_FILL As Long = 15005180   ' RGB(252,245,228) cream
 Private Const HEAD_FILL As Long = 4738084     ' RGB(36,56,72)
 Private Const GREY_FILL As Long = 15658736    ' RGB(236,239,244)
 Private Const RESULT_FILL As Long = 15990501  ' RGB(245,245,245)
@@ -178,7 +178,11 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
         gRuleCleatsStat = "OK"
         gRuleCleatsDet = "no extra members needed (max bay " & NumTxt(maxBayIn) & " in, limit " & NumTxt(panelSpan) & " in)"
     Else
-        gRuleCleatsStat = "OK +" & addP & " pcs"
+        If LayoutRevAtLeastAA() Then
+            gRuleCleatsStat = "OK, +" & addP & " pcs"
+        Else
+            gRuleCleatsStat = "OK +" & addP & " pcs"
+        End If
         parts = parts & " = " & addN & " more frame / cleat lines, +" & addP & " pieces (verticals run full height; " & _
             "mid rails and lid cross cleats are cut between them)"
         gRuleCleatsDet = parts & " (bays were up to " & NumTxt(Application.Max(origSV, origHR)) & " x " & _
@@ -378,7 +382,13 @@ Public Sub FinishDesignRules(ByRef g As CrateGeom)
     End If
     If Not wtSet Then
         AddNote g, "stackable: unknown (no weight)"
-        If gRuleStackStat = "OK" Then gRuleStackStat = "tip OK, stack ?"
+        If gRuleStackStat = "OK" Then
+            If LayoutRevAtLeastAA() Then
+                gRuleStackStat = "Tip OK; stack not checked"
+            Else
+                gRuleStackStat = "tip OK, stack ?"
+            End If
+        End If
         gRuleStackDet = gRuleStackDet & IIf(Len(gRuleStackDet) > 0, "; ", "") & "stackable: unknown (no weight)"
         GoTo WeightLine
     End If
@@ -489,11 +499,20 @@ Public Function DesignRulesStatusShort() As String
     a = InStr(1, w, "("): b = InStrRev(w, ")")
     If a > 0 And b > a Then w = "weight " & Mid$(w, a + 1, b - a - 1)
     If Len(w) > 0 Then p = p & IIf(Len(p) > 0, " | ", "") & w
+    Dim wtLb As Double, wtCls As String
+    If LayoutRevAtLeastAA() And InStr(1, gRuleStackStat, "stack not checked", vbTextCompare) > 0 And Not WeightInput(ShopText("JobWeight"), wtLb, wtCls) Then
+        p = p & IIf(Len(p) > 0, " · ", "") & "Stacking not checked " & ChrW(8211) & " enter weight in AE7"
+    End If
     DesignRulesStatusShort = p
 End Function
 
 Private Function CleatsShort(ByVal s As String) As String
-    If Left$(s, 4) = "OK +" Then
+    Dim n As String
+    If Left$(s, 5) = "OK, +" Then
+        n = Trim$(Mid$(s, 6))
+        If Right$(n, 4) = " pcs" Then n = Left$(n, Len(n) - 4)
+        CleatsShort = "Cleats +" & n
+    ElseIf Left$(s, 4) = "OK +" Then
         CleatsShort = "Cleats +" & Split(Mid$(s, 5), " ")(0)
     ElseIf s = "off" Then
         CleatsShort = "Cleats off"
@@ -512,6 +531,7 @@ End Function
 
 Private Function RuleStackShort(ByVal s As String) As String
     Select Case s
+        Case "Tip OK; stack not checked": RuleStackShort = "Tip OK"
         Case "tip OK, stack ?": RuleStackShort = "Tip OK, stack ?"
         Case "tip OK, stack OK": RuleStackShort = "Tip OK, stack OK"
         Case "Do not stack": RuleStackShort = "Tip OK, do not stack"
@@ -595,7 +615,11 @@ Public Sub ApplyRevZDesignRules()
 
     On Error Resume Next
     Set wt = wb.Names("JobWeight").RefersToRange
-    ws.Range("AE6").Value = "Product weight (lb or class, optional)"
+    If LayoutRevAtLeastAA() Then
+        ws.Range("AD7").Value = "Product weight (lb or class, optional)"
+    Else
+        ws.Range("AE6").Value = "Product weight (lb or class, optional)"
+    End If
     If Not wt Is Nothing Then
         wt.Validation.Delete
         wt.Validation.Add Type:=3, AlertStyle:=2, Formula1:="under 500 lb,500-1,500 lb,over 1,500 lb"
