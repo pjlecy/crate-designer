@@ -25,7 +25,11 @@ Private Function JobFieldSpec() As Variant
         Array("kerf_in", "D3", "n"), Array("import_units", "G3", "s"), _
         Array("allow_lay_down", "M10", "s"), _
         Array("top_gap_in", "K11", "n"), Array("bottom_cushion_gap_in", "M11", "n"), _
-        Array("skid_build", "AH35", "s"), Array("diagonal_bracing", "AH47", "s"), Array("stackable_lid", "AH48", "s"))
+        Array("skid_build", "AH35", "s"), Array("diagonal_bracing", "AH47", "s"), Array("stackable_lid", "AH48", "s"), _
+        Array("opt_skid", "AF64", "s"), Array("opt_str_prof", "AF66", "s"), _
+        Array("opt_str_orient", "AF68", "s"), Array("opt_deck", "AF70", "s"), _
+        Array("opt_wall_frame", "AF74", "s"), Array("opt_lid_cleat", "AF78", "s"), _
+        Array("opt_fork_entry", "AF80", "s"))
 End Function
 
 Private Function PrintEsc(ByVal s As String) As String
@@ -91,7 +95,7 @@ Public Sub SetupTravelerPrint()
     Set cl = ThisWorkbook.Worksheets("Cut List")
     lastRow = Application.Max(6, cl.Cells(cl.Rows.Count, 1).End(xlUp).row, cl.Cells(cl.Rows.Count, 10).End(xlUp).row)
     FitWide cl, "$A$1:$S$" & lastRow, "$1:$5", True
-    lastRow = 58: lastCol = 40
+    lastRow = 81: lastCol = 40
     ShapesExtent DesignerWs(), "NestDiag", lastRow, lastCol
     FitWide DesignerWs(), "$A$1:$AN$" & lastRow, "", True
     FitWide ThisWorkbook.Worksheets("Purchase Summary"), "$A$1:$K$36", "$1:$2", False
@@ -142,7 +146,7 @@ Public Function JobToJson() As String
     Dim ws As Worksheet, spec As Variant, f As Variant, v As Variant, out As String, sv As String
     Set ws = DesignerWs()
     spec = JobFieldSpec()
-    out = "{" & vbCrLf & "  ""format"": """ & JOB_FORMAT & """," & vbCrLf & "  ""version"": 3," & vbCrLf & _
+    out = "{" & vbCrLf & "  ""format"": """ & JOB_FORMAT & """," & vbCrLf & "  ""version"": 4," & vbCrLf & _
           "  ""saved"": """ & Format(Now, "yyyy-mm-dd hh:nn:ss") & """," & vbCrLf & "  ""fields"": {"
     For Each f In spec
         v = ws.Range(f(1)).Value
@@ -367,8 +371,14 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
                 ws.Range(f(1)).Value = v
             End If
             n = n + 1
+        ElseIf Left$(f(0), 4) = "opt_" Then
+            ws.Range(f(1)).MergeArea.ClearContents
         End If
     Next f
+    If Not d.Exists("opt_skid") And d.Exists("skid_build") Then
+        v = SkidFromBuild(CStr(d("skid_build")))
+        If Len(v) > 0 Then ws.Range("AF64").Value = v
+    End If
     gLastBomLines = RestoreBom(ws, d)
     Application.EnableEvents = ev
     UpdatePalletModeUI ws

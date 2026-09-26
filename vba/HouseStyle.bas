@@ -3,23 +3,22 @@ Option Explicit
 ' House-style crate (pack 5, Peter's reference crate: reference\crate_style_spec.md and
 ' reference\crate_pack5_house_style_rules.md), sized from the clear inside l (long plan) x w (short plan) x h.
 ' Placement axes: X = l, Y = w, Z = up; origin = outside corner at the floor.
-' Base: 2x6-flat skids across W on the floor (end skids flush with the ends), 2x6-flat stringers along L on
-' the skids (outer two flush with the inside face of the side sheathing), 2x6-flat deck boards across W on
-' the stringers between the side sheathing. Side walls run the full OD_L and wrap the end walls; end walls
-' sit on the stringers between the side sheathing. Wall frames are flat 2x4 OUTSIDE the sheathing (rails
-' run through, verticals butt between them). The lid sheet caps the walls with flat 2x4 cleats on top.
+' Base: skids across W on the floor (end skids flush with the ends), stringers along L on the skids (outer
+' two flush with the inside face of the side sheathing), deck across W on the stringers between the side
+' sheathing. Side walls run the full OD_L and wrap the end walls; end walls sit on the stringers between the
+' side sheathing. Wall frames are OUTSIDE the sheathing (rails run through, verticals butt between them).
+' The lid sheet caps the walls with cleats on top.
+' Pack 7: the member sizes come from the CONSTRUCTION OPTIONS (CrateOptions.LoadOptions); every option at its
+' default gives the pack 5 house style exactly (2x6 plies, flat 2x6 stringers and deck, flat 2x4 frames).
 
 Public Const HOUSE_NAMES As String = "SkidBuild,ForkHMin,ForkGapMin,PSkidMax,SStrMax,SVertMax,HRailMax,SLidMax," & _
     "SLidShortMax,DeckGapMin,DeckGapMax,DeckFit,DiagBracing,StackLid,LidJoistMaxSp,TierWA,TierWB,TierWC,TierTB,TierTC," & _
-    "FastType,FastSpacing,SpeciesGrade"
-Public Const FRAME_PROF As String = "2x4"
-Public Const BASE_PROF As String = "2x6"
-Public Const T_FRAME As Double = 1.5
-Public Const M_FACE As Double = 3.5
-Public Const B_FACE As Double = 5.5
-Public Const T_BOARD As Double = 1.5
-Public Const JOIST_D As Double = 3.5
+    "FastType,FastSpacing,SpeciesGrade,NotchWidth,NotchDepth"
 Private Const EPS As Double = 0.000000001
+Private Const MIN_BLOCK As Double = 3.5          ' 4-way: least end / middle skid block between the openings
+Private Const MIN_ABOVE_NOTCH As Double = 2#     ' 4-way: least solid skid left above a notch
+Private Const TIER_B_SKID As Double = 3.5        ' tier B: skid height, or solid skid width
+Private Const MAX_UNBRACED_STR As Double = 5.5   ' taller on-edge stringers under a plywood deck get a warning
 
 Public Type CrateGeom
     palletOnly As Boolean
@@ -45,9 +44,40 @@ Public Type CrateGeom
     ODH As Double
     skidBuild As String
     skidProf As String
+    skidSolid As Boolean
     nPly As Long
     plyT As Double
+    sF As Double
     hSkid As Double
+    strProf As String
+    strOnEdge As Boolean
+    stF As Double
+    tStr As Double
+    deckOpt As String
+    deckPly As Boolean
+    deckProf As String
+    deckMat As String
+    dF As Double
+    tDeck As Double
+    frameOpt As String
+    frameProf As String
+    tFrame As Double
+    mF As Double
+    seamProf As String
+    seamF As Double
+    seamDouble As Boolean
+    lidProf As String
+    mL As Double
+    tCleat As Double
+    lidSeamProf As String
+    lidSeamF As Double
+    tJoist As Double
+    fourWay As Boolean
+    notchW As Double
+    notchD As Double
+    openC(1 To 2) As Double
+    openD As Double
+    forkText As String
     zDeck As Double
     zClearTop As Double
     zWallTop As Double
@@ -89,24 +119,34 @@ Public Type CrateGeom
     hasFiller As Boolean
     fillerW As Double
     fillerX As Double
+    deckPieces As Long
+    deckOver As Boolean
+    nBlk As Long
+    blkX(1 To 20) As Double
     nVS As Long
     vsX(1 To 60) As Double
     vsF(1 To 60) As Double
+    vsS(1 To 60) As Boolean
     nRS As Long
     rsZ(1 To 60) As Double
     rsF(1 To 60) As Double
+    rsS(1 To 60) As Boolean
     nVE As Long
     veY(1 To 60) As Double
     veF(1 To 60) As Double
+    veS(1 To 60) As Boolean
     nRE As Long
     reZ(1 To 60) As Double
     reF(1 To 60) As Double
+    reS(1 To 60) As Boolean
     nLL As Long
     llY(1 To 60) As Double
     llF(1 To 60) As Double
+    llS(1 To 60) As Boolean
     nLX As Long
     lxX(1 To 60) As Double
     lxF(1 To 60) As Double
+    lxS(1 To 60) As Boolean
     nJ As Long
     jX(1 To 60) As Double
     wallSL As Double
@@ -158,11 +198,24 @@ Public gPnlT(1 To 200) As Double
 Public gPnlAxis(1 To 200) As String
 Public gPnlNote(1 To 200) As String
 
-' Panel piece boundaries (seams) of the side, end and lid sheathing: U = along the panel's long axis
-' (X for side and lid, Y for end), V = the other in-plane axis (Z for walls, Y for the lid).
+' 4-way notches cut from the underside of solid skids (lumber-style box: centre line along Y at x, z;
+' face across X, thickness = notch depth on Z). SWExport writes them as Notch rows.
+Public gNotchN As Long
+Public gNotchX(1 To 120) As Double
+Public gNotchY1(1 To 120) As Double
+Public gNotchY2(1 To 120) As Double
+Public gNotchZ(1 To 120) As Double
+Public gNotchFace(1 To 120) As Double
+Public gNotchThick(1 To 120) As Double
+Public gNotchProf(1 To 120) As String
+
+' Panel piece boundaries (seams) of the side, end and lid sheathing and the plywood deck: U = along the
+' panel's long axis (X for side, lid and deck, Y for end), V = the other in-plane axis (Z for walls, Y for
+' the lid and deck).
 Private gSideU() As Double, gSideV() As Double, gSideNU As Long, gSideNV As Long
 Private gEndU() As Double, gEndV() As Double, gEndNU As Long, gEndNV As Long
 Private gLidU() As Double, gLidV() As Double, gLidNU As Long, gLidNV As Long
+Private gDeckU() As Double, gDeckV() As Double, gDeckNU As Long, gDeckNV As Long
 
 ' ---------------------------------------------------------------- small helpers
 
@@ -174,9 +227,9 @@ Private Function FloorT(ByVal x As Double) As Long
     FloorT = Int(x + EPS)
 End Function
 
-' Evenly spaced members of face 3.5 over span so the clear run between members is <= s.
-Public Function NEven(ByVal span As Double, ByVal s As Double) As Long
-    NEven = CeilT((span + s) / (s + M_FACE))
+' Evenly spaced members of face m over span so the clear run between members is <= s.
+Public Function NEven(ByVal span As Double, ByVal s As Double, ByVal m As Double) As Long
+    NEven = CeilT((span + s) / (s + m))
     If NEven < 2 Then NEven = 2
 End Function
 
@@ -198,6 +251,11 @@ End Sub
 Private Function YesText(ByVal s As String) As Boolean
     s = UCase$(Trim$(s))
     YesText = (s = "YES" Or s = "Y" Or s = "TRUE" Or s = "ON" Or s = "1")
+End Function
+
+' Whole numbers with one decimal ("3.0"), otherwise NumTxt.
+Private Function Num1(ByVal v As Double) As String
+    If Abs(v - Round(v, 0)) < EPS Then Num1 = Format(v, "0.0") Else Num1 = NumTxt(v)
 End Function
 
 ' "2-ply 2x6" / "3-ply 2x6" / "4x6 flat" from any reasonable spelling; "" if not recognised.
@@ -238,14 +296,7 @@ End Function
 ' ---------------------------------------------------------------- INPUT cells
 
 Private Sub LoadHouseInputs(ByRef g As CrateGeom)
-    g.skidBuild = NormSkidBuild(ShopText("SkidBuild"))
-    If Len(g.skidBuild) = 0 Then g.skidBuild = "2-ply 2x6"
-    Select Case g.skidBuild
-        Case "3-ply 2x6": g.skidProf = BASE_PROF: g.nPly = 3: g.plyT = 1.5
-        Case "4x6 flat": g.skidProf = "4x6": g.nPly = 1: g.plyT = 3.5
-        Case Else: g.skidProf = BASE_PROF: g.nPly = 2: g.plyT = 1.5
-    End Select
-    g.hSkid = g.nPly * g.plyT
+    LoadOptions g
     g.forkHSet = ShopNum("ForkHMin", g.forkHMin)
     If g.forkHMin <= 0 Then g.forkHSet = False
     g.forkGapSet = ShopNum("ForkGapMin", g.forkGapMin)
@@ -271,8 +322,8 @@ End Sub
 
 ' ---------------------------------------------------------------- geometry
 
-' Needs prodL/W/H, gap, topGap, botGap, palletOnly, wallMat, lidMat. Fills every position, the seams,
-' the warnings (g.warn), notes (g.note) and hard failures (g.fail = DESIGN FAIL, nothing is built).
+' Needs prodL/W/H, gap, topGap, botGap, palletOnly. Fills every position, the seams, the warnings (g.warn),
+' notes (g.note) and hard failures (g.fail = DESIGN FAIL, nothing is built).
 Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     Dim cL As Double, cW As Double, i As Long
     g.warn = "": g.note = "": g.fail = ""
@@ -288,93 +339,111 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     If g.palletOnly Then g.h = 0 Else g.h = g.prodH + g.topGap + g.botGap
     g.hasWalls = (Len(g.wallMat) > 0) And Not g.palletOnly
     g.hasLid = (Len(g.lidMat) > 0) And Not g.palletOnly
-    If g.hasWalls Then g.ts = PanelThick(g.wallMat) Else g.ts = 0
-    If g.hasLid Then g.tl = PanelThick(g.lidMat) Else g.tl = 0
-    If g.palletOnly Then g.bo = 0 Else g.bo = T_FRAME + g.ts
+    If g.hasWalls Then g.ts = SheathThick(g.wallMat) Else g.ts = 0
+    If g.hasLid Then g.tl = SheathThick(g.lidMat) Else g.tl = 0
+    If g.palletOnly Then g.bo = 0 Else g.bo = g.tFrame + g.ts
     g.ODL = g.l + 2# * g.bo
     g.ODW = g.w + 2# * g.bo
-    g.zDeck = g.hSkid + 2# * T_BOARD
+    g.zDeck = g.hSkid + g.tStr + g.tDeck
     g.zClearTop = g.zDeck + g.h
     g.joistD = 0
-    If g.stack And g.hasLid Then g.joistD = JOIST_D
+    If g.stack And g.hasLid Then g.joistD = LumW(JOIST_PROF)
     If g.palletOnly Then
         g.zWallTop = g.zDeck
         g.ODH = g.zDeck
     Else
         g.zWallTop = g.zClearTop + g.joistD
         g.ODH = g.zWallTop
-        If g.hasLid Then g.ODH = g.ODH + g.tl + T_FRAME
+        If g.hasLid Then g.ODH = g.ODH + g.tl + g.tCleat
     End If
     g.Hside = g.zWallTop - g.hSkid
-    g.Hend = g.zWallTop - g.hSkid - T_BOARD
+    g.Hend = g.zWallTop - g.hSkid - g.tStr
     g.diagForced = (Not g.palletOnly And Not g.hasWalls)
 
     If g.swapped Then AddNote g, "Clear width " & NumTxt(cW) & " is more than clear length " & NumTxt(cL) & _
         ": built with the long side along X (stringers along the long side, skids across the short side)"
-    If g.w < 3# * B_FACE - EPS Then AddFail g, "clear short side " & NumTxt(g.w) & " in is below 16.5 in: three 2x6 stringers do not fit"
-    If g.ODL < 3# * B_FACE - EPS Then AddFail g, "outside length " & NumTxt(g.ODL) & " in is below 16.5 in: three 2x6 skids do not fit"
-    If Not g.palletOnly And g.Hend < 2# * M_FACE + 1 - EPS Then AddFail g, "clear height " & NumTxt(g.h) & _
-        " in is too low for the wall frame (end wall " & NumTxt(g.Hend) & " in tall, needs 8 in for two 2x4 rails and a vertical)"
+    If g.w < 3# * g.stF - EPS Then AddFail g, "clear short side " & NumTxt(g.w) & " in is below " & NumTxt(3# * g.stF) & _
+        " in: three " & g.strProf & " stringers do not fit"
+    If g.ODL < 3# * g.sF - EPS Then AddFail g, "outside length " & NumTxt(g.ODL) & " in is below " & NumTxt(3# * g.sF) & _
+        " in: three " & g.skidProf & " skids do not fit"
+    If Not g.palletOnly And g.Hend < 2# * g.mF + 1 - EPS Then AddFail g, "clear height " & NumTxt(g.h) & _
+        " in is too low for the wall frame (end wall " & NumTxt(g.Hend) & " in tall, needs " & NumTxt(2# * g.mF + 1) & _
+        " in for two " & g.frameProf & " rails and a vertical)"
+    If g.fourWay Then
+        If g.ODW < 2# * g.notchW + 3# * MIN_BLOCK - EPS Then AddFail g, "crate too narrow for 4-way notches: outside width " & _
+            NumTxt(g.ODW) & " in is below 2 x NotchWidth " & NumTxt(g.notchW) & " + 3 x " & NumTxt(MIN_BLOCK) & " = " & _
+            NumTxt(2# * g.notchW + 3# * MIN_BLOCK) & " in - use 2-way fork entry (" & ShopCellAddr("opt_ForkEntry") & ")"
+        If g.skidSolid And g.notchD >= g.hSkid - EPS Then AddFail g, "4-way NotchDepth " & NumTxt(g.notchD) & " in (" & _
+            ShopCellAddr("NotchDepth") & ") cuts through the " & NumTxt(g.hSkid) & " in " & g.skidBuild & " skid"
+    End If
     If Len(g.fail) > 0 Then Exit Sub
 
-    g.nSkid = CeilT((g.ODL - B_FACE) / g.pSkid) + 1
+    g.nSkid = CeilT((g.ODL - g.sF) / g.pSkid) + 1
     If g.nSkid < 3 Then g.nSkid = 3
-    g.nStr = CeilT((g.w - B_FACE) / g.sStr) + 1
+    g.nStr = CeilT((g.w - g.stF) / g.sStr) + 1
     If g.nStr < 3 Then g.nStr = 3
-    g.nDeck = FloorT((g.l + g.gMin) / (B_FACE + g.gMin))
+    If g.deckPly Then g.nDeck = 0 Else g.nDeck = FloorT((g.l + g.gMin) / (g.dF + g.gMin))
     If Not g.palletOnly Then
-        g.nVS = NEven(g.ODL, g.sVert): g.nRS = NEven(g.Hside, g.hRail)
-        g.nVE = NEven(g.w, g.sVert): g.nRE = NEven(g.Hend, g.hRail)
+        g.nVS = NEven(g.ODL, g.sVert, g.mF): g.nRS = NEven(g.Hside, g.hRail, g.mF)
+        g.nVE = NEven(g.w, g.sVert, g.mF): g.nRE = NEven(g.Hend, g.hRail, g.mF)
     End If
-    If g.hasLid Then g.nLL = NEven(g.ODW, g.sLidShort): g.nLX = NEven(g.ODL, g.sLid)
+    If g.hasLid Then g.nLL = NEven(g.ODW, g.sLidShort, g.mL): g.nLX = NEven(g.ODL, g.sLid, g.mL)
     If g.nSkid > 60 Or g.nStr > 60 Or g.nDeck > 199 Or g.nVS > 60 Or g.nRS > 60 Or g.nVE > 60 Or g.nRE > 60 Or _
        g.nLL > 60 Or g.nLX > 60 Then
         AddFail g, "crate needs more members than the generator holds (skids " & g.nSkid & ", stringers " & g.nStr & _
             ", deck " & g.nDeck & ", verticals " & g.nVS & ") - check the span limits"
         Exit Sub
     End If
-    If g.nDeck < 2 Then AddFail g, "clear length " & NumTxt(g.l) & " in holds fewer than 2 deck boards": Exit Sub
+    If Not g.deckPly And g.nDeck < 2 Then AddFail g, "clear length " & NumTxt(g.l) & " in holds fewer than 2 deck boards": Exit Sub
 
     ' Base
-    g.forkGap = (g.ODL - g.nSkid * B_FACE) / (g.nSkid - 1)
+    g.forkGap = (g.ODL - g.nSkid * g.sF) / (g.nSkid - 1)
     For i = 1 To g.nSkid
-        g.skidX(i) = (i - 1) * (B_FACE + g.forkGap)
+        g.skidX(i) = (i - 1) * (g.sF + g.forkGap)
     Next i
     For i = 1 To g.nStr
-        g.strY(i) = g.bo + (i - 1) * (g.w - B_FACE) / (g.nStr - 1)
+        g.strY(i) = g.bo + (i - 1) * (g.w - g.stF) / (g.nStr - 1)
     Next i
-    g.deckGap = (g.l - g.nDeck * B_FACE) / (g.nDeck - 1)
-    For i = 1 To g.nDeck
-        g.deckX(i) = g.bo + (i - 1) * (B_FACE + g.deckGap)
-    Next i
+    If g.deckPly Then
+        g.deckGap = 0
+    Else
+        g.deckGap = (g.l - g.nDeck * g.dF) / (g.nDeck - 1)
+        For i = 1 To g.nDeck
+            g.deckX(i) = g.bo + (i - 1) * (g.dF + g.deckGap)
+        Next i
+    End If
     If g.palletOnly Then
         g.deckY0 = 0: g.deckLen = g.w
     Else
         g.deckY0 = g.bo + g.deckFit / 2#: g.deckLen = g.w - g.deckFit
     End If
-    PlanDeckFiller g
+    If g.deckPly Then PlanDeckPly g Else PlanDeckFiller g
+    If g.fourWay Then
+        g.openC(1) = g.ODW / 4#: g.openC(2) = 3# * g.ODW / 4#
+        If g.skidSolid Then g.openD = g.notchD Else g.openD = g.plyT
+    End If
 
     ' Wall frames (sheathed or open)
     If Not g.palletOnly Then
         For i = 1 To g.nVS
-            g.vsX(i) = (i - 1) * (g.ODL - M_FACE) / (g.nVS - 1): g.vsF(i) = M_FACE
+            g.vsX(i) = (i - 1) * (g.ODL - g.mF) / (g.nVS - 1): g.vsF(i) = g.mF: g.vsS(i) = False
         Next i
         For i = 1 To g.nRS
-            g.rsZ(i) = g.hSkid + (i - 1) * (g.Hside - M_FACE) / (g.nRS - 1): g.rsF(i) = M_FACE
+            g.rsZ(i) = g.hSkid + (i - 1) * (g.Hside - g.mF) / (g.nRS - 1): g.rsF(i) = g.mF: g.rsS(i) = False
         Next i
         For i = 1 To g.nVE
-            g.veY(i) = g.bo + (i - 1) * (g.w - M_FACE) / (g.nVE - 1): g.veF(i) = M_FACE
+            g.veY(i) = g.bo + (i - 1) * (g.w - g.mF) / (g.nVE - 1): g.veF(i) = g.mF: g.veS(i) = False
         Next i
         For i = 1 To g.nRE
-            g.reZ(i) = g.hSkid + T_BOARD + (i - 1) * (g.Hend - M_FACE) / (g.nRE - 1): g.reF(i) = M_FACE
+            g.reZ(i) = g.hSkid + g.tStr + (i - 1) * (g.Hend - g.mF) / (g.nRE - 1): g.reF(i) = g.mF: g.reS(i) = False
         Next i
     End If
     If g.hasLid Then
         For i = 1 To g.nLL
-            g.llY(i) = (i - 1) * (g.ODW - M_FACE) / (g.nLL - 1): g.llF(i) = M_FACE
+            g.llY(i) = (i - 1) * (g.ODW - g.mL) / (g.nLL - 1): g.llF(i) = g.mL: g.llS(i) = False
         Next i
         For i = 1 To g.nLX
-            g.lxX(i) = (i - 1) * (g.ODL - M_FACE) / (g.nLX - 1): g.lxF(i) = M_FACE
+            g.lxX(i) = (i - 1) * (g.ODL - g.mL) / (g.nLX - 1): g.lxF(i) = g.mL: g.lxS(i) = False
         Next i
         PlanLidJoists g
     ElseIf g.stack And Not g.palletOnly Then
@@ -391,24 +460,69 @@ Private Sub PlanDeckFiller(ByRef g As CrateGeom)
     If Not g.gMaxSet Then Exit Sub
     If g.deckGap <= g.gMax + EPS Then Exit Sub
     k = g.nDeck \ 2
-    bigGap = g.l - g.nDeck * B_FACE - (g.nDeck - 2) * g.gMin
+    bigGap = g.l - g.nDeck * g.dF - (g.nDeck - 2) * g.gMin
     If bigGap - 2# * g.gMin < 0.25 - EPS Then
         AddWarn g, "Deck gap " & NumTxt(g.deckGap) & " in is over g_max " & NumTxt(g.gMax) & " in, but a filler would be under 1/4 in wide - no filler board"
         Exit Sub
     End If
     For i = 1 To g.nDeck
         If i <= k Then
-            g.deckX(i) = g.bo + (i - 1) * (B_FACE + g.gMin)
+            g.deckX(i) = g.bo + (i - 1) * (g.dF + g.gMin)
         Else
-            g.deckX(i) = g.bo + g.l - (g.nDeck - i + 1) * B_FACE - (g.nDeck - i) * g.gMin
+            g.deckX(i) = g.bo + g.l - (g.nDeck - i + 1) * g.dF - (g.nDeck - i) * g.gMin
         End If
     Next i
     g.hasFiller = True
     g.fillerW = Round(bigGap - 2# * g.gMin, 4)
-    g.fillerX = g.deckX(k) + B_FACE + g.gMin
+    g.fillerX = g.deckX(k) + g.dF + g.gMin
     g.deckGap = g.gMin
-    AddNote g, "Deck gap would be " & NumTxt((g.l - g.nDeck * B_FACE) / (g.nDeck - 1)) & " in (over g_max " & NumTxt(g.gMax) & _
-        "): gaps set to g_min " & NumTxt(g.gMin) & " with one 2x6 ripped to " & NumTxt(g.fillerW) & " in at mid-length"
+    AddNote g, "Deck gap would be " & NumTxt((g.l - g.nDeck * g.dF) / (g.nDeck - 1)) & " in (over g_max " & NumTxt(g.gMax) & _
+        "): gaps set to g_min " & NumTxt(g.gMin) & " with one " & g.deckProf & " ripped to " & NumTxt(g.fillerW) & " in at mid-length"
+End Sub
+
+' Solid plywood deck over l x deck length, fewest pieces from the stock sheet: a seam along X lands on a
+' stringer centre line; a seam across the stringers (constant X) gets blocking between the stringers.
+Private Sub PlanDeckPly(ByRef g As CrateGeom)
+    Dim sl As Double, ss As Double, cb() As Double, ncb As Long, i As Long, k As Long
+    Dim t1() As Double, t2() As Double, m1 As Long, m2 As Long, n1 As Long, n2 As Long, ok1 As Boolean, ok2 As Boolean
+    Dim a As Double, n As Long, m As Long, useFirst As Boolean, y1 As Double
+    g.hasFiller = False: g.fillerW = 0: g.nBlk = 0: g.deckOver = False
+    ReDim gDeckU(0 To 21): ReDim gDeckV(0 To 21)
+    y1 = g.deckY0 + g.deckLen
+    gDeckNU = 1: gDeckNV = 1
+    gDeckU(0) = g.bo: gDeckU(1) = g.bo + g.l: gDeckV(0) = g.deckY0: gDeckV(1) = y1
+    If Not SheetSize(g.deckMat, sl, ss) Then AddNote g, "No active " & g.deckMat & " sheet on Stock Sheets: deck checked against 96 x 48"
+    ReDim cb(1 To 60): ReDim t1(1 To 20): ReDim t2(1 To 20)
+    For i = 1 To g.nStr: ncb = ncb + 1: cb(ncb) = g.strY(i) + g.stF / 2#: Next i
+    n1 = CeilT(g.l / sl): ok1 = (n1 <= 20) And PlanSeams(g.deckY0, y1, ss, cb, ncb, t1, m1)
+    n2 = CeilT(g.l / ss): ok2 = (n2 <= 20) And PlanSeams(g.deckY0, y1, sl, cb, ncb, t2, m2)
+    If Not ok1 And Not ok2 Then
+        g.deckOver = True: g.deckPieces = 1
+        AddWarn g, "Plywood deck " & NumTxt(g.l) & " x " & NumTxt(g.deckLen) & ": no layout of the " & NumTxt(ss) & " x " & NumTxt(sl) & " " & _
+            g.deckMat & " sheet puts its seams along X on a stringer centre line - seam unsupported: lower S_str_max or use deck boards (deck flagged OVER STOCK SIZE)"
+        Exit Sub
+    End If
+    If ok1 And ok2 Then useFirst = (n1 * (m1 + 1) <= n2 * (m2 + 1)) Else useFirst = ok1
+    If useFirst Then
+        a = sl: n = n1: m = m1
+    Else
+        a = ss: n = n2: m = m2
+        For k = 1 To 20: t1(k) = t2(k): Next k
+    End If
+    gDeckNU = n: gDeckNV = m + 1
+    For k = 1 To n - 1: gDeckU(k) = g.bo + k * a: Next k
+    gDeckU(n) = g.bo + g.l
+    For k = 1 To m: gDeckV(k) = t1(k): Next k
+    gDeckV(m + 1) = y1
+    For k = 1 To n - 1
+        g.nBlk = g.nBlk + 1: g.blkX(g.nBlk) = gDeckU(k)
+    Next k
+    g.deckPieces = gDeckNU * gDeckNV
+    If g.deckPieces > 1 Then AddNote g, "Plywood deck: " & g.deckPieces & " " & g.deckMat & " pieces" & _
+        IIf(m > 0, ", seams along X on stringer centre lines", "") & _
+        IIf(g.nBlk > 0, ", " & g.nBlk & " seam(s) across the stringers on " & g.strProf & " blocking between the stringers", "")
+    If g.strOnEdge And g.deckPieces > 1 Then AddNote g, "Plywood deck seams bear on " & NumTxt(g.stF) & _
+        " in on-edge " & g.strProf & " (half each side): consider a nailer"
 End Sub
 
 ' Stackable lid: 2x4 joists on edge under the sheet across W, one at each end, intermediates at LidJoistMaxSp.
@@ -416,7 +530,7 @@ Private Sub PlanLidJoists(ByRef g As CrateGeom)
     Dim i As Long, span As Double
     g.nJ = 0
     If Not g.stack Then Exit Sub
-    span = g.l - T_FRAME
+    span = g.l - g.tJoist
     If g.joistSpSet Then
         g.nJ = CeilT(span / g.joistSp) + 1
         If g.nJ < 2 Then g.nJ = 2
@@ -428,18 +542,21 @@ Private Sub PlanLidJoists(ByRef g As CrateGeom)
     For i = 1 To g.nJ
         g.jX(i) = g.bo + (i - 1) * span / (g.nJ - 1)
     Next i
-    AddNote g, "Stackable lid: " & g.nJ & " 2x4 joists on edge under the sheet add " & NumTxt(JOIST_D) & " in to the wall height"
+    AddNote g, "Stackable lid: " & g.nJ & " " & JOIST_PROF & " joists on edge under the sheet add " & NumTxt(g.joistD) & " in to the wall height"
 End Sub
 
 Private Sub CheckForkAndTier(ByRef g As CrateGeom)
     Dim wA As Double, wB As Double, wC As Double, tB As Double, tC As Double
     Dim hasA As Boolean, hasB As Boolean, hasC As Boolean, hasTB As Boolean, hasTC As Boolean, t As Double
+    Dim eb As Double, mb As Double
 
+    g.forkText = "Fork opening: " & NumTxt(g.forkGap) & " W " & ChrW(215) & " " & Num1(g.hSkid) & " H, long faces"
+    If g.fourWay Then g.forkText = g.forkText & "; end openings 2 @ " & NumTxt(g.notchW) & " " & ChrW(215) & " " & Num1(g.openD)
     If g.forkGapSet Then
         If g.forkGap < g.forkGapMin - EPS Then
             AddFail g, "skids crowd fork entry: " & g.nSkid & " skids at P_skid_max " & NumTxt(g.pSkid) & " in leave " & _
                 NumTxt(g.forkGap) & " in fork gaps, below fork_gap_min " & NumTxt(g.forkGapMin) & " in (" & _
-                ShopCellAddr("ForkGapMin") & ") - no skid is dropped: raise P_skid_max, choose a skid build, or engineer it"
+                ShopCellAddr("ForkGapMin") & ") - no skid is dropped: raise P_skid_max, choose another skid, or engineer it"
         End If
     Else
         AddNote g, "Fork gaps " & NumTxt(g.forkGap) & " in not checked: fork_gap_min (" & ShopCellAddr("ForkGapMin") & ") is blank"
@@ -448,9 +565,28 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
         " in: for a balanced lift about the centre use a symmetric pair (gap k and gap " & g.nSkid & "-k)"
     If g.forkHSet Then
         If g.hSkid < g.forkHMin - EPS Then AddWarn g, "Fork-entry height " & NumTxt(g.hSkid) & " in (" & g.skidBuild & _
-            " skid) is below fork_h_min " & NumTxt(g.forkHMin) & " in: forks may not enter - choose a taller skid build (" & ShopCellAddr("SkidBuild") & ")"
+            " skid) is below fork_h_min " & NumTxt(g.forkHMin) & " in: forks may not enter - choose a taller skid (" & ShopCellAddr("opt_Skid") & ")"
+        If g.fourWay And g.openD < g.forkHMin - EPS Then AddWarn g, "4-way end-entry openings are " & NumTxt(g.openD) & " in high (" & _
+            IIf(g.skidSolid, "NotchDepth", "one " & g.skidProf & " ply") & "), below fork_h_min " & NumTxt(g.forkHMin) & _
+            " in: forks may not enter from the ends"
     Else
         AddNote g, "Fork-entry height " & NumTxt(g.hSkid) & " in (" & g.skidBuild & ") not checked: fork_h_min (" & ShopCellAddr("ForkHMin") & ") is blank"
+    End If
+    If g.fourWay Then
+        eb = g.openC(1) - g.notchW / 2#
+        mb = g.openC(2) - g.openC(1) - g.notchW
+        If eb < MIN_BLOCK - EPS Or mb < MIN_BLOCK - EPS Then AddWarn g, "4-way skid blocks: end blocks " & NumTxt(eb) & _
+            " in, middle block " & NumTxt(mb) & " in - under " & NumTxt(MIN_BLOCK) & " in: narrow bearing, check NotchWidth (" & ShopCellAddr("NotchWidth") & ")"
+        If g.skidSolid Then
+            If g.hSkid - g.notchD < MIN_ABOVE_NOTCH - EPS Then AddWarn g, "4-way notches leave " & NumTxt(g.hSkid - g.notchD) & _
+                " in of the " & g.skidBuild & " skid above each notch (under " & NumTxt(MIN_ABOVE_NOTCH) & _
+                " in): choose a taller skid or a shallower NotchDepth (" & ShopCellAddr("NotchDepth") & ")"
+            AddNote g, "4-way: each " & g.skidBuild & " skid notched 2 @ " & NumTxt(g.notchW) & " x " & NumTxt(g.notchD) & _
+                " on its underside, centred at " & NumTxt(g.openC(1)) & " and " & NumTxt(g.openC(2)) & " in"
+        Else
+            AddNote g, "4-way: the bottom ply of each skid is cut into 3 pieces leaving 2 openings " & NumTxt(g.notchW) & " x " & _
+                NumTxt(g.plyT) & " centred at " & NumTxt(g.openC(1)) & " and " & NumTxt(g.openC(2)) & " in (NotchDepth is for solid skids)"
+        End If
     End If
 
     hasA = ShopNum("TierWA", wA): If wA <= 0 Then hasA = False
@@ -476,7 +612,9 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
             AddFail g, "product weight " & NumTxt(g.weight) & " lb is over W_C " & NumTxt(wC) & " lb: exceeds house style, engineer it"
         ElseIf hasB And g.weight <= wB + EPS Then
             g.tier = "B"
-            If g.skidBuild = "2-ply 2x6" Then AddWarn g, "Tier B needs a 3-ply 2x6 or 4x6 flat skid: change Skid build (" & ShopCellAddr("SkidBuild") & ")"
+            If Not (g.hSkid >= TIER_B_SKID - EPS Or (g.skidSolid And g.sF >= TIER_B_SKID - EPS)) Then AddWarn g, _
+                "Tier B needs a skid at least " & NumTxt(TIER_B_SKID) & " in high or a solid skid at least " & NumTxt(TIER_B_SKID) & _
+                " in wide (2x6 stacked flat x3, 4x4, 4x6, 6x6): change Skid (" & ShopCellAddr("opt_Skid") & ")"
             If Not hasTB Then
                 AddWarn g, "Tier B sheathing thickness t_B (" & ShopCellAddr("TierTB") & ") is blank - sheathing not checked"
             ElseIf (g.hasWalls And g.ts < tB - EPS) Or (g.hasLid And g.tl < tB - EPS) Then
@@ -485,8 +623,8 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
             AddNote g, "Tier B: confirm a tighter S_str_max (" & ShopCellAddr("SStrMax") & ")"
         ElseIf hasC Then
             g.tier = "C"
-            If g.skidBuild <> "4x6 flat" Then AddWarn g, "Tier C needs a 4x6 flat skid (or plies at a tighter P_skid_max): check Skid build (" & ShopCellAddr("SkidBuild") & ")"
-            AddWarn g, "Tier C needs 2x6 stringers on edge, which the house-style generator does not build - engineer the base"
+            If g.skidProf <> "4x6" And g.skidProf <> "6x6" Then AddWarn g, "Tier C needs a 4x6 or 6x6 skid: change Skid (" & ShopCellAddr("opt_Skid") & ")"
+            If Not g.strOnEdge Then AddWarn g, "Tier C needs stringers on edge: set Stringer orientation (" & ShopCellAddr("opt_StrOrient") & ") to on edge"
             If Not hasTC Then
                 AddWarn g, "Tier C sheathing thickness t_C (" & ShopCellAddr("TierTC") & ") is blank - sheathing not checked"
             ElseIf (g.hasWalls And g.ts < tC - EPS) Or (g.hasLid And g.tl < tC - EPS) Then
@@ -498,7 +636,13 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
                 ") are blank: no heavier construction selected - enter the tier limits"
         End If
     End If
-    If g.diagForced Then AddNote g, "Walls (N4) are (none): open 2x4 frames with diagonals in every bay"
+    If g.skidBuild = "2x6 on edge" Then AddWarn g, "2x6 on edge skids bear on " & NumTxt(g.sF) & _
+        " in only: tipping risk - brace them or choose another skid (" & ShopCellAddr("opt_Skid") & ")"
+    If g.strOnEdge And g.deckPly And g.tStr > MAX_UNBRACED_STR + EPS Then AddWarn g, "On-edge " & g.strProf & " stringers (" & _
+        NumTxt(g.tStr) & " in tall) under a solid plywood deck are tall and unbraced: add blocking or choose flat stringers"
+    If g.strOnEdge And Not g.palletOnly Then AddNote g, "End walls sit on the on-edge stringers: open gap " & NumTxt(g.tStr) & _
+        " in high below each end wall between the stringers"
+    If g.diagForced Then AddNote g, "Walls (N4) are (none): open " & g.frameProf & " frames with diagonals in every bay"
 End Sub
 
 Public Function ShopCellAddr(ByVal nm As String) As String
@@ -575,19 +719,19 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         End If
         For k = 1 To gSideNU - 1
             For i = 2 To g.nVS - 1
-                If Abs(g.vsX(i) + g.vsF(i) / 2# - gSideU(k)) < 0.000001 Then g.vsF(i) = B_FACE: g.vsX(i) = gSideU(k) - B_FACE / 2#
+                If Abs(g.vsX(i) + g.vsF(i) / 2# - gSideU(k)) < 0.000001 Then g.vsF(i) = g.seamF: g.vsX(i) = gSideU(k) - g.seamF / 2#: g.vsS(i) = True
             Next i
         Next k
         For k = 1 To gSideNV - 1
             For i = 2 To g.nRS - 1
-                If Abs(g.rsZ(i) + g.rsF(i) / 2# - gSideV(k)) < 0.000001 Then g.rsF(i) = B_FACE: g.rsZ(i) = gSideV(k) - B_FACE / 2#
+                If Abs(g.rsZ(i) + g.rsF(i) / 2# - gSideV(k)) < 0.000001 Then g.rsF(i) = g.seamF: g.rsZ(i) = gSideV(k) - g.seamF / 2#: g.rsS(i) = True
             Next i
         Next k
         ' End walls: seams on interior end verticals (Y) / interior end rails (Z)
         nca = 0: ncb = 0
         For i = 2 To g.nVE - 1: nca = nca + 1: ca(nca) = g.veY(i) + g.veF(i) / 2#: Next i
         For i = 2 To g.nRE - 1: ncb = ncb + 1: cb(ncb) = g.reZ(i) + g.reF(i) / 2#: Next i
-        ok = PlanPanel(g.bo, g.bo + g.w, g.hSkid + T_BOARD, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gEndU, gEndNU, gEndV, gEndNV)
+        ok = PlanPanel(g.bo, g.bo + g.w, g.hSkid + g.tStr, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gEndU, gEndNU, gEndV, gEndNV)
         If Not ok Then
             g.endOver = True
             AddWarn g, "End wall panel " & NumTxt(g.w) & " x " & NumTxt(g.Hend) & " is larger than the " & NumTxt(g.wallSS) & " x " & _
@@ -595,21 +739,21 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         End If
         For k = 1 To gEndNU - 1
             For i = 2 To g.nVE - 1
-                If Abs(g.veY(i) + g.veF(i) / 2# - gEndU(k)) < 0.000001 Then g.veF(i) = B_FACE: g.veY(i) = gEndU(k) - B_FACE / 2#
+                If Abs(g.veY(i) + g.veF(i) / 2# - gEndU(k)) < 0.000001 Then g.veF(i) = g.seamF: g.veY(i) = gEndU(k) - g.seamF / 2#: g.veS(i) = True
             Next i
         Next k
         For k = 1 To gEndNV - 1
             For i = 2 To g.nRE - 1
-                If Abs(g.reZ(i) + g.reF(i) / 2# - gEndV(k)) < 0.000001 Then g.reF(i) = B_FACE: g.reZ(i) = gEndV(k) - B_FACE / 2#
+                If Abs(g.reZ(i) + g.reF(i) / 2# - gEndV(k)) < 0.000001 Then g.reF(i) = g.seamF: g.reZ(i) = gEndV(k) - g.seamF / 2#: g.reS(i) = True
             Next i
         Next k
         For k = 1 To gSideNV - 1
             For j = 1 To gEndNV - 1
-                If Abs(gSideV(k) - gEndV(j)) < M_FACE - EPS Then zs = zs & IIf(Len(zs) > 0, ", ", "") & NumTxt(gSideV(k)) & "/" & NumTxt(gEndV(j))
+                If Abs(gSideV(k) - gEndV(j)) < g.mF - EPS Then zs = zs & IIf(Len(zs) > 0, ", ", "") & NumTxt(gSideV(k)) & "/" & NumTxt(gEndV(j))
             Next j
         Next k
         If Len(zs) > 0 Then AddWarn g, "Side and end wall horizontal panel seams line up at the corners (z " & zs & _
-            " in, closer than 3.5 in): rules say they must not - adjust H_rail_max"
+            " in, closer than " & NumTxt(g.mF) & " in): rules say they must not - adjust H_rail_max"
     End If
     If g.hasLid Then
         If Not SheetSize(g.lidMat, g.lidSL, g.lidSS) Then AddNote g, "No active " & g.lidMat & _
@@ -625,12 +769,12 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         End If
         For k = 1 To gLidNU - 1
             For i = 2 To g.nLX - 1
-                If Abs(g.lxX(i) + g.lxF(i) / 2# - gLidU(k)) < 0.000001 Then g.lxF(i) = B_FACE: g.lxX(i) = gLidU(k) - B_FACE / 2#
+                If Abs(g.lxX(i) + g.lxF(i) / 2# - gLidU(k)) < 0.000001 Then g.lxF(i) = g.lidSeamF: g.lxX(i) = gLidU(k) - g.lidSeamF / 2#: g.lxS(i) = True
             Next i
         Next k
         For k = 1 To gLidNV - 1
             For i = 2 To g.nLL - 1
-                If Abs(g.llY(i) + g.llF(i) / 2# - gLidV(k)) < 0.000001 Then g.llF(i) = B_FACE: g.llY(i) = gLidV(k) - B_FACE / 2#
+                If Abs(g.llY(i) + g.llF(i) / 2# - gLidV(k)) < 0.000001 Then g.llF(i) = g.lidSeamF: g.llY(i) = gLidV(k) - g.lidSeamF / 2#: g.llS(i) = True
             Next i
         Next k
     End If
@@ -663,119 +807,183 @@ Private Sub AddPnl(ByVal group As String, ByVal desc As String, ByVal mat As Str
     gPnlT(gPnlN) = t: gPnlAxis(gPnlN) = axis: gPnlNote(gPnlN) = note
 End Sub
 
+Private Sub AddNotch(ByVal x As Double, ByVal y1 As Double, ByVal y2 As Double, ByVal z As Double, ByVal face As Double, _
+    ByVal thick As Double, ByVal prof As String)
+    If gNotchN >= UBound(gNotchX) Then Exit Sub
+    gNotchN = gNotchN + 1
+    gNotchX(gNotchN) = x: gNotchY1(gNotchN) = y1: gNotchY2(gNotchN) = y2: gNotchZ(gNotchN) = z
+    gNotchFace(gNotchN) = face: gNotchThick(gNotchN) = thick: gNotchProf(gNotchN) = prof
+End Sub
+
 Public Function MemLineKey(ByVal i As Long) As String
     MemLineKey = gMemKey(i) & "|" & gMemProf(i) & "|" & Format(gMemCut(i), "0.0000")
 End Function
 
-Private Function FrameProf(ByVal face As Double) As String
-    If face > M_FACE + 0.001 Then FrameProf = BASE_PROF Else FrameProf = FRAME_PROF
+' A frame member carrying a panel seam: the seam profile (2x6) on flat frames, two frame members side by
+' side on on-edge frames (seam on their joint).
+Private Function FrameProfOf(ByRef g As CrateGeom, ByVal isSeam As Boolean) As String
+    If isSeam And Not g.seamDouble Then FrameProfOf = g.seamProf Else FrameProfOf = g.frameProf
 End Function
 
-Private Function SeamTag(ByVal face As Double) As String
-    If face > M_FACE + 0.001 Then SeamTag = " at panel seam"
+Private Function SeamTag(ByRef g As CrateGeom, ByVal isSeam As Boolean) As String
+    If isSeam Then SeamTag = IIf(g.seamDouble, " doubled at panel seam", " at panel seam")
 End Function
+
+' Centre lines c(1..n) and face of a frame member whose low edge is at pos with face f.
+Private Sub FrameLines(ByRef g As CrateGeom, ByVal isSeam As Boolean, ByVal pos As Double, ByVal f As Double, _
+    ByRef n As Long, ByRef c() As Double, ByRef face As Double)
+    If isSeam And g.seamDouble Then
+        n = 2: face = g.mF: c(1) = pos + g.mF / 2#: c(2) = pos + 1.5 * g.mF
+    Else
+        n = 1: face = f: c(1) = pos + f / 2#
+    End If
+End Sub
 
 ' Builds the member and panel lists from a computed geometry (no DESIGN FAIL).
 Public Sub BuildHouseMembers(ByRef g As CrateGeom)
-    Dim i As Long, j As Long, p As Long, s As Long, x As Double, y As Double, z As Double
-    Dim fs As Long, sc As Long, yc As Double, xc As Double, prof As String, lift As Double
-    gMemN = 0: gPnlN = 0
+    Dim i As Long, j As Long, p As Long, s As Long, k As Long, x As Double, y As Double, z As Double
+    Dim sc As Long, yWall As Double, xc As Double, prof As String, nc As Long, c(1 To 2) As Double, f As Double
+    Dim nFull As Long, yA As Double, yB As Double, yC As Double, yD As Double
+    gMemN = 0: gPnlN = 0: gNotchN = 0
 
-    ' Skids across W (along Y), plies stacked on Z
+    ' Skids across W (along Y): plies stacked on Z, or one solid member
+    If g.fourWay Then
+        yA = g.openC(1) - g.notchW / 2#: yB = g.openC(1) + g.notchW / 2#
+        yC = g.openC(2) - g.notchW / 2#: yD = g.openC(2) + g.notchW / 2#
+    End If
+    nFull = g.nPly
+    If g.fourWay And Not g.skidSolid Then nFull = g.nPly - 1
     For i = 1 To g.nSkid
-        x = g.skidX(i) + B_FACE / 2#
-        For p = 1 To g.nPly
-            z = (p - 0.5) * g.plyT
-            If g.nPly > 1 Then
-                AddMem "SkidPly", "Skid", "Skid ply", g.skidProf, x, 0, z, x, g.ODW, z, B_FACE, g.plyT, "Z", "PLY", 0
+        x = g.skidX(i) + g.sF / 2#
+        If g.skidSolid Then
+            z = g.plyT / 2#
+            If g.fourWay Then
+                AddMem "SkidNotched", "Skid", "Skid (notched 2 @ " & NumTxt(g.notchW) & " x " & NumTxt(g.notchD) & ")", g.skidProf, _
+                    x, 0, z, x, g.ODW, z, g.sF, g.plyT, "Z", "SCAB2", 2
+                AddNotch x, yA, yB, g.notchD / 2#, g.sF, g.notchD, g.skidProf
+                AddNotch x, yC, yD, g.notchD / 2#, g.sF, g.notchD, g.skidProf
             Else
-                AddMem "Skid", "Skid", "Skid", g.skidProf, x, 0, z, x, g.ODW, z, B_FACE, g.plyT, "Z", "SCAB2", 2
+                AddMem "Skid", "Skid", "Skid", g.skidProf, x, 0, z, x, g.ODW, z, g.sF, g.plyT, "Z", "SCAB2", 2
             End If
-        Next p
+        Else
+            For p = 1 To g.nPly
+                z = (p - 0.5) * g.plyT
+                If p = 1 And g.fourWay Then
+                    AddMem "SkidPlyEnd", "Skid", "Skid bottom ply end block (4-way)", g.skidProf, x, 0, z, x, yA, z, g.sF, g.plyT, "Z", "SCAB2", 2
+                    AddMem "SkidPlyMid", "Skid", "Skid bottom ply middle block (4-way)", g.skidProf, x, yB, z, x, yC, z, g.sF, g.plyT, "Z", "SCAB2", 2
+                    AddMem "SkidPlyEnd", "Skid", "Skid bottom ply end block (4-way)", g.skidProf, x, yD, z, x, g.ODW, z, g.sF, g.plyT, "Z", "SCAB2", 2
+                ElseIf nFull > 1 Then
+                    AddMem "SkidPly", "Skid", "Skid ply", g.skidProf, x, 0, z, x, g.ODW, z, g.sF, g.plyT, "Z", "PLY", 0
+                Else
+                    AddMem "SkidPly", "Skid", "Skid ply", g.skidProf, x, 0, z, x, g.ODW, z, g.sF, g.plyT, "Z", "SCAB2", 2
+                End If
+            Next p
+        End If
     Next i
     ' Stringers along X on the skids
-    z = g.hSkid + T_BOARD / 2#
+    z = g.hSkid + g.tStr / 2#
     For i = 1 To g.nStr
-        y = g.strY(i) + B_FACE / 2#
-        AddMem "Stringer", "Stringer", "Stringer", BASE_PROF, 0, y, z, g.ODL, y, z, B_FACE, T_BOARD, "Z", "OVER", 0, 0, "SKID"
+        y = g.strY(i) + g.stF / 2#
+        AddMem "Stringer", "Stringer", "Stringer", g.strProf, 0, y, z, g.ODL, y, z, g.stF, g.tStr, "Z", "OVER", 0, 0, "SKID"
     Next i
-    ' Deck across W on the stringers
-    z = g.hSkid + 1.5 * T_BOARD
-    For i = 1 To g.nDeck
-        x = g.deckX(i) + B_FACE / 2#
-        AddMem "Deck", "Deck", "Deck board", BASE_PROF, x, g.deckY0, z, x, g.deckY0 + g.deckLen, z, B_FACE, T_BOARD, "Z", "OVER", 0, 0, "STR"
-    Next i
-    If g.hasFiller Then
-        x = g.fillerX + g.fillerW / 2#
-        AddMem "DeckFiller", "DeckFiller", "Deck filler ripped to " & NumTxt(g.fillerW) & " in", BASE_PROF, x, g.deckY0, z, x, _
-            g.deckY0 + g.deckLen, z, g.fillerW, T_BOARD, "Z", "OVER", 0, 0, "STR"
+    If g.deckPly Then
+        ' Blocking under the deck-sheet seams that run across the stringers, at stringer level
+        z = g.hSkid + g.tStr / 2#
+        For k = 1 To g.nBlk
+            For i = 1 To g.nStr - 1
+                AddMem "DeckBlock", "DeckBlock", "Deck blocking under sheet seam", g.strProf, g.blkX(k), g.strY(i) + g.stF, z, _
+                    g.blkX(k), g.strY(i + 1), z, g.stF, g.tStr, "Z", "SCAB", 2
+            Next i
+        Next k
+    Else
+        ' Deck boards across W on the stringers
+        z = g.hSkid + g.tStr + g.tDeck / 2#
+        For i = 1 To g.nDeck
+            x = g.deckX(i) + g.dF / 2#
+            AddMem "Deck", "Deck", "Deck board", g.deckProf, x, g.deckY0, z, x, g.deckY0 + g.deckLen, z, g.dF, g.tDeck, "Z", "OVER", 0, 0, "STR"
+        Next i
+        If g.hasFiller Then
+            x = g.fillerX + g.fillerW / 2#
+            AddMem "DeckFiller", "DeckFiller", "Deck filler ripped to " & NumTxt(g.fillerW) & " in", g.deckProf, x, g.deckY0, z, x, _
+                g.deckY0 + g.deckLen, z, g.fillerW, g.tDeck, "Z", "OVER", 0, 0, "STR"
+        End If
     End If
-    If g.palletOnly Then Exit Sub
+    If g.palletOnly Then BuildPanels g: Exit Sub
 
     If g.hasWalls Then sc = 1 Else sc = 2
-    ' Side walls (Y = 0 and Y = OD_W): frame in Y 0..1.5 outside the sheathing
+    ' Side walls (Y = 0 and Y = OD_W): frame in Y 0..t_frame outside the sheathing
     For s = 1 To 2
-        If s = 1 Then yc = T_FRAME / 2# Else yc = g.ODW - T_FRAME / 2#
+        If s = 1 Then yWall = g.tFrame / 2# Else yWall = g.ODW - g.tFrame / 2#
         For j = 1 To g.nRS
-            z = g.rsZ(j) + g.rsF(j) / 2#
             If j = 1 Or j = g.nRS Then
-                AddMem "SideRail", "SideRail", "Side rail", FRAME_PROF, 0, yc, z, g.ODL, yc, z, M_FACE, T_FRAME, "Y", "SCAB", sc, g.ODL
+                z = g.rsZ(j) + g.rsF(j) / 2#
+                AddMem "SideRail", "SideRail", "Side rail", g.frameProf, 0, yWall, z, g.ODL, yWall, z, g.mF, g.tFrame, "Y", "SCAB", sc, g.ODL
             Else
-                prof = FrameProf(g.rsF(j))
+                prof = FrameProfOf(g, g.rsS(j))
+                FrameLines g, g.rsS(j), g.rsZ(j), g.rsF(j), nc, c, f
                 For i = 1 To g.nVS - 1
-                    AddMem "SideMidRail", "SideRail", "Side mid rail piece" & SeamTag(g.rsF(j)), prof, g.vsX(i) + g.vsF(i), yc, z, _
-                        g.vsX(i + 1), yc, z, g.rsF(j), T_FRAME, "Y", "SCAB", sc
+                    For k = 1 To nc
+                        AddMem "SideMidRail", "SideRail", "Side mid rail piece" & SeamTag(g, g.rsS(j)), prof, g.vsX(i) + g.vsF(i), yWall, c(k), _
+                            g.vsX(i + 1), yWall, c(k), f, g.tFrame, "Y", "SCAB", sc
+                    Next k
                 Next i
             End If
         Next j
         For i = 1 To g.nVS
-            x = g.vsX(i) + g.vsF(i) / 2#
-            AddMem "SideVert", "SideVert", "Side vertical" & SeamTag(g.vsF(i)), FrameProf(g.vsF(i)), x, yc, g.rsZ(1) + g.rsF(1), _
-                x, yc, g.rsZ(g.nRS), g.vsF(i), T_FRAME, "Y", "SCAB", sc
+            FrameLines g, g.vsS(i), g.vsX(i), g.vsF(i), nc, c, f
+            For k = 1 To nc
+                AddMem "SideVert", "SideVert", "Side vertical" & SeamTag(g, g.vsS(i)), FrameProfOf(g, g.vsS(i)), c(k), yWall, g.rsZ(1) + g.rsF(1), _
+                    c(k), yWall, g.rsZ(g.nRS), f, g.tFrame, "Y", "SCAB", sc
+            Next k
         Next i
         If g.diag Or g.diagForced Then
             For i = 1 To g.nVS - 1
                 For j = 1 To g.nRS - 1
                     If (i + j) Mod 2 = 0 Then
-                        AddMem "SideDiag", "Diag", "Side diagonal (angle-cut to bay)", FRAME_PROF, g.vsX(i) + g.vsF(i), yc, g.rsZ(j) + g.rsF(j), _
-                            g.vsX(i + 1), yc, g.rsZ(j + 1), M_FACE, T_FRAME, "Y", "SCAB", sc
+                        AddMem "SideDiag", "Diag", "Side diagonal (angle-cut to bay)", g.frameProf, g.vsX(i) + g.vsF(i), yWall, g.rsZ(j) + g.rsF(j), _
+                            g.vsX(i + 1), yWall, g.rsZ(j + 1), g.mF, g.tFrame, "Y", "SCAB", sc
                     Else
-                        AddMem "SideDiag", "Diag", "Side diagonal (angle-cut to bay)", FRAME_PROF, g.vsX(i) + g.vsF(i), yc, g.rsZ(j + 1), _
-                            g.vsX(i + 1), yc, g.rsZ(j) + g.rsF(j), M_FACE, T_FRAME, "Y", "SCAB", sc
+                        AddMem "SideDiag", "Diag", "Side diagonal (angle-cut to bay)", g.frameProf, g.vsX(i) + g.vsF(i), yWall, g.rsZ(j + 1), _
+                            g.vsX(i + 1), yWall, g.rsZ(j) + g.rsF(j), g.mF, g.tFrame, "Y", "SCAB", sc
                     End If
                 Next j
             Next i
         End If
     Next s
-    ' End walls (X = 0 and X = OD_L): frame in X 0..1.5, between the side sheathing
+    ' End walls (X = 0 and X = OD_L): frame in X 0..t_frame, between the side sheathing
     For s = 1 To 2
-        If s = 1 Then xc = T_FRAME / 2# Else xc = g.ODL - T_FRAME / 2#
+        If s = 1 Then xc = g.tFrame / 2# Else xc = g.ODL - g.tFrame / 2#
         For j = 1 To g.nRE
-            z = g.reZ(j) + g.reF(j) / 2#
             If j = 1 Or j = g.nRE Then
-                AddMem "EndRail", "EndRail", "End rail", FRAME_PROF, xc, g.bo, z, xc, g.bo + g.w, z, M_FACE, T_FRAME, "X", "SCAB", sc
+                z = g.reZ(j) + g.reF(j) / 2#
+                AddMem "EndRail", "EndRail", "End rail", g.frameProf, xc, g.bo, z, xc, g.bo + g.w, z, g.mF, g.tFrame, "X", "SCAB", sc
             Else
-                prof = FrameProf(g.reF(j))
+                prof = FrameProfOf(g, g.reS(j))
+                FrameLines g, g.reS(j), g.reZ(j), g.reF(j), nc, c, f
                 For i = 1 To g.nVE - 1
-                    AddMem "EndMidRail", "EndRail", "End mid rail piece" & SeamTag(g.reF(j)), prof, xc, g.veY(i) + g.veF(i), z, _
-                        xc, g.veY(i + 1), z, g.reF(j), T_FRAME, "X", "SCAB", sc
+                    For k = 1 To nc
+                        AddMem "EndMidRail", "EndRail", "End mid rail piece" & SeamTag(g, g.reS(j)), prof, xc, g.veY(i) + g.veF(i), c(k), _
+                            xc, g.veY(i + 1), c(k), f, g.tFrame, "X", "SCAB", sc
+                    Next k
                 Next i
             End If
         Next j
         For i = 1 To g.nVE
-            y = g.veY(i) + g.veF(i) / 2#
-            AddMem "EndVert", "EndVert", "End vertical" & SeamTag(g.veF(i)), FrameProf(g.veF(i)), xc, y, g.reZ(1) + g.reF(1), _
-                xc, y, g.reZ(g.nRE), g.veF(i), T_FRAME, "X", "SCAB", sc
+            FrameLines g, g.veS(i), g.veY(i), g.veF(i), nc, c, f
+            For k = 1 To nc
+                AddMem "EndVert", "EndVert", "End vertical" & SeamTag(g, g.veS(i)), FrameProfOf(g, g.veS(i)), xc, c(k), g.reZ(1) + g.reF(1), _
+                    xc, c(k), g.reZ(g.nRE), f, g.tFrame, "X", "SCAB", sc
+            Next k
         Next i
         If g.diag Or g.diagForced Then
             For i = 1 To g.nVE - 1
                 For j = 1 To g.nRE - 1
                     If (i + j) Mod 2 = 0 Then
-                        AddMem "EndDiag", "Diag", "End diagonal (angle-cut to bay)", FRAME_PROF, xc, g.veY(i) + g.veF(i), g.reZ(j) + g.reF(j), _
-                            xc, g.veY(i + 1), g.reZ(j + 1), M_FACE, T_FRAME, "X", "SCAB", sc
+                        AddMem "EndDiag", "Diag", "End diagonal (angle-cut to bay)", g.frameProf, xc, g.veY(i) + g.veF(i), g.reZ(j) + g.reF(j), _
+                            xc, g.veY(i + 1), g.reZ(j + 1), g.mF, g.tFrame, "X", "SCAB", sc
                     Else
-                        AddMem "EndDiag", "Diag", "End diagonal (angle-cut to bay)", FRAME_PROF, xc, g.veY(i) + g.veF(i), g.reZ(j + 1), _
-                            xc, g.veY(i + 1), g.reZ(j) + g.reF(j), M_FACE, T_FRAME, "X", "SCAB", sc
+                        AddMem "EndDiag", "Diag", "End diagonal (angle-cut to bay)", g.frameProf, xc, g.veY(i) + g.veF(i), g.reZ(j + 1), _
+                            xc, g.veY(i + 1), g.reZ(j) + g.reF(j), g.mF, g.tFrame, "X", "SCAB", sc
                     End If
                 Next j
             Next i
@@ -783,43 +991,44 @@ Public Sub BuildHouseMembers(ByRef g As CrateGeom)
     Next s
     ' Lid: long cleats along X, cross cleats between them, on top of the sheet; stackable-lid joists under it
     If g.hasLid Then
-        z = g.zWallTop + g.tl + T_FRAME / 2#
+        z = g.zWallTop + g.tl + g.tCleat / 2#
         For i = 1 To g.nLL
             y = g.llY(i) + g.llF(i) / 2#
-            AddMem "LidCleat", "LidCleat", "Lid long cleat" & SeamTag(g.llF(i)), FrameProf(g.llF(i)), 0, y, z, g.ODL, y, z, _
-                g.llF(i), T_FRAME, "Z", "SCAB", 1, g.ODL
+            AddMem "LidCleat", "LidCleat", "Lid long cleat" & IIf(g.llS(i), " at panel seam", ""), IIf(g.llS(i), g.lidSeamProf, g.lidProf), _
+                0, y, z, g.ODL, y, z, g.llF(i), g.tCleat, "Z", "SCAB", 1, g.ODL
         Next i
         For j = 1 To g.nLX
             x = g.lxX(j) + g.lxF(j) / 2#
             For i = 1 To g.nLL - 1
-                AddMem "LidCross", "LidCross", "Lid cross cleat" & SeamTag(g.lxF(j)), FrameProf(g.lxF(j)), x, g.llY(i) + g.llF(i), z, _
-                    x, g.llY(i + 1), z, g.lxF(j), T_FRAME, "Z", "SCAB", 1
+                AddMem "LidCross", "LidCross", "Lid cross cleat" & IIf(g.lxS(j), " at panel seam", ""), IIf(g.lxS(j), g.lidSeamProf, g.lidProf), _
+                    x, g.llY(i) + g.llF(i), z, x, g.llY(i + 1), z, g.lxF(j), g.tCleat, "Z", "SCAB", 1
             Next i
         Next j
-        z = g.zClearTop + JOIST_D / 2#
+        z = g.zClearTop + g.joistD / 2#
         For i = 1 To g.nJ
-            x = g.jX(i) + T_FRAME / 2#
-            AddMem "LidJoist", "LidJoist", "Lid joist on edge", FRAME_PROF, x, g.bo, z, x, g.bo + g.w, z, JOIST_D, T_FRAME, "X", "SCAB", 2
+            x = g.jX(i) + g.tJoist / 2#
+            AddMem "LidJoist", "LidJoist", "Lid joist on edge", JOIST_PROF, x, g.bo, z, x, g.bo + g.w, z, g.joistD, g.tJoist, "X", "SCAB", 2
         Next i
     End If
     BuildPanels g
 End Sub
 
-Private Function PieceNote(ByVal over As Boolean, ByVal nu As Long, ByVal nv As Long) As String
+Private Function PieceNote(ByVal over As Boolean, ByVal nu As Long, ByVal nv As Long, ByVal seamOn As String) As String
     If over Then
         PieceNote = "OVER STOCK SIZE - needs seam"
     ElseIf nu * nv > 1 Then
-        PieceNote = "seamed: " & nu * nv & " pieces, seams on 2x6 frame members"
+        PieceNote = "seamed: " & nu * nv & " pieces, seams on " & seamOn
     End If
 End Function
 
 Private Sub BuildPanels(ByRef g As CrateGeom)
-    Dim s As Long, a As Long, b As Long, yc As Double, xc As Double, d As String, nt As String
+    Dim s As Long, a As Long, b As Long, yc As Double, xc As Double, d As String, nt As String, seamOn As String
     If g.hasWalls Then
-        nt = PieceNote(g.sideOver, gSideNU, gSideNV)
+        seamOn = IIf(g.seamDouble, "doubled " & g.frameProf, g.seamProf) & " frame members"
+        nt = PieceNote(g.sideOver, gSideNU, gSideNV, seamOn)
         If gSideNU * gSideNV > 1 Then d = "Side wall piece" Else d = "Side wall"
         For s = 1 To 2
-            If s = 1 Then yc = T_FRAME + g.ts / 2# Else yc = g.ODW - T_FRAME - g.ts / 2#
+            If s = 1 Then yc = g.tFrame + g.ts / 2# Else yc = g.ODW - g.tFrame - g.ts / 2#
             For a = 1 To gSideNU
                 For b = 1 To gSideNV
                     AddPnl "PanelSide", d, g.wallMat, gSideV(b) - gSideV(b - 1), gSideU(a) - gSideU(a - 1), _
@@ -827,10 +1036,10 @@ Private Sub BuildPanels(ByRef g As CrateGeom)
                 Next b
             Next a
         Next s
-        nt = PieceNote(g.endOver, gEndNU, gEndNV)
+        nt = PieceNote(g.endOver, gEndNU, gEndNV, seamOn)
         If gEndNU * gEndNV > 1 Then d = "End wall piece" Else d = "End wall"
         For s = 1 To 2
-            If s = 1 Then xc = T_FRAME + g.ts / 2# Else xc = g.ODL - T_FRAME - g.ts / 2#
+            If s = 1 Then xc = g.tFrame + g.ts / 2# Else xc = g.ODL - g.tFrame - g.ts / 2#
             For a = 1 To gEndNU
                 For b = 1 To gEndNV
                     AddPnl "PanelEnd", d, g.wallMat, gEndU(a) - gEndU(a - 1), gEndV(b) - gEndV(b - 1), _
@@ -840,12 +1049,22 @@ Private Sub BuildPanels(ByRef g As CrateGeom)
         Next s
     End If
     If g.hasLid Then
-        nt = PieceNote(g.lidOver, gLidNU, gLidNV)
+        nt = PieceNote(g.lidOver, gLidNU, gLidNV, g.lidSeamProf & " frame members")
         If gLidNU * gLidNV > 1 Then d = "Lid panel piece" Else d = "Lid panel"
         For a = 1 To gLidNU
             For b = 1 To gLidNV
                 AddPnl "PanelLid", d, g.lidMat, gLidU(a) - gLidU(a - 1), gLidV(b) - gLidV(b - 1), _
                     gLidU(a - 1), gLidV(b - 1), g.zWallTop + g.tl / 2#, gLidU(a), gLidV(b), g.zWallTop + g.tl / 2#, g.tl, "Z", nt
+            Next b
+        Next a
+    End If
+    If g.deckPly Then
+        nt = PieceNote(g.deckOver, gDeckNU, gDeckNV, "stringers" & IIf(g.nBlk > 0, " / blocking", ""))
+        If gDeckNU * gDeckNV > 1 Then d = "Deck sheet piece" Else d = "Deck sheet"
+        For a = 1 To gDeckNU
+            For b = 1 To gDeckNV
+                AddPnl "PanelDeck", d, g.deckMat, gDeckU(a) - gDeckU(a - 1), gDeckV(b) - gDeckV(b - 1), _
+                    gDeckU(a - 1), gDeckV(b - 1), g.zDeck - g.tDeck / 2#, gDeckU(a), gDeckV(b), g.zDeck - g.tDeck / 2#, g.tDeck, "Z", nt
             Next b
         Next a
     End If
@@ -857,7 +1076,7 @@ End Sub
 ' then merges identical plain cuts across assemblies. Output: Splices gOut* / gPan*.
 Public Sub PlanHouseBom(ByRef g As CrateGeom)
     Dim d As Object, order() As String, first() As Long, cnt() As Long, n As Long, i As Long, j As Long, k As String
-    Dim sup() As Double, nSup As Long, supName As String
+    Dim sup() As Double, nSup As Long, supName As String, plies As Long
     Set d = CreateObject("Scripting.Dictionary")
     ReDim order(1 To gMemN + 1): ReDim first(1 To gMemN + 1): ReDim cnt(1 To gMemN + 1)
     For i = 1 To gMemN
@@ -871,18 +1090,20 @@ Public Sub PlanHouseBom(ByRef g As CrateGeom)
     For i = 1 To gPnlN
         OutPanel gPnlDesc(i), gPnlMat(i), gPnlW(i), gPnlH(i), 1, gPnlNote(i)
     Next i
+    plies = g.nPly
+    If g.fourWay And Not g.skidSolid Then plies = g.nPly - 1
     For j = 1 To n
         i = first(j)
         nSup = 0: ReDim sup(1 To 60): supName = ""
         If gMemSup(i) = "SKID" Then
-            For nSup = 1 To g.nSkid: sup(nSup) = g.skidX(nSup) + B_FACE / 2#: Next nSup
+            For nSup = 1 To g.nSkid: sup(nSup) = g.skidX(nSup) + g.sF / 2#: Next nSup
             nSup = g.nSkid: supName = "skid"
         ElseIf gMemSup(i) = "STR" Then
-            For nSup = 1 To g.nStr: sup(nSup) = g.strY(nSup) + B_FACE / 2# - g.deckY0: Next nSup
+            For nSup = 1 To g.nStr: sup(nSup) = g.strY(nSup) + g.stF / 2# - g.deckY0: Next nSup
             nSup = g.nStr: supName = "stringer"
         End If
-        PlanLine order(j), gMemDesc(i), gMemProf(i), gMemCut(i), cnt(j), gMemMode(i), gMemScabs(i), sup, nSup, supName, gMemLift(i), g.nPly, _
-            (gMemGroup(i) <> "DeckFiller")
+        PlanLine order(j), gMemDesc(i), gMemProf(i), gMemCut(i), cnt(j), gMemMode(i), gMemScabs(i), sup, nSup, supName, gMemLift(i), plies, _
+            (gMemGroup(i) <> "DeckFiller" And gMemKey(i) <> "SkidNotched")
     Next j
     MergeOutLines
 End Sub
