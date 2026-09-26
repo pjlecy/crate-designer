@@ -24,7 +24,8 @@ import win32com.client as win32
 ROOT = Path(__file__).resolve().parent.parent
 PROTECTED = {"lumber_efficiency_designer_calculator_revr.xlsm", "lumber_efficiency_designer_calculator_revs.xlsm",
              "lumber_efficiency_designer_calculator_revt.xlsm", "lumber_efficiency_designer_calculator_revu.xlsm",
-             "lumber_efficiency_designer_calculator_revv.xlsm"}
+             "lumber_efficiency_designer_calculator_revv.xlsm",
+             "lumber_efficiency_designer_calculator_revw.xlsm"}
 SEC_KEYS = [rf"Software\Microsoft\Office\{v}\Excel\Security" for v in ("16.0", "15.0")]
 _MISSING = object()
 
