@@ -99,27 +99,42 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     On Error GoTo 0
 
     If swApp Is Nothing Then
-        exePath = FindSolidWorksExe()
+        statusCell.Value = "Starting SolidWorks (can take a minute)..."
+        Application.StatusBar = "Starting SolidWorks (can take a minute)..."
+        ' 3DEXPERIENCE SOLIDWORKS refuses to start from SLDWORKS.exe or CreateObject;
+        ' it must be started from its "SOLIDWORKS Design" shortcut (3DEXPERIENCE launcher).
+        exePath = FindSolidWorksLauncher()
+        If Len(exePath) = 0 Then exePath = FindSolidWorksExe()
         If Len(exePath) = 0 Then
-            failDetail = "SolidWorks was not found on this PC."
+            failDetail = "SolidWorks is not running and its shortcut was not found." & vbCrLf & _
+                "Start SolidWorks (desktop icon 'SOLIDWORKS Design'), wait until it is open, then press Export to SolidWorks again."
             GoTo SwFail
         End If
-
-        statusCell.Value = "Starting SolidWorks..."
         On Error Resume Next
-        Shell """" & exePath & """", vbNormalFocus
+        CreateObject("WScript.Shell").Run """" & exePath & """", 1, False
         On Error GoTo 0
-        For i = 1 To 120
+        For i = 1 To 240
             Application.Wait Now + TimeSerial(0, 0, 1)
+            If i Mod 5 = 0 Then Application.StatusBar = "Starting SolidWorks... " & i & " s"
             On Error Resume Next
             Set swApp = GetObject(, "SldWorks.Application")
             On Error GoTo 0
             If Not swApp Is Nothing Then Exit For
         Next i
+        If Not swApp Is Nothing Then
+            On Error Resume Next
+            swApp.Visible = True
+            swApp.UserControl = True
+            For i = 1 To 180
+                If CBool(swApp.StartupProcessCompleted) Then Exit For
+                Application.Wait Now + TimeSerial(0, 0, 1)
+            Next i
+            On Error GoTo 0
+        End If
     End If
 
     If swApp Is Nothing Then
-        failDetail = "SolidWorks did not start within 120 seconds."
+        failDetail = "SolidWorks did not open within 4 minutes (3DEXPERIENCE sign-in or a dialog may be waiting)." & vbCrLf & "Finish opening SolidWorks, then press Export to SolidWorks again."
         GoTo SwFail
     End If
 
@@ -217,10 +232,47 @@ Private Function SwFallbackSteps() As String
         "Export copies the .bas to C:\swmacro\ and writes C:\swmacro\crate_root.txt on each export."
 End Function
 
+Private Function FindSolidWorksLauncher() As String
+    ' "SOLIDWORKS Design.lnk" created by the 3DEXPERIENCE platform (public/user desktop or Start Menu).
+    Dim fso As Object, sh As Object, cands As Variant, i As Long, p As String, d As String
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set sh = CreateObject("WScript.Shell")
+    On Error Resume Next
+    cands = Array(Environ$("PUBLIC") & "\Desktop\SOLIDWORKS Design.lnk", _
+        sh.SpecialFolders("Desktop") & "\SOLIDWORKS Design.lnk", _
+        sh.SpecialFolders("AllUsersDesktop") & "\SOLIDWORKS Design.lnk", _
+        Environ$("USERPROFILE") & "\Desktop\SOLIDWORKS Design.lnk")
+    For i = LBound(cands) To UBound(cands)
+        p = CStr(cands(i))
+        If fso.FileExists(p) Then FindSolidWorksLauncher = p: Exit Function
+    Next i
+    d = Environ$("ProgramData") & "\Microsoft\Windows\Start Menu\Programs\"
+    p = Dir(d & "Dassault Systemes SOLIDWORKS*", vbDirectory)
+    Do While Len(p) > 0
+        If fso.FileExists(d & p & "\SOLIDWORKS Design.lnk") Then FindSolidWorksLauncher = d & p & "\SOLIDWORKS Design.lnk": Exit Function
+        p = Dir()
+    Loop
+    FindSolidWorksLauncher = ""
+End Function
+
 Private Function FindSolidWorksExe() As String
     Dim fso As Object, p As String
     Dim cands As Variant, i As Long
     Set fso = CreateObject("Scripting.FileSystemObject")
+    On Error Resume Next
+    Dim sh As Object, clsid As String
+    Set sh = CreateObject("WScript.Shell")
+    clsid = sh.RegRead("HKCR\SldWorks.Application\CLSID\")
+    If Len(clsid) > 0 Then p = sh.RegRead("HKCR\CLSID\" & clsid & "\LocalServer32\")
+    On Error GoTo 0
+    p = Trim$(Replace(p, """", ""))
+    If InStr(1, p, ".exe", vbTextCompare) > 0 Then p = Left$(p, InStr(1, p, ".exe", vbTextCompare) + 3)
+    If Len(p) > 0 Then
+        If fso.FileExists(p) Then
+            FindSolidWorksExe = p
+            Exit Function
+        End If
+    End If
     cands = Array( _
         "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe", _
         "C:\Program Files\SolidWorks Corp\SolidWorks\SLDWORKS.exe", _

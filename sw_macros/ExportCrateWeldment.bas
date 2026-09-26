@@ -472,7 +472,8 @@ Function OriginBox(ByVal modeler As Object, ByVal sx As Double, ByVal sy As Doub
         bd(3) = 0#: bd(4) = 0#: bd(5) = 1#
         If attempt = 0 Then bd(6) = sx: bd(7) = sy Else bd(6) = sy: bd(7) = sx
         bd(8) = sz
-        Set body = modeler.CreateBodyFromBox3(bd)
+        ' CVar: pass a by-value copy. A ByRef Double array sent cross-process (Excel host) corrupts SolidWorks' heap.
+        Set body = modeler.CreateBodyFromBox3(CVar(bd))
         If Not body Is Nothing Then
             bb = body.GetBodyBox
             If IsArray(bb) Then
@@ -554,7 +555,7 @@ Function MemberBody(ByVal isPanel As Boolean, _
         arr(9 + i) = InchToM(o(i))
     Next i
     arr(12) = 1#
-    Set xForm = mathUtil.CreateTransform(arr)
+    Set xForm = mathUtil.CreateTransform(CVar(arr))
     If xForm Is Nothing Then GoTo Fail
     body.ApplyTransform xForm
     Set MemberBody = body

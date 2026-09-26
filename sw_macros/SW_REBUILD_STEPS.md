@@ -11,8 +11,17 @@ On each export Excel also copies `ExportCrateWeldment.bas` to `C:\swmacro\` and 
 ## 1. Normal use (Rev V)
 
 1. Press **Generate**, then **Export to SolidWorks**.
-2. Excel starts or attaches to SolidWorks, builds the weldment part, and shows one summary (saved part path,
-   body count, cut list, notch cuts). Switch to SolidWorks to inspect the part.
+2. Excel attaches to the running SolidWorks (or, if it is closed, opens it through the **SOLIDWORKS Design**
+   desktop shortcut and waits for it, about a minute), builds the weldment part (about 20 s), and shows one
+   summary (saved part path, body count, cut list, notch cuts). Switch to SolidWorks to inspect the part.
+
+This PC runs 3DEXPERIENCE SOLIDWORKS: it refuses to start from `SLDWORKS.exe` or `CreateObject`
+("must be launched from the 3DEXPERIENCE Platform or from the desktop shortcut"), so Excel only uses the
+shortcut. If a 3DEXPERIENCE sign-in appears, finish it and press Export to SolidWorks again.
+
+Developer note: array arguments to SolidWorks (`CreateBodyFromBox3`, `CreateTransform`) are passed as
+`CVar(...)` copies. A ByRef Double array sent cross-process from Excel corrupted SolidWorks' heap and
+crashed it (tested 2026-09-26; fixed).
 
 No macro import, no `RunMacro2`, no `.swp` required.
 
