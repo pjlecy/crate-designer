@@ -17,10 +17,12 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' Description, LENGTH and PANEL SIZE filled in.
 ' Rev T.2 (fix pack 7): a cut-list item's Description is the material only (2x6, 2x4, OSB 7/16); the
 ' length stays in LENGTH.
-' Rev T.3 (fix pack 7): CSV rows with Group Notch (column P = target MemberID) are subtracted from that
-' skid body after the solid boxes are built; they are not bodies or cut-list items.
+' Rev T.3 (fix pack 7): CSV rows with Group Notch (column P = target MemberID): notch boxes are subtracted
+' from the target skid's temporary body before its feature is created (verified in SolidWorks via the Python
+' port, 2026-09-25). They are not bodies or cut-list items.
 '
-' Rev S, Rev T, Rev T.1 and Rev T.2 source changes are NOT yet tested inside SolidWorks.
+' Rev S, Rev T, Rev T.1, Rev T.2 and Rev T.3 source changes are NOT yet tested inside SolidWorks; the .bas
+' itself is untested in SolidWorks.
 
 Option Explicit
 
@@ -68,8 +70,8 @@ Dim gMem() As CrateMember
 Dim gN As Long
 Dim gUsed As Object      ' feature names given so far (case-insensitive)
 Dim gDupFixed As Long, gRenameFail As Long, gPropFail As Long
-Dim gNotchCuts As Long   ' notch rows subtracted from skid bodies (T.3)
-Const SW_COMBINE_SUBTRACT As Long = 1   ' swBodyOperationType_Subtract
+Dim gNotchCuts As Long, gNotchFail As Long   ' T.3 notch subtracts on the temporary body before the feature
+Const SW_BODY_CUT As Long = 15902             ' swBodyOperationType.SWBODYCUT
 
 Sub main()
     ExportCrateWeldment
@@ -413,22 +415,19 @@ Function OriginBox(ByVal modeler As Object, ByVal sx As Double, ByVal sy As Doub
     Next attempt
 End Function
 
-' One member as a solid (CSV inches). Panels: the start/end points are opposite corners of the
-' sheet and thick is the sheet thickness along thickAxis. Lumber: the points are the centreline,
-' face is the width across it and thick is along thickAxis (so diagonals come out angled).
-' Returns the new body feature, or Nothing.
-Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
+' Transformed temporary solid for one member (CSV inches), or Nothing. See AddMemberBox for geometry rules.
+Function MemberBody(ByVal isPanel As Boolean, _
     ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
     ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
     ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String) As Object
 
-    Dim modeler As Object, mathUtil As Object, body As Object, xForm As Object, feat As Object
+    Dim modeler As Object, mathUtil As Object, body As Object, xForm As Object
     Dim e1(0 To 2) As Double, e2(0 To 2) As Double, e3(0 To 2) As Double
     Dim p1(0 To 2) As Double, p2(0 To 2) As Double, o(0 To 2) As Double, ext(0 To 2) As Double
     Dim sz(0 To 2) As Double, arr(0 To 15) As Double
     Dim L As Double, i As Long, ta As Long
 
-    Set AddMemberBox = Nothing
+    Set MemberBody = Nothing
     p1(0) = x1: p1(1) = y1: p1(2) = z1
     p2(0) = x2: p2(1) = y2: p2(2) = z2
     ta = InStr("XYZ", UCase$(Left$(Trim$(thickAxis), 1))) - 1
@@ -485,13 +484,59 @@ Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
     Set xForm = mathUtil.CreateTransform(arr)
     If xForm Is Nothing Then GoTo Fail
     body.ApplyTransform xForm
+    Set MemberBody = body
+    Exit Function
+Fail:
+    Set MemberBody = Nothing
+End Function
+
+' One member as a solid (CSV inches). Panels: the start/end points are opposite corners of the
+' sheet and thick is the sheet thickness along thickAxis. Lumber: the points are the centreline,
+' face is the width across it and thick is along thickAxis (so diagonals come out angled).
+' notchFor: when non-empty, subtract every Notch row whose target MemberID matches before the feature.
+' Returns the new body feature, or Nothing.
+Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
+    ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
+    ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
+    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String, _
+    Optional ByVal notchFor As String = "") As Object
+
+    Dim body As Object, feat As Object, tool As Object, res As Variant
+    Dim q(0 To 5) As Double, k As Long, errCode As Long
+
+    Set AddMemberBox = Nothing
+    Set body = MemberBody(isPanel, x1, y1, z1, x2, y2, z2, faceIn, thickIn, thickAxis)
+    If body Is Nothing Then Exit Function
+
+    If Len(notchFor) > 0 Then
+        For k = 1 To gN
+            If gMem(k).isNotch And gMem(k).notchTarget = notchFor Then
+                MappedEnds k, q
+                Set tool = MemberBody(False, q(0), q(1), q(2), q(3), q(4), q(5), _
+                                      gMem(k).faceW, gMem(k).thickH, MapAxis(gMem(k).thickAx))
+                If tool Is Nothing Then
+                    gNotchFail = gNotchFail + 1
+                Else
+                    errCode = 0
+                    res = body.Operations2(SW_BODY_CUT, tool, errCode)
+                    If IsArray(res) Then
+                        If UBound(res) - LBound(res) + 1 = 1 Then
+                            Set body = res(LBound(res))
+                            gNotchCuts = gNotchCuts + 1
+                        Else
+                            gNotchFail = gNotchFail + 1
+                        End If
+                    Else
+                        gNotchFail = gNotchFail + 1
+                    End If
+                End If
+            End If
+        Next k
+    End If
 
     Set feat = Part.CreateFeatureFromBody3(body, False, 0)
     If feat Is Nothing Then Set feat = Part.CreateFeatureFromBody3(body, False, 1)
     Set AddMemberBox = feat
-    Exit Function
-Fail:
-    Set AddMemberBox = Nothing
 End Function
 
 ' Member i's end points in build axes (see MATCH_REFERENCE_AXES).
@@ -735,42 +780,6 @@ NextPair:
 NextNm:
     Next i
 End Sub
-
-' Subtract every Notch row from its target member body (column P = MemberID). UNTESTED in SolidWorks.
-Function ApplyNotchCuts(ByVal Part As Object, ByVal nameIdx As Object) As Long
-    Dim i As Long, j As Long, tIdx As Long, q(0 To 5) As Double
-    Dim toolFeat As Object, targetFeat As Object, toolBodies As Variant, targetBodies As Variant
-    Dim combineFeat As Object, ok As Long, tNm As String
-    ApplyNotchCuts = 0
-    For i = 1 To gN
-        If Not gMem(i).isNotch Then GoTo NextN
-        tIdx = 0
-        For j = 1 To gN
-            If Not gMem(j).isNotch And gMem(j).id = gMem(i).notchTarget Then tIdx = j: Exit For
-        Next j
-        If tIdx = 0 Then GoTo NextN
-        tNm = gMem(tIdx).nm
-        If Not nameIdx.Exists(tNm) Then GoTo NextN
-        MappedEnds i, q
-        Set toolFeat = AddMemberBox(Part, False, q(0), q(1), q(2), q(3), q(4), q(5), _
-                                    gMem(i).faceW, gMem(i).thickH, MapAxis(gMem(i).thickAx))
-        If toolFeat Is Nothing Then GoTo NextN
-        On Error Resume Next
-        Set targetFeat = Part.FeatureByName(tNm)
-        If targetFeat Is Nothing Then GoTo NextN
-        toolBodies = toolFeat.GetBodies2(1, False)
-        targetBodies = targetFeat.GetBodies2(1, False)
-        If IsEmpty(toolBodies) Or IsEmpty(targetBodies) Then GoTo NextN
-        Part.ClearSelection2 True
-        targetBodies(0).Select2 False, 0
-        toolBodies(0).Select2 True, 0
-        Set combineFeat = Part.FeatureManager.InsertCombineFeature(SW_COMBINE_SUBTRACT, toolBodies, targetBodies)
-        If Not combineFeat Is Nothing Then ok = ok + 1
-        On Error GoTo 0
-NextN:
-    Next i
-    ApplyNotchCuts = ok
-End Function
 
 ' Moves feats into a new feature tree folder. They must be consecutive in the tree.
 Function MakeFolder(ByVal Part As Object, ByVal feats As Collection, ByVal folderName As String) As Boolean
@@ -1080,6 +1089,7 @@ Cont:
     Set gUsed = CreateObject("Scripting.Dictionary")
     gUsed.CompareMode = vbTextCompare
     gDupFixed = 0: gRenameFail = 0: gPropFail = 0
+    gNotchCuts = 0: gNotchFail = 0
     midX = (bbLo(0) + bbHi(0)) / 2#
     midY = (bbLo(1) + bbHi(1)) / 2#
     NameMembers midX, midY
@@ -1156,7 +1166,8 @@ Cont:
             If gMem(i).fold = f And gMem(i).built = BUILT_NONE Then
                 MappedEnds i, q
                 Set feat = AddMemberBox(Part, gMem(i).isPanel, q(0), q(1), q(2), q(3), q(4), q(5), _
-                                        gMem(i).faceW, gMem(i).thickH, MapAxis(gMem(i).thickAx))
+                                        gMem(i).faceW, gMem(i).thickH, MapAxis(gMem(i).thickAx), _
+                                        IIf(gMem(i).isPanel, "", gMem(i).id))
                 If feat Is Nothing Then
                     boxFail = boxFail + 1
                 Else
@@ -1171,7 +1182,15 @@ NextBox:
         Next i
     Next f
 
-    gNotchCuts = ApplyNotchCuts(Part, nameIdx)
+    For i = 1 To gN
+        If gMem(i).isNotch Then
+            For f = 1 To gN
+                If Not gMem(f).isNotch And gMem(f).id = gMem(i).notchTarget And gMem(f).built <> BUILT_NONE Then GoTo OrphanOk
+            Next f
+            gNotchFail = gNotchFail + 1
+OrphanOk:
+        End If
+    Next i
 
     If structFeats.Count > 0 Then structFolderOk = MakeFolder(Part, structFeats, "Structural members")
     For f = 1 To 5
@@ -1215,6 +1234,7 @@ NextBox:
     If gRenameFail > 0 Then msg = msg & vbCrLf & "Names SolidWorks did not accept: " & gRenameFail
     If gPropFail > 0 Then msg = msg & vbCrLf & "Cut-list properties not written: " & gPropFail
     If gNotchCuts > 0 Then msg = msg & vbCrLf & "4-way notch cuts applied: " & gNotchCuts
+    If gNotchFail > 0 Then msg = msg & vbCrLf & "Notch cuts FAILED: " & gNotchFail
     msg = msg & vbCrLf & vbCrLf & cutTxt & vbCrLf & vbCrLf & _
           "Reference crate (inside 56.125 x 31.125 x 33): 44 bodies, 60 x 35 x 40.9375 in" & _
           IIf(MATCH_REFERENCE_AXES, " (35 x 40.9375 x 60 in these axes)", "") & "," & vbCrLf & _
