@@ -1,4 +1,4 @@
-# Crate Designer Calculator (Rev T)
+# Crate Designer Calculator (Rev U)
 
 An Excel workbook that designs a shipping crate or pallet around a product and produces
 everything the shop needs to build it:
@@ -10,12 +10,54 @@ everything the shop needs to build it:
 - a **Layout** preview (top, front and side views);
 - `Exports\sw_placement.csv`, which a SolidWorks macro turns into a 3D part.
 
-Main file: `Lumber_Efficiency_Designer_Calculator_RevT.xlsm`.
+Main file: `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` (**Rev U**, pack 7).
+`Lumber_Efficiency_Designer_Calculator_RevT.xlsm` (Rev T, the fixed house style from pack 5),
 `Lumber_Efficiency_Designer_Calculator_RevS.xlsm` (Rev S, the pre-house-style frame) and
 `Lumber_Efficiency_Designer_Calculator_RevR.xlsm` are earlier releases, kept unchanged for
 reference. Older revisions and scripts are in `_archive\`.
 
-## House style (Rev T)
+## Construction options (Rev U)
+
+Rev U generalises the pack 5 house style. Every option has a data-validation list on **Designer
+Calculator**; **blank = default** (the first list entry, which reproduces Rev T). Unknown text falls
+back to the default with a warning in T10. Job save/load stores every option; loading an old Rev T
+job maps the retired `SkidBuild` cell to `opt_Skid` (`2-ply` → `2x6 stacked flat x2`, and so on).
+
+| Name | Cell | Option | Default (first list entry) |
+|---|---|---|---|
+| `opt_Skid` | AF64 | Skid build / size | `2x6 stacked flat x2` |
+| `opt_StrProf` | AF66 | Stringer lumber | `2x6` |
+| `opt_StrOrient` | AF68 | Stringer orientation | `flat` |
+| `opt_Deck` | AF70 | Deck | `2x6 boards` |
+| `opt_WallSheath` | N4 | Wall sheathing | `OSB 7/16` |
+| `opt_WallFrame` | AF74 | Wall frame | `2x4 flat` |
+| `opt_LidSheath` | N5 | Lid sheathing | `OSB 7/16` |
+| `opt_LidCleat` | AF78 | Lid cleats | `2x4` |
+| `opt_ForkEntry` | AF80 | Fork entry | `2-way` |
+| `ForkOpening` | AD63 | (output) fork opening summary | — |
+
+Wall and lid sheathing stay on **N4 / N5** (job keys `wall_material` / `lid_material` unchanged).
+The names `opt_WallSheath` and `opt_LidSheath` point at those cells; the CONSTRUCTION OPTIONS block
+shows mirror formulas so the block is self-contained. The retired **Skid build** cell (`SkidBuild`,
+AH35) is greyed; use `opt_Skid` instead.
+
+**4-way fork entry** (`opt_ForkEntry` = `4-way`) follows a partial 4-way pattern: two end-entry
+openings per skid, `NotchWidth` wide (default 9 in, AH58), centred at OD_W/4 and 3·OD_W/4.
+- **Stacked 2x6 skids:** the bottom ply is split into three pieces (opening depth = one ply = 1.5 in).
+- **Solid skids** (4x4, 4x6, 6x6, 2x6 on edge): one skid piece with two underside notches
+  (`NotchDepth` default 1.5 in, AH59). The Cut List note says e.g. "notched 2 @ 9 x 1.5"; the SW
+  CSV adds `Notch` rows (see below) that the macro subtracts from that skid body.
+Forks still enter from the long faces. Designer shows the opening in `ForkOpening` (AD63).
+
+**Stock and purchase:** Stock Lumber adds `2x8`, `4x4`, `4x6`, `6x6`; Stock Sheets adds `PLY 1/2`
+and `PLY 3/4` at 48 × 96. Rows without a price show **TBD** on the Purchase Summary (never a silent
+0); the total line says how many TBD items are excluded.
+
+**SW export notch rows:** `Group` = `Notch`, column P = target skid `MemberID`. Notch rows are not
+counted as bodies or cut-list items; the SolidWorks macro (Rev T.3) subtracts them from the named
+skid after all bodies are built. A CSV without notch rows is unchanged from Rev T.
+
+## House style (default = Rev T)
 
 Every generated crate uses the construction of Peter's reference crate
 (`reference\crate_style_spec.md`, `reference\crate_pack5_house_style_rules.md`,
@@ -57,7 +99,7 @@ corner posts or 2x3 lid headers.
 
 ## One-page walkthrough
 
-1. **Open** `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` and go to **Designer Calculator**.
+1. **Open** `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` and go to **Designer Calculator**.
    Cream-filled cells are inputs; grey cells are outputs or retired inputs.
 2. **Job header** (top right, columns AD–AH): job #, customer, product description, date,
    designed by, product weight (AE7, also used for the weight tier). These print on every page
@@ -71,7 +113,10 @@ corner posts or 2x3 lid headers.
      deck gap, skid height and weight tier.
    Bad values (negative size, gap over 24 in, and so on) are rejected with a message and
    nothing is changed. Kerf (D3) must be 0 to 0.5 in; a bad entry is put back to the last good value.
-4. **HOUSE STYLE INPUTS** (Designer AD34:AH58). Reference values are filled in where the reference
+4. **CONSTRUCTION OPTIONS** (Designer AD62:AH81). Leave every option blank for the Rev T default, or
+   pick skid size, stringers, deck, frame, cleats and fork entry. N4 / N5 remain the wall and lid
+   material inputs (also named `opt_WallSheath` / `opt_LidSheath`).
+5. **HOUSE STYLE INPUTS** (Designer AD34:AH59). Reference values are filled in where the reference
    crate fixes them; shop / engineering limits ship blank. A blank limit is never guessed: Generate
    shows a note or warning in T10 and that check is skipped.
 
@@ -100,13 +145,15 @@ corner posts or 2x3 lid headers.
    | AH55 | `FastType` | Sheathing-to-frame fastener type (blank = no fastener line) | blank |
    | AH56 | `FastSpacing` | Fastener spacing along each frame member (in) | blank |
    | AH57 | `SpeciesGrade` | Lumber species / grade (text in the notes) | blank |
+   | AH58 | `NotchWidth` | 4-way notch width (in), solid skids only | 9 |
+   | AH59 | `NotchDepth` | 4-way notch depth (in), solid skids only | 1.5 |
 
-   Skid build, diagonals and stackable lid are saved with a job; the other house-style limits are
-   shop-wide and are only recorded in the job file.
-5. **Shop standards** (Designer AD13:AH23) for splices, blank until the shop sets them:
+   Skid build (superseded by `opt_Skid`), diagonals and stackable lid are saved with a job; the other
+   house-style limits are shop-wide and are only recorded in the job file.
+6. **Shop standards** (Designer AD13:AH23) for splices, blank until the shop sets them:
    `ScabLenFactor` (AH16), `GussetThick` (AH17), `SpliceFastPerSide` (AH18), `SpliceFastType` (AH19),
    `SpliceKeepOut` (AH20), `SpliceStagger` (AH21), `LiftPoints` (AH22).
-6. Press **Generate**. Check the summary dialog and the warnings box (T10): fork height and fork
+7. Press **Generate**. Check the summary dialog and the warnings box (T10): fork height and fork
    gap, weight tier, blank limits, splices, panel seams, reorientation.
    - **Members longer than stock:** longer stock is used when it is active on Stock Lumber.
      Otherwise each member gets one square butt joint: skid plies are staggered so the other plies
@@ -119,7 +166,7 @@ corner posts or 2x3 lid headers.
      (BOM lines "… at panel seam").
    - A design that breaks a hard rule (for example a span limit left blank) shows **DESIGN FAIL**
      in T10 and P10 and leaves the BOM as it was.
-7. Review the results:
+8. Review the results:
    - **Cut List** – stick-by-stick lumber cuts and the sheet nesting (with a diagram on Designer).
      Lines longer than any active stock are listed as **EXCEEDS** rows at the end and counted in
      G3:H3. When the Designer packs a profile on mixed stock lengths (G = *Mixed*), the Cut List
@@ -127,12 +174,12 @@ corner posts or 2x3 lid headers.
    - **Purchase Summary** – what to buy. Prices come from **Stock Lumber** and **Stock Sheets**;
      set the *Prices as of* date there.
    - **Layout** – a preview only; verify the model in SolidWorks.
-8. **Print traveler** (button under the job header) sets up Designer, Cut List, Purchase Summary
+9. **Print traveler** (button under the job header) sets up Designer, Cut List, Purchase Summary
    and Layout to fit one page wide with repeating headers and opens the print preview.
-9. **Save job** writes `Jobs\<job #>.json` with the job header, every input and the BOM as shown
+10. **Save job** writes `Jobs\<job #>.json` with the job header, every input and the BOM as shown
    (generated, hand-edited or imported); **Load job** restores all of it. Pressing Generate after
    a load rebuilds the BOM from the inputs and replaces any hand edits.
-10. Optional: **Export to SolidWorks** writes `Exports\sw_placement.csv` and runs the SolidWorks
+11. Optional: **Export to SolidWorks** writes `Exports\sw_placement.csv` and runs the SolidWorks
     macro if it has been built. A hand edit to the lumber / panel BOM or the kerf after Generate
     marks the Layout and the export **STALE** (Layout B3, Designer P8); export is refused until
     Generate is pressed again.
@@ -162,7 +209,8 @@ files and formulas do not break, but Generate ignores them.
 
 | Path | What |
 |---|---|
-| `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` | Current workbook (house style) |
+| `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` | Current workbook (construction options) |
+| `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` | Pack 5 house style (read-only reference) |
 | `Lumber_Efficiency_Designer_Calculator_RevS.xlsm` | Previous release (read-only reference) |
 | `Lumber_Efficiency_Designer_Calculator_RevR.xlsm` | Older release (read-only reference) |
 | `reference\` | Peter's reference crate: spec, rules, weldment BOM, STEP model, renders |
@@ -179,9 +227,10 @@ files and formulas do not break, but Generate ignores them.
 ### VBA source
 
 `vba\` is the single master copy of the VBA. To put it into the workbook run
-`python tests\build\sync_vba.py push Lumber_Efficiency_Designer_Calculator_RevT.xlsm`
-(backup first, saves only if every module round-trips), or rebuild the whole Rev T sheet setup
-with `python tests\build\pack5_build.py Lumber_Efficiency_Designer_Calculator_RevT.xlsm`
+`python tests\build\sync_vba.py push Lumber_Efficiency_Designer_Calculator_RevU.xlsm`
+(backup first, saves only if every module round-trips), or rebuild the whole Rev U sheet setup
+with `python tests\build\pack7_build.py Lumber_Efficiency_Designer_Calculator_RevU.xlsm`
+(pack 5 Rev T: `pack5_build.py` on `RevT.xlsm`)
 (pushes `vba\`, lays out the HOUSE STYLE INPUTS block and retired cells, generates reference crate
 (a) and saves only if it comes out 60 × 35 × 40.9375). `tests\build\vba\` is **generated**
 (gitignored): `sync_vba.py check <xlsm>` exports the workbook's modules there and reports any
@@ -191,15 +240,17 @@ module that differs from `vba\`. The test run does the same check.
 temporary copy and prints the BOM and SW rows. None of these tools delete files; temporary copies
 stay in `%TEMP%`.
 
-The revision shown in every title comes from one workbook name, `AppRev` (`="Rev T"`).
+The revision shown in every title comes from one workbook name, `AppRev` (`="Rev U"`).
 
 ## Tests
 
-`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of the Rev T
-workbook, runs every case in `tests\cases.csv` plus import, clear, job save/load (with a
-hand-edited BOM), stale-export, kerf validation, Cut List, revision and print checks, and writes a
-PASS/FAIL report to `tests\results\<timestamp>.md`. The report starts with the headline numbers
-of the saved workbook (with its SHA-256). The workbook itself is never saved by the tests.
+`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of **Rev U** by
+default (`tests\run_crate_tests.py` with no argument), runs every case in `tests\cases.csv` plus
+import, clear, job save/load (with a hand-edited BOM), stale-export, kerf validation, Cut List,
+revision and print checks, and writes a PASS/FAIL report to `tests\results\<timestamp>.md`. Pass
+a workbook path to run against Rev T instead: `tests\run_tests.bat
+Lumber_Efficiency_Designer_Calculator_RevT.xlsm`. The report starts with the headline numbers of
+the saved workbook (with its SHA-256). The workbook itself is never saved by the tests.
 
 - `cases.csv` rows starting with `#` are the hand calculations behind the `exp_*` columns.
   Crate (a) is checked body by body against the reference spec positions.
@@ -216,8 +267,14 @@ of the saved workbook (with its SHA-256). The workbook itself is never saved by 
 - The design follows the house-style rules; it is not a structural analysis. The weight tiers only
   check the construction against the limits you enter (W_A, W_B, W_C, t_B, t_C); blank limits mean
   the weight is not checked. There is no load-point or centre-of-gravity handling.
-- Tier C asks for 2x6 stringers on edge; Rev T warns but does not generate them.
+- Tier C asks for 4x6 / 6x6 skids and stringers on edge; Rev U can build them but warns when they
+  are not chosen. Tier B wants skid height ≥ 3.5 in or a solid skid ≥ 3.5 in wide.
 - Tier B / C skid build and sheathing are warned about, not changed automatically.
+- **Interaction warnings** (warn, do not fail): `2x6 on edge` skid (narrow bearing width);
+  on-edge stringers with a solid plywood deck when stringer height > 5.5 in; end walls on on-edge
+  stringers leave an open gap below the sheathing between stringers; 4-way crate too narrow
+  (`OD_W < 2·NotchWidth + 3·3.5`) fails Generate; 4-way stacked skids with shallow notch depth vs
+  `fork_h_min`; plywood deck seams that cannot land on a stringer.
 - Diagonals are modelled on the frame centreline plane, so in the SolidWorks export their bodies
   overlap the rails and verticals they are cut to fit between (the BOM length is the bay diagonal).
 - Stackable-lid joists have no blocking.
@@ -233,7 +290,7 @@ of the saved workbook (with its SHA-256). The workbook itself is never saved by 
 - Sheet nesting is a fast shelf heuristic, not an optimal nest.
 - Stock prices are ballpark; some sizes are *price TBD*. Grade and ISPM-15 columns on Stock
   Lumber are blank until filled in.
-- The Layout sheet is a 2D preview. The SolidWorks macro source was updated for Rev T and T.1
-  (named bodies, folders, weldment cut list) but has **not been run in SolidWorks yet**; follow
+- The Layout sheet is a 2D preview. The SolidWorks macro source was updated for Rev T, T.1, T.2 and
+  T.3 (4-way notch subtracts) but has **not been run in SolidWorks yet**; follow
   `sw_macros\SW_REBUILD_STEPS.md` once.
 - Windows desktop Excel only (see Requirements).
