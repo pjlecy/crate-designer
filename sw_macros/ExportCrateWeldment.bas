@@ -33,6 +33,8 @@ Attribute VB_Name = "ExportCrateWeldment"
 
 Option Explicit
 
+#Const EXCEL_HOST = 0   ' 0 = SolidWorks macro host; generated SWDirectBuild.bas sets this to 1 for Excel
+
 ' False: CSV axes (X = length, Y = width, Z = up). True: the axes of reference\crate example.STEP
 ' (X = width, Y = up, Z = length), so the part overlays Peter's reference model.
 Const MATCH_REFERENCE_AXES As Boolean = False
@@ -74,6 +76,10 @@ Private Type CrateMember
 End Type
 
 Dim swApp As Object
+Dim gRootOverride As String   ' Excel direct build: designer folder (skips macro-path / crate_root.txt)
+Dim gQuiet As Boolean         ' True: collect messages in gSummary, no MsgBox
+Dim gSummary As String
+Dim gBuildOk As Boolean
 Dim gProfMap As Object   ' key -> Array(widthIn, heightIn, fileName)
 Dim gMem() As CrateMember
 Dim gN As Long
@@ -87,6 +93,53 @@ Const NOTCH_VOL_TOL As Double = 0.01          ' cubic inches: a cut must remove 
 Sub main()
     ExportCrateWeldment
 End Sub
+
+' SolidWorks macro: Application.SldWorks. Excel host (SWDirectBuild.bas): attach or start SldWorks.Application.
+Function GetSwApp() As Object
+#If EXCEL_HOST Then
+    On Error Resume Next
+    Set GetSwApp = GetObject(, "SldWorks.Application")
+    If GetSwApp Is Nothing Then Set GetSwApp = CreateObject("SldWorks.Application")
+    On Error GoTo 0
+#Else
+    On Error Resume Next
+    Set GetSwApp = Application.SldWorks
+    On Error GoTo 0
+#End If
+End Function
+
+' Every user-visible message goes through here so Excel can run quietly and read gSummary.
+Function Say(ByVal text As String, Optional ByVal style As VbMsgBoxStyle = vbInformation, Optional ByVal title As String = "") As Long
+    If Len(gSummary) > 0 Then gSummary = gSummary & vbCrLf
+    gSummary = gSummary & text
+    If Not gQuiet Then
+        If Len(title) = 0 Then title = "Export to SolidWorks"
+        Say = MsgBox(text, style, title)
+    End If
+End Function
+
+' Excel calls this after writing sw_placement.csv. SolidWorks users still run main / ExportCrateWeldment.
+Public Function BuildCrateFromCsv(ByVal root As String, ByVal quiet As Boolean) As String
+    gRootOverride = root
+    gQuiet = quiet
+    gSummary = ""
+    gBuildOk = False
+    On Error GoTo Fail
+    ExportCrateWeldment
+    If gBuildOk Then
+        BuildCrateFromCsv = "OK" & vbCrLf & gSummary
+    ElseIf Left$(gSummary, 6) = "ERROR:" Then
+        BuildCrateFromCsv = gSummary
+    Else
+        BuildCrateFromCsv = "ERROR:" & vbCrLf & gSummary
+    End If
+    GoTo Cleanup
+Fail:
+    BuildCrateFromCsv = "ERROR: " & Err.Description
+Cleanup:
+    gRootOverride = ""
+    gQuiet = False
+End Function
 
 Function MinD(ByVal a As Double, ByVal b As Double) As Double
     If a < b Then MinD = a Else MinD = b
@@ -195,6 +248,15 @@ Function DesignerRoot() As String
     Set fso = CreateObject("Scripting.FileSystemObject")
     DesignerRoot = ""
 
+    If Len(gRootOverride) > 0 Then
+        If fso.FolderExists(gRootOverride) Then
+            DesignerRoot = gRootOverride
+            Exit Function
+        End If
+        Say "Designer folder not found: " & gRootOverride, vbExclamation
+        Exit Function
+    End If
+
     envRoot = Trim$(Environ$("CRATE_DESIGNER_ROOT"))
     If Len(envRoot) > 0 Then
         If fso.FolderExists(envRoot) Then
@@ -204,7 +266,7 @@ Function DesignerRoot() As String
     End If
 
     On Error Resume Next
-    If swApp Is Nothing Then Set swApp = Application.SldWorks
+    If swApp Is Nothing Then Set swApp = GetSwApp()
     macroPath = ""
     If Not swApp Is Nothing Then macroPath = CStr(swApp.GetCurrentMacroPathName & "")
     On Error GoTo 0
@@ -230,10 +292,10 @@ Function DesignerRoot() As String
         End If
     End If
 
-    MsgBox "Cannot find the crate designer folder." & vbCrLf & _
-           "Keep this macro in <designer folder>\sw_macros and press Generate or" & vbCrLf & _
-           "Export to SolidWorks in Excel first (writes Exports\sw_placement.csv)." & vbCrLf & _
-           "Or set the environment variable CRATE_DESIGNER_ROOT.", vbExclamation
+    Say "Cannot find the crate designer folder." & vbCrLf & _
+         "Keep this macro in <designer folder>\sw_macros and press Generate or" & vbCrLf & _
+         "Export to SolidWorks in Excel first (writes Exports\sw_placement.csv)." & vbCrLf & _
+         "Or set the environment variable CRATE_DESIGNER_ROOT.", vbExclamation
 End Function
 
 ' sw_profiles\profile_map.csv: ProfileKey,File,WidthIn,HeightIn,Notes
@@ -345,7 +407,7 @@ Sub CreateLumberProfiles()
     Dim errors As Long, warnings As Long, root As String
     Dim okCount As Long
 
-    Set swApp = Application.SldWorks
+    Set swApp = GetSwApp()
     root = DesignerRoot()
     If Len(root) = 0 Then Exit Sub
     LoadProfileMap root
@@ -380,12 +442,12 @@ Sub CreateLumberProfiles()
 NextI:
     Next i
 
-    MsgBox "Profile create finished (" & okCount & " of " & (UBound(keys) - LBound(keys) + 1) & ")." & vbCrLf & _
-           "Folder: " & dir & vbCrLf & vbCrLf & _
-           "If Structural Member still fails, open each .sldprt and use" & vbCrLf & _
-           "File > Save As > Library Feature Part (*.sldlfp), then re-run Export." & vbCrLf & _
-           "Export also builds solid boxes if weldment insert fails.", _
-           vbInformation
+    Say "Profile create finished (" & okCount & " of " & (UBound(keys) - LBound(keys) + 1) & ")." & vbCrLf & _
+        "Folder: " & dir & vbCrLf & vbCrLf & _
+        "If Structural Member still fails, open each .sldprt and use" & vbCrLf & _
+        "File > Save As > Library Feature Part (*.sldlfp), then re-run Export." & vbCrLf & _
+        "Export also builds solid boxes if weldment insert fails.", _
+        vbInformation
 End Sub
 
 Sub Cross(ByRef a() As Double, ByRef b() As Double, ByRef c() As Double)
@@ -1031,9 +1093,12 @@ NextExp:
                     lines & detail
 End Function
 
-' MsgBox in pages of at most MSG_MAX characters, split at blank lines.
+' Finish message in pages of at most MSG_MAX characters, split at blank lines.
 Sub ShowReport(ByVal msg As String)
     Dim paras As Variant, pages As Collection, pg As String, i As Long, n As Long, p As Variant
+    If Len(gSummary) > 0 Then gSummary = gSummary & vbCrLf & vbCrLf
+    gSummary = gSummary & msg
+    If gQuiet Then Exit Sub
     paras = Split(msg, vbCrLf & vbCrLf)
     Set pages = New Collection
     For i = LBound(paras) To UBound(paras)
@@ -1075,7 +1140,7 @@ Sub ExportCrateWeldment()
     Dim structFolderOk As Boolean
     Dim targets As Object, draw As Collection
 
-    Set swApp = Application.SldWorks
+    Set swApp = GetSwApp()
     root = DesignerRoot()
     If Len(root) = 0 Then Exit Sub
     LoadProfileMap root
@@ -1083,7 +1148,7 @@ Sub ExportCrateWeldment()
     Set fso = CreateObject("Scripting.FileSystemObject")
     csvPath = root & "\Exports\sw_placement.csv"
     If Not fso.FileExists(csvPath) Then
-        MsgBox "Missing " & csvPath & vbCrLf & "Run Generate / Export in Excel first.", vbExclamation
+        Say "Missing " & csvPath & vbCrLf & "Run Generate / Export in Excel first.", vbExclamation
         Exit Sub
     End If
 
@@ -1162,7 +1227,7 @@ Cont:
     ts.Close
 
     If gN = 0 Then
-        MsgBox "No members in CSV", vbExclamation
+        Say "No members in CSV", vbExclamation
         Exit Sub
     End If
 
@@ -1176,7 +1241,7 @@ Cont:
 
     Set Part = swApp.NewPart
     If Part Is Nothing Then
-        MsgBox "SolidWorks did not create a new part.", vbExclamation
+        Say "SolidWorks did not create a new part.", vbExclamation
         Exit Sub
     End If
     swApp.Visible = True
@@ -1347,5 +1412,6 @@ OrphanOk:
               "and deck boards lie flat and wall / lid frame members lie flat on the sheathing; fix a group" & vbCrLf & _
               "with its Rotation angle (90) in the Structural Member PropertyManager."
     End If
+    gBuildOk = True
     ShowReport msg
 End Sub
