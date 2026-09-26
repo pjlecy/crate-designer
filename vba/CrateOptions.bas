@@ -605,8 +605,10 @@ Public Sub ApplyRevWWorkbookFixes()
 
     ' Move BOM help notes out of rows shared with live inputs.
     On Error Resume Next
-    ws.Range("A83:B97").ClearContents
-    ws.Range("A44:B58").Cut Destination:=ws.Range("A83")
+    If Application.WorksheetFunction.CountA(ws.Range("A44:B58")) > 0 Then
+        ws.Range("A83:B97").ClearContents
+        ws.Range("A44:B58").Cut Destination:=ws.Range("A83")
+    End If
 
     ' Retired J10/K10 before the status line merge (row 9 only; row 10 stays for retired cells).
     RevWReapplyRetiredCells ws
