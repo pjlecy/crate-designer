@@ -15,8 +15,10 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' size (Skid 1 (lower) 2x6 x 35, Side wall L OSB 36x60), the members sit in Base / Side walls / End walls /
 ' Lid folders, and the cut list has one item per profile + length (panels: per sheet size) with
 ' Description, LENGTH and PANEL SIZE filled in.
+' Rev T.2 (fix pack 7): a cut-list item's Description is the material only (2x6, 2x4, OSB 7/16); the
+' length stays in LENGTH.
 '
-' Rev S, Rev T and Rev T.1 source changes are NOT yet tested inside SolidWorks.
+' Rev S, Rev T, Rev T.1 and Rev T.2 source changes are NOT yet tested inside SolidWorks.
 
 Option Explicit
 
@@ -51,7 +53,7 @@ Private Type CrateMember
     fold As Long           ' 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other
     cutKey As String       ' profile|length or panel|size
     cutTxt As String       ' "2x6 x 35" / "OSB 36x60"
-    cutDesc As String      ' "2x6 x 35" / "OSB 36x60 x 0.4375"
+    matTxt As String       ' cut-list Description: "2x6" / "OSB 7/16"
     built As Long          ' BUILT_NONE / BUILT_STRUCT / BUILT_BOX
 End Type
 
@@ -118,6 +120,27 @@ Function NumTxt(ByVal v As Double) As String
     If Right$(s, 1) = "." Then s = Left$(s, Len(s) - 1)
     If s = "-0" Then s = "0"
     NumTxt = s
+End Function
+
+' Inches as a reduced fraction to the nearest 1/64: 0.4375 -> "7/16", 1.125 -> "1 1/8", 1 -> "1".
+Function FracTxt(ByVal v As Double) As String
+    Dim n As Long, w As Long, num As Long, den As Long, s As String
+    n = Int(Abs(v) * 64# + 0.5)
+    w = n \ 64
+    num = n Mod 64
+    den = 64
+    Do While num > 0 And num Mod 2 = 0
+        num = num \ 2: den = den \ 2
+    Loop
+    If num = 0 Then
+        s = CStr(w)
+    ElseIf w = 0 Then
+        s = num & "/" & den
+    Else
+        s = w & " " & num & "/" & den
+    End If
+    If v < 0 And n > 0 Then s = "-" & s
+    FracTxt = s
 End Function
 
 Function InchToM(ByVal inches As Double) As Double
@@ -533,12 +556,12 @@ Sub SetCutInfo(ByVal i As Long)
             .longSide = MaxD(a, b)
             .cutKey = "panel|" & .sizeTxt
             .cutTxt = PanelLabel(.prof) & " " & .sizeTxt
-            .cutDesc = .cutTxt & " x " & NumTxt(.thickH)
+            .matTxt = PanelLabel(.prof) & " " & FracTxt(.thickH)
         Else
             If .lenIn <= 0 Then .lenIn = Sqr((.p(3) - .p(0)) ^ 2 + (.p(4) - .p(1)) ^ 2 + (.p(5) - .p(2)) ^ 2)
             .cutKey = NormKey(.prof) & "|" & NumTxt(.lenIn)
             .cutTxt = .prof & " x " & NumTxt(.lenIn)
-            .cutDesc = .cutTxt
+            .matTxt = Trim$(.prof)
         End If
     End With
 End Sub
@@ -818,7 +841,7 @@ Function FinishCutList(ByVal Part As Object, ByVal nameIdx As Object, ByVal weld
 
             If keys.Count = 1 And nUnknown = 0 Then
                 itemName = RenameFeat(subF, UniqueName(gMem(first).cutTxt))
-                SetProp cpm, "Description", JoinDesc(gMem(first).cutDesc, descs)
+                SetProp cpm, "Description", gMem(first).matTxt
                 If gMem(first).isPanel Then
                     SetProp cpm, "PANEL SIZE", gMem(first).sizeTxt
                     SetProp cpm, "LENGTH", NumTxt(gMem(first).longSide)
