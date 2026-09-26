@@ -7,7 +7,7 @@ Rules enforced here:
 - HKCU AccessVBOM / VBAWarnings are never written. Scripts that need the VBA project
   (``need_vbom``) only check that AccessVBOM is already 1 and stop otherwise; the values
   are snapshotted and compared again at the end so any outside change is reported.
-- RevR and RevS are refused as edit targets.
+- RevR, RevS and RevT are refused as edit targets.
 """
 from __future__ import annotations
 
@@ -22,7 +22,8 @@ import pythoncom
 import win32com.client as win32
 
 ROOT = Path(__file__).resolve().parent.parent
-PROTECTED = {"lumber_efficiency_designer_calculator_revr.xlsm", "lumber_efficiency_designer_calculator_revs.xlsm"}
+PROTECTED = {"lumber_efficiency_designer_calculator_revr.xlsm", "lumber_efficiency_designer_calculator_revs.xlsm",
+             "lumber_efficiency_designer_calculator_revt.xlsm"}
 SEC_KEYS = [rf"Software\Microsoft\Office\{v}\Excel\Security" for v in ("16.0", "15.0")]
 _MISSING = object()
 
