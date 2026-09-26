@@ -7,7 +7,7 @@ Private Sub Worksheet_Change(ByVal Target As Range)
     If Not hitH Is Nothing Then
         UpdatePalletModeUI Me
     End If
-    If Not Intersect(Target, Me.Range("K2:K3,M2:M3,N4:N5,K11,M10:M11,AH14:AH23,AH35:AH57,AE7")) Is Nothing Then
+    If Not Intersect(Target, Me.Range("K2:K3,M2:M3,N4:N5,K11,M10:M11,AH14:AH23,AH35:AH59,AF62:AH81,AE7")) Is Nothing Then
         MarkGeometryStale Me
     End If
     If gNestRefreshing Then GoTo Done

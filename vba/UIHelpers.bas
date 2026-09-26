@@ -14,7 +14,7 @@ Public Sub ApplyBomProfileDropdowns(Optional ByVal ws As Worksheet)
     ok = (Err.Number = 0)
     Err.Clear
     If Not ok Then
-        rng.Validation.Add Type:=3, AlertStyle:=1, Formula1:="1x2,1x3,1x4,1x6,1x8,1x10,1x12,2x2,2x3,2x4,2x6,2x8,2x10,2x12,4x4,4x6"
+        rng.Validation.Add Type:=3, AlertStyle:=1, Formula1:="1x2,1x3,1x4,1x6,1x8,1x10,1x12,2x2,2x3,2x4,2x6,2x8,2x10,2x12,4x4,4x6,6x6"
         ok = (Err.Number = 0)
         Err.Clear
     End If
@@ -519,13 +519,24 @@ End Sub
 
 ' House-style counts in the retired stringer / deck input cells (now locked outputs).
 Private Sub WriteHouseOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom)
+    Dim c As Range
     ws.Range("K4").Value = g.nSkid
     ws.Range("M4").Value = Round(g.forkGap, 4)
+    ws.Range("J5").Value = "Stringers (" & g.strProf & IIf(g.strOnEdge, " on edge", " flat") & ")"
     ws.Range("K5").Value = g.nStr
-    ws.Range("M5").Value = g.nDeck
-    ws.Range("K6").Value = Round(g.deckGap, 4)
+    If g.deckPly Then
+        ws.Range("L5").Value = "Deck sheets (" & g.deckMat & ")"
+        ws.Range("M5").Value = g.deckPieces
+        ws.Range("K6").Value = "solid"
+    Else
+        ws.Range("L5").Value = "Deck boards (" & g.deckProf & ")"
+        ws.Range("M5").Value = g.nDeck
+        ws.Range("K6").Value = Round(g.deckGap, 4)
+    End If
     ws.Range("M6").Value = Round(g.hSkid, 4)
     ws.Range("K7").Value = g.tier
+    Set c = ShopCell("ForkOpening")
+    If Not c Is Nothing Then c.Value = g.forkText
 End Sub
 
 Private Function CellNum(ByVal c As Range, ByRef v As Double, ByRef isBlank As Boolean) As Boolean
@@ -575,8 +586,9 @@ Public Function ValidateDesignerInputs(Optional ByVal ws As Worksheet) As String
     ValidateDesignerInputs = msg
 End Function
 
-' HOUSE STYLE INPUTS (AH35:AH57). Span limits are required (the reference values are pre-filled);
-' the other numbers may be blank, which the generator reports as a warning or note.
+' HOUSE STYLE INPUTS (AH36:AH59; AH35 SkidBuild is superseded by opt_Skid). Span limits and the 4-way notch
+' size are required (the reference values are pre-filled); the other numbers may be blank, which the
+' generator reports as a warning or note.
 Private Sub ValidateHouseInputs(ByRef msg As String)
     Dim c As Range, s As Variant, a As Double, b As Double
     CheckHouse msg, "PSkidMax", "P_skid_max", 5.5, 240, True, False, "27.25"
@@ -597,11 +609,8 @@ Private Sub ValidateHouseInputs(ByRef msg As String)
     CheckHouse msg, "TierTB", "Tier B sheathing t_B", 0, 3, False, True
     CheckHouse msg, "TierTC", "Tier C sheathing t_C", 0, 3, False, True
     CheckHouse msg, "FastSpacing", "Fastener spacing", 0, 48, False, True
-    Set c = ShopCell("SkidBuild")
-    If Not c Is Nothing Then
-        If Len(NormSkidBuild(CStr(c.Value & ""))) = 0 Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "Skid build (" & _
-            c.Address(False, False) & ") must be 2-ply 2x6, 3-ply 2x6 or 4x6 flat, not """ & CStr(c.Value & "") & """"
-    End If
+    CheckHouse msg, "NotchWidth", "4-way NotchWidth", 0, 48, False, False, "9"
+    CheckHouse msg, "NotchDepth", "4-way NotchDepth", 0, 6, False, False, "1.5"
     For Each s In Array("DiagBracing", "StackLid")
         Set c = ShopCell(CStr(s))
         If Not c Is Nothing Then
@@ -690,10 +699,6 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     gap = Val(ws.Range("M3").Value & "")
     If gap < 0 Then gap = 0
 
-    g.wallMat = NormNone(Trim$(CStr(ws.Range("N4").Value & "")))
-    g.lidMat = NormNone(Trim$(CStr(ws.Range("N5").Value & "")))
-    If Len(Trim$(CStr(ws.Range("N4").Value & ""))) = 0 Then g.wallMat = "OSB 7/16"
-    If Len(Trim$(CStr(ws.Range("N5").Value & ""))) = 0 Then g.lidMat = "OSB 7/16"
     layDown = IsYesCell(ws.Range("M10").Value)
     If IsNumeric(ws.Range("K11").Value) And Len(CStr(ws.Range("K11").Value & "")) > 0 Then
         g.topGap = Application.Max(0, CDbl(ws.Range("K11").Value))
@@ -755,11 +760,15 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
               "Clear inside " & Dims3(g.l, g.w, g.h) & " (long x short x high)" & vbCrLf & _
               "Outside " & Dims3(g.ODL, g.ODW, g.ODH) & vbCrLf & _
               "Skids: " & g.nSkid & " x " & g.skidBuild & " across the short side, fork gaps " & NumTxt(g.forkGap) & " in" & vbCrLf & _
-              "Stringers: " & g.nStr & " x 2x6 flat along the long side" & vbCrLf & _
-              "Deck: " & g.nDeck & " x 2x6 flat, gap " & NumTxt(g.deckGap) & " in" & IIf(g.hasFiller, " + filler " & NumTxt(g.fillerW) & " in", "")
+              "Stringers: " & g.nStr & " x " & g.strProf & IIf(g.strOnEdge, " on edge", " flat") & " along the long side" & vbCrLf & _
+              IIf(g.deckPly, "Deck: " & g.deckPieces & " x " & g.deckMat & " sheet" & IIf(g.nBlk > 0, ", blocking at " & g.nBlk & " seam(s)", ""), _
+                  "Deck: " & g.nDeck & " x " & g.deckProf & " flat, gap " & NumTxt(g.deckGap) & " in" & _
+                  IIf(g.hasFiller, " + filler " & NumTxt(g.fillerW) & " in", "")) & vbCrLf & _
+              g.forkText
     If Not g.palletOnly Then
-        modeMsg = modeMsg & vbCrLf & "Walls: " & IIf(g.hasWalls, g.wallMat & ", 2x4 frames outside", "(none) - open 2x4 frames with diagonals") & vbCrLf & _
-                  "Lid: " & IIf(g.hasLid, g.lidMat & " with 2x4 cleats on top" & IIf(g.nJ > 0, ", " & g.nJ & " joists under", ""), "(none)")
+        modeMsg = modeMsg & vbCrLf & "Walls: " & IIf(g.hasWalls, g.wallMat & ", " & g.frameOpt & " frames outside", _
+                  "(none) - open " & g.frameOpt & " frames with diagonals") & vbCrLf & _
+                  "Lid: " & IIf(g.hasLid, g.lidMat & " with " & g.lidProf & " cleats on top" & IIf(g.nJ > 0, ", " & g.nJ & " joists under", ""), "(none)")
     End If
     If Len(warnText) > 0 Then modeMsg = modeMsg & vbCrLf & vbCrLf & "WARNING: " & Replace(warnText, " | ", vbCrLf & "WARNING: ")
 
@@ -884,8 +893,10 @@ Public Sub UpdatePalletModeUI(Optional ByVal ws As Worksheet)
 End Sub
 
 
-' INPUT cells unlocked; retired pack 4 inputs and the house-style outputs in K4:M7 / K10 locked.
+' INPUT cells unlocked; retired inputs (pack 4 cells, SkidBuild AH35) and the house-style outputs in
+' K4:M7 / K10 locked; the CONSTRUCTION OPTIONS cells unlocked.
 Private Sub LockDesignerInputs(ByVal ws As Worksheet)
+    Dim nm As Variant, c As Range
     ws.Range("K2:K3").Locked = False
     ws.Range("M2:M3").Locked = False
     ws.Range("D3").Locked = False
@@ -894,7 +905,12 @@ Private Sub LockDesignerInputs(ByVal ws As Worksheet)
     ws.Range("K4:K7,M4:M7,K10").Locked = True
     ws.Range("AH14:AH23").Locked = False
     ws.Range("AH14,AH15,AH23").Locked = True
-    ws.Range("AH35:AH57").Locked = False
+    ws.Range("AH35:AH59").Locked = False
+    ws.Range("AH35").Locked = True
+    For Each nm In Split(OPTION_INPUTS, ",")
+        Set c = ShopCell(CStr(nm))
+        If Not c Is Nothing Then c.MergeArea.Locked = False
+    Next nm
 End Sub
 
 Public Sub ProtectDesignerSheet(Optional ByVal ws As Worksheet)

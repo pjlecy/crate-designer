@@ -8,25 +8,13 @@ Public Const MAX_STOCK_LEN As Double = 144
 
 ' --- actual lumber sizes (inches) ---
 Public Function ProfThick(ByVal key As String) As Double
-    Select Case LCase$(Replace(Replace(key, " ", ""), ChrW(215), "x"))
-        Case "1x4", "1x6": ProfThick = 0.75
-        Case "2x3", "2x4", "2x6": ProfThick = 1.5
-        Case "4x4", "4x6": ProfThick = 3.5
-        Case Else: ProfThick = 1.5
-    End Select
+    Dim t As Double, w As Double
+    If LumberSize(key, t, w) Then ProfThick = t Else ProfThick = 1.5
 End Function
 
 Public Function ProfFace(ByVal key As String) As Double
-    Select Case LCase$(Replace(Replace(key, " ", ""), ChrW(215), "x"))
-        Case "1x4": ProfFace = 3.5
-        Case "1x6": ProfFace = 5.5
-        Case "2x3": ProfFace = 2.5
-        Case "2x4": ProfFace = 3.5
-        Case "2x6": ProfFace = 5.5
-        Case "4x4": ProfFace = 3.5
-        Case "4x6": ProfFace = 5.5
-        Case Else: ProfFace = 3.5
-    End Select
+    Dim t As Double, w As Double
+    If LumberSize(key, t, w) Then ProfFace = w Else ProfFace = 3.5
 End Function
 
 ' Sheet thickness from the material name ("Plywood 3/4", "OSB 23/32", "MDF 0.75"); nominal size.
@@ -192,6 +180,7 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
         AddMember sh, row, seq, gPnlGroup(i), gPnlMat(i), gPnlX1(i), gPnlY1(i), gPnlZ1(i), gPnlX2(i), gPnlY2(i), gPnlZ2(i), _
             gPnlDesc(i) & " " & gPnlMat(i), face, gPnlT(i), gPnlAxis(i)
     Next i
+    WriteNotchRows sh, row, seq
     WritePlacementCsv sh
     RefreshCrateLayout
     ClearExportStale
@@ -307,14 +296,36 @@ Public Function SpliceWarnings(ByVal ws As Worksheet) As String
     SpliceWarnings = out
 End Function
 
+Private Sub WriteNotchRows(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long)
+    Dim i As Long, j As Long, tid As String, desc As String
+    For i = 1 To gNotchN
+        tid = ""
+        For j = 2 To row - 1
+            If Abs(Val(sh.Cells(j, 5).Value) - gNotchX(i)) < 0.001 And _
+               LCase$(CStr(sh.Cells(j, 2).Value & "")) = "skid" And _
+               LCase$(CStr(sh.Cells(j, 3).Value & "")) = LCase$(Replace(gNotchProf(i), " ", "")) Then
+                tid = CStr(sh.Cells(j, 1).Value & "")
+                Exit For
+            End If
+        Next j
+        desc = "4-way notch " & NumTxt(gNotchY2(i) - gNotchY1(i)) & " x " & NumTxt(gNotchThick(i)) & " in " & tid
+        AddMember sh, row, seq, "Notch", gNotchProf(i), gNotchX(i), gNotchY1(i), gNotchZ(i), _
+            gNotchX(i), gNotchY2(i), gNotchZ(i), desc, gNotchFace(i), gNotchThick(i), "Z"
+        sh.Cells(row - 1, 16).Value = tid
+    Next i
+End Sub
+
 Public Function SWExportMemberCount() As Long
-    Dim sh As Worksheet
+    Dim sh As Worksheet, last As Long, n As Long
     On Error Resume Next
     Set sh = ThisWorkbook.Worksheets("SW Export")
     If sh Is Nothing Then
         SWExportMemberCount = 0
     Else
-        SWExportMemberCount = Application.Max(0, sh.Cells(sh.Rows.Count, 1).End(xlUp).row - 1)
+        last = sh.Cells(sh.Rows.Count, 1).End(xlUp).row
+        n = Application.Max(0, last - 1)
+        n = n - Application.WorksheetFunction.CountIf(sh.Range("B2:B" & last), "Notch")
+        SWExportMemberCount = n
     End If
     On Error GoTo 0
 End Function

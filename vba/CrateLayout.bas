@@ -17,7 +17,8 @@ Private Function GroupColor(ByVal group As String) As Long
     Select Case LCase$(group)
         Case "skid": GroupColor = RGB(120, 53, 15)
         Case "stringer": GroupColor = RGB(146, 64, 14)
-        Case "deck", "deckfiller": GroupColor = RGB(180, 83, 9)
+        Case "deck", "deckfiller", "paneldeck": GroupColor = RGB(180, 83, 9)
+        Case "deckblock": GroupColor = RGB(146, 64, 14)
         Case "siderail", "endrail": GroupColor = RGB(37, 99, 235)
         Case "sidevert", "endvert": GroupColor = RGB(30, 64, 175)
         Case "lidcleat", "lidcross": GroupColor = RGB(22, 163, 74)
@@ -106,7 +107,7 @@ Private Sub FormatLayoutSheet(ByVal ws As Worksheet)
     ws.Range("B8").Interior.Color = GroupColor("Skid")
     ws.Range("A9").Value = "Stringer"
     ws.Range("B9").Interior.Color = GroupColor("Stringer")
-    ws.Range("A10").Value = "Deck (+ filler)"
+    ws.Range("A10").Value = "Deck (boards, filler or sheet)"
     ws.Range("B10").Interior.Color = GroupColor("Deck")
     ws.Range("A11").Value = "Wall rails"
     ws.Range("B11").Interior.Color = GroupColor("SideRail")
@@ -440,7 +441,7 @@ Public Sub RefreshCrateLayout()
     End If
 
     last = sw.Cells(sw.Rows.Count, 1).End(xlUp).row
-    n = Application.Max(0, last - 1)
+    n = Application.Max(0, last - 1) - Application.WorksheetFunction.CountIf(sw.Range("B2:B" & last), "Notch")
     If n <= 0 Then
         lay.Range("B3").Value = "Run Generate first"
         lay.Range("B5").Value = 0
@@ -460,6 +461,7 @@ Public Sub RefreshCrateLayout()
     For r = 2 To last
         If Len(Trim$(CStr(sw.Cells(r, 1).Value & ""))) = 0 Then GoTo ContMax
         group = CStr(sw.Cells(r, 2).Value & "")
+        If LCase$(group) = "notch" Then GoTo ContMax
         faceIn = LayProfFace(CStr(sw.Cells(r, 3).Value & ""))
         thickIn = LayProfThick(CStr(sw.Cells(r, 3).Value & ""))
         axis = UCase$(Trim$(CStr(sw.Cells(r, 15).Value & "")))
@@ -540,9 +542,13 @@ ContMax:
         x1 = Val(sw.Cells(r, 5).Value): y1 = Val(sw.Cells(r, 6).Value): z1 = Val(sw.Cells(r, 7).Value)
         x2 = Val(sw.Cells(r, 8).Value): y2 = Val(sw.Cells(r, 9).Value): z2 = Val(sw.Cells(r, 10).Value)
 
-        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 1, topL, topT, scaleTop, maxX, maxY, GroupColor(group), axis
-        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 2, frontL, frontT, scaleFront, maxX, maxZ, GroupColor(group), axis
-        DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 3, sideL, sideT, scaleSide, maxY, maxZ, GroupColor(group), axis
+        If LCase$(group) = "notch" Then
+            DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 3, sideL, sideT, scaleSide, maxY, maxZ, RGB(255, 255, 255), axis
+        Else
+            DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 1, topL, topT, scaleTop, maxX, maxY, GroupColor(group), axis
+            DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 2, frontL, frontT, scaleFront, maxX, maxZ, GroupColor(group), axis
+            DrawMemberOrtho lay, idx, group, x1, y1, z1, x2, y2, z2, faceIn, thickIn, 3, sideL, sideT, scaleSide, maxY, maxZ, GroupColor(group), axis
+        End If
 ContR:
     Next r
 
