@@ -1,33 +1,51 @@
-# Rebuilding the SolidWorks macro (Rev T.4)
+# SolidWorks export (Rev V direct build + manual .swp fallback)
 
-`ExportCrateWeldment.bas` in this folder is the macro **source**. A real `.swp` has to be made once, inside
-SolidWorks, on a PC that has it. None of the Rev S, Rev T, Rev T.1, Rev T.2, Rev T.3 or Rev T.4 macro changes have been run in
-SolidWorks yet; the reference check in section 4 is the acceptance test. The source compiles as VBA
-(`python tests\build\sw_macro_syntax_check.py` compiles it in a scratch Excel workbook, with SolidWorks calls stubbed;
-nothing SolidWorks-related runs).
+`ExportCrateWeldment.bas` in this folder is the macro **source** (single source of truth). Excel does **not**
+need a `.swp` file: **Export to SolidWorks** writes `Exports\sw_placement.csv` and calls
+`SWDirectBuild.BuildCrateFromCsv` in the workbook (generated from this `.bas` by
+`python tests\build\make_sw_excel_module.py`). The same VBA runs inside Excel and drives SolidWorks over COM.
 
-## 1. Build the .swp (once, about 5 minutes)
+On each export Excel also copies `ExportCrateWeldment.bas` to `C:\swmacro\` and writes
+`C:\swmacro\crate_root.txt` pointing at the workbook folder (short path for manual fallback).
 
-1. In Excel, open `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` and press **Generate**
-   (this writes `Exports\sw_placement.csv`).
-2. In SolidWorks: **Tools → Macro → New…**, save it as
-   `<designer folder>\sw_macros\ExportCrateWeldment.swp`. The VBA editor opens.
-3. In the VBA editor: delete the empty module SolidWorks created (`Module1` or similar),
-   then **File → Import File…** → `sw_macros\ExportCrateWeldment.bas`.
-   The module must be named `ExportCrateWeldment` (the Excel button calls
-   `ExportCrateWeldment.main`).
-4. **Debug → Compile VBAProject**. It should compile with no references beyond the
-   SolidWorks defaults (everything is late-bound `Object`).
-5. **File → Save**, close the VBA editor.
+## 1. Normal use (Rev V)
 
-Once `sw_macros\ExportCrateWeldment.swp` exists, the Excel **Export to SolidWorks** button
-finds it and launches it through `RunMacro2`. Until then the button only writes the CSV and
-says the macro has not been built.
+1. Press **Generate**, then **Export to SolidWorks**.
+2. Excel starts or attaches to SolidWorks, builds the weldment part, and shows one summary (saved part path,
+   body count, cut list, notch cuts). Switch to SolidWorks to inspect the part.
 
-## 2. What changed in the macro source
+No macro import, no `RunMacro2`, no `.swp` required.
+
+## 2. Manual fallback (.swp, about 5 minutes)
+
+Use this only when the direct build fails (message includes these steps and the CSV path).
+
+1. In SolidWorks: **Tools → Macro → New…**, save as `C:\swmacro\ExportCrateWeldment.swp` (the VBA editor opens).
+2. **File → Import File…** → type `C:\swmacro\ExportCrateWeldment.bas` in the File name box → **Open**.
+3. Delete the empty module SolidWorks created (`Module1`), **File → Save**, close the editor.
+4. **Tools → Macro → Run…** → pick the `.swp` → **main**.
+
+The macro reads the CSV through `crate_root.txt` (`C:\swmacro\crate_root.txt` after an Excel export).
+
+To rebuild from the designer folder instead: import `sw_macros\ExportCrateWeldment.bas` and save as
+`sw_macros\ExportCrateWeldment.swp` (module name must be `ExportCrateWeldment`).
+
+## 3. Generator (developers)
+
+After editing `ExportCrateWeldment.bas`:
+
+```bat
+python tests\build\make_sw_excel_module.py
+python tests\build\revv_build.py Lumber_Efficiency_Designer_Calculator_RevU.xlsm Lumber_Efficiency_Designer_Calculator_RevV_next.xlsm
+```
+
+`tests\run_tests.bat` runs `make_sw_excel_module.py check` before the Excel harness.
+
+## 4. What changed in the macro source
 
 | Rev | Area | Change |
 |---|---|---|
+| V (pack 8) | Excel direct build | `#Const EXCEL_HOST`, `GetSwApp()`, `Say()` / `gSummary`, `BuildCrateFromCsv(root, quiet)`. Generated `vba\SWDirectBuild.bas` for Excel; SolidWorks macro unchanged entry points (`main`, `ExportCrateWeldment`). |
 | T.4 | Notch targets, cut proof, panel keys | A member id that appears as a Notch target (column P) is left out of every Structural Member group and built as a solid box, which is the only path that cuts the notch. A group whose members are all targets does not open a sketch. The tool is **0.01 in** oversized on the open faces only: both width faces, and below the bottom (`z = 0`). The length along the skid is unchanged, and Excel notch quantities are unchanged. `Operations2` counts a cut only when `errCode` is 0, exactly one body comes back, and the volume drops by more than 0.01 in³ and not more than the tool volume; otherwise the pre-cut copy is restored and the notch is a failure. Notch rows (and any row with an empty cut key) are omitted from the expected cut-list groups. A panel cut key is `panel\|material\|thickness\|size`, so the same sheet size in two materials stays two items; OSB item names stay `OSB 36x60`. `tests\sw_macro_port.py` checks these rules in Python. `%TEMP%\swcheck\sw_build_u.py` is not in this repo |
 | T.3 | 4-way notch rows | CSV rows with `Group` = `Notch` are **not** bodies or cut-list items. Column **P** (`SpliceID`) holds the target skid's `MemberID`; when that lumber member is built as a solid box, each matching notch box is subtracted from its temporary body with `Body2.Operations2` (SWBODYCUT) **before** `CreateFeatureFromBody3`, so the member keeps one feature, its name, its folder and its cut-list item. Notch rows use the same X/Y/Z box columns as a solid member; `ProfileKey` is the skid lumber (`4x4`, `6x6`, …). A CSV with no notch rows behaves exactly as before. `ProfileWH` also knows `2x8` and `6x6`. The finish message adds `4-way notch cuts applied: N` and, when any fail, `Notch cuts FAILED: N` |
 | T.2 | Cut-list Description | A cut-list item's **Description** is the material only, as on the workplace BOMs: lumber the CSV ProfileKey (`2x6`, `2x4`), panels the material and sheet thickness as a fraction (`OSB 7/16`). The length stays in **LENGTH**; item names, LENGTH, PANEL SIZE, QUANTITY and the grouping check are unchanged. A MIXED item keeps its `MIXED: ...` Description |
@@ -41,7 +59,7 @@ says the macro has not been built.
 | S | Panels | Solid box from the CSV `FaceIn` / `ThickIn` / `ThickAxis` columns at the real sheet thickness |
 | S | Diagonals | Angled solid along the real start → end line |
 | S | Box transform | SolidWorks `MathTransform` layout: 0–8 rotation, 9–11 translation, 12 scale; `CreateBodyFromBox3` orientation checked with `GetBodyBox` |
-| S | Profiles / folder | `sw_profiles\profile_map.csv` first, built-in table as fallback; designer folder from `CRATE_DESIGNER_ROOT`, the folder above the macro, then `crate_root.txt` |
+| S | Profiles / folder | `sw_profiles\profile_map.csv` first, built-in table as fallback; designer folder from `CRATE_DESIGNER_ROOT`, `gRootOverride` (Excel), the folder above the macro, then `crate_root.txt` |
 
 The macro reads `sw_placement.csv` columns A–O:
 `MemberID, Group, ProfileKey, QtyInstance, X1, Y1, Z1, X2, Y2, Z2, Length, Description, FaceIn, ThickIn, ThickAxis`
@@ -50,7 +68,7 @@ Column P `SpliceID` is informational for splice pieces (`SPn`) and, since T.3, h
 with `Panel`) X1..Z2 are opposite corners of the sheet and `ThickAxis` is the sheet normal. For `Notch` rows X1..Z2
 are opposite corners of the cut box in CSV axes. See `docs\SW_EXPORT_GEOMETRY.md`.
 
-## 3. Weldment profiles (optional)
+## 5. Weldment profiles (optional)
 
 Without profiles the macro builds every member as a solid box in the right orientation, which is the safest first
 check. For real Structural Members (cut list with lengths inside SolidWorks):
@@ -64,12 +82,13 @@ check. For real Structural Members (cut list with lengths inside SolidWorks):
    wall frame members lie flat on the sheathing (1.5 in proud of it); lid cleats lie flat on the lid. Fix a wrong
    group with **Rotation angle 90** in its Structural Member PropertyManager.
 
-## 4. Reference check (do this once after building the .swp)
+## 6. Reference check (do this once after the export works)
 
 1. Excel: inside 56.125 × 31.125 × 33, gap 0, walls and lid `OSB 7/16`, HOUSE STYLE INPUTS at their defaults
-   (RevT is saved with exactly these inputs). Press **Generate**.
+   (Rev V reference crate). Press **Generate**, then **Export to SolidWorks**.
    Designer: outside 60 × 35 × 40.9375, clear 56.125 × 31.125 × 33, 39 lumber pieces + 5 panels.
-2. Set `MATCH_REFERENCE_AXES = True` in the macro (optional, for an overlay), then press **Export to SolidWorks**.
+2. Set `MATCH_REFERENCE_AXES = True` in the macro source (optional, for an overlay), regenerate
+   `SWDirectBuild.bas`, rebuild the workbook, then export again.
 3. The finish message should say **44 bodies** (Skid 6, Stringer 3, Deck 10, SideRail 4, SideVert 4, EndRail 4,
    EndVert 4, LidCleat 2, LidCross 2, PanelSide 2, PanelEnd 2, PanelLid 1), 0 members failed, and a CSV bounding box
    of **60 × 35 × 40.9375** in (CSV axes) or **35 × 40.9375 × 60** in (reference axes). It also says
@@ -103,10 +122,11 @@ check. For real Structural Members (cut list with lengths inside SolidWorks):
 5. If a box comes out rotated or offset, the `MathTransform` row convention in `AddMemberBox` is the first thing to
    check (rotation rows are the images of X, Y, Z).
 
-## 5. What was done without SolidWorks
+## 7. What was done without SolidWorks
 
-Everything in section 2 is in `ExportCrateWeldment.bas`. It compiles as VBA with the SolidWorks calls stubbed, and
-the CSV it reads is checked by `tests\run_crate_tests.py` (44 bodies at the reference positions for crate (a)). The
-T.1 member names, folders and cut keys were checked by running the macro's own naming code in Excel on the
-reference CSV (they match the table in section 4). It has not been run in SolidWorks; the T.1 weldment / folder /
-cut-list calls follow the SolidWorks 2026 API behaviour Peter tested live (`CURSOR_FIX_PACK_6_SW_TREE.md`).
+Everything in section 4 is in `ExportCrateWeldment.bas`. It compiles as VBA with the SolidWorks calls stubbed
+(`python tests\build\sw_macro_syntax_check.py` on the `.bas` and on `vba\SWDirectBuild.bas`), and the CSV it reads
+is checked by `tests\run_crate_tests.py` (44 bodies at the reference positions for crate (a)). The T.1 member names,
+folders and cut keys were checked by running the macro's own naming code in Excel on the reference CSV (they match
+the table in section 6). It has not been run in SolidWorks from this pack; the T.1 weldment / folder / cut-list calls
+follow the SolidWorks 2026 API behaviour Peter tested live (`CURSOR_FIX_PACK_6_SW_TREE.md`).

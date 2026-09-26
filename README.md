@@ -176,10 +176,13 @@ corner posts or 2x3 lid headers.
 10. **Save job** writes `Jobs\<job #>.json` with the job header, every input and the BOM as shown
    (generated, hand-edited or imported); **Load job** restores all of it. Pressing Generate after
    a load rebuilds the BOM from the inputs and replaces any hand edits.
-11. Optional: **Export to SolidWorks** writes `Exports\sw_placement.csv` and runs the SolidWorks
-    macro if it has been built. A hand edit to the lumber / panel BOM or the kerf after Generate
-    marks the Layout and the export **STALE** (Layout B3, Designer P8); export is refused until
-    Generate is pressed again.
+11. Optional: **Export to SolidWorks** writes `Exports\sw_placement.csv` and **builds the crate
+    directly in SolidWorks** over COM (no `.swp` import required). Excel calls the generated
+    `SWDirectBuild` module (`tests\build\make_sw_excel_module.py` copies
+    `sw_macros\ExportCrateWeldment.bas`). If the direct build fails, the message shows manual
+    fallback steps (`sw_macros\SW_REBUILD_STEPS.md`). A hand edit to the lumber / panel BOM or the
+    kerf after Generate marks the Layout and the export **STALE** (Layout B3, Designer P8); export
+    is refused until Generate is pressed again.
 
 Instead of Generate you can **Import SW BOM** (a SolidWorks cut list / BOM as .xlsx or .csv).
 It asks before replacing the current BOM, reports dropped or skipped lines, and uses the
@@ -241,7 +244,11 @@ The revision shown in every title comes from one workbook name, `AppRev` (`="Rev
 
 ## Rebuild Rev V
 
-`python tests\build\revv_build.py` copies `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` to a **new** file `Lumber_Efficiency_Designer_Calculator_RevV.xlsm` and edits only that copy through `tests\xl_safe.py` (`edit_workbook`):
+Regenerate the Excel copy of the macro after any change to `sw_macros\ExportCrateWeldment.bas`:
+
+`python tests\build\make_sw_excel_module.py`
+
+`python tests\build\revv_build.py` copies `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` to a **new** file (for example `Lumber_Efficiency_Designer_Calculator_RevV_next.xlsm`) and edits only that copy through `tests\xl_safe.py` (`edit_workbook`):
 
 - a timestamped backup is written first (under `_archive\backups`)
 - the workbook is saved only when every step succeeds; a failure closes it without saving
@@ -254,7 +261,7 @@ Then run `tests\run_tests.bat` on a PC with Excel. Checks that do not need Excel
 
 `python tests\test_revv_checks.py`
 
-SolidWorks: import `sw_macros\ExportCrateWeldment.bas` again (Rev T.4) using `sw_macros\SW_REBUILD_STEPS.md`. `%TEMP%\swcheck\sw_build_u.py` is not in this repo. `tests\sw_macro_port.py` is the pure-Python stand-in for the T.4 cut-list, notch-skip, volume and oversize rules.
+SolidWorks: **Export to SolidWorks** in Rev V builds the part directly; the manual `.swp` route in `sw_macros\SW_REBUILD_STEPS.md` is fallback only. `%TEMP%\swcheck\sw_build_u.py` is not in this repo. `tests\sw_macro_port.py` is the pure-Python stand-in for the T.4 cut-list, notch-skip, volume and oversize rules.
 
 ## Tests
 
