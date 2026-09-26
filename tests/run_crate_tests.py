@@ -1146,6 +1146,30 @@ def revw_harness_case(xl, wb, tmpdir: Path) -> Case:
     return c
 
 
+
+def purchase_live_case(xl, wb, tmpdir: Path) -> Case:
+    """Rev X text-fit must not break Purchase Summary: A3 stays a formula, the BUY LIST spill works."""
+    c = Case("Purchase Summary buy list and price warning stay live")
+    ws = wb.Worksheets(DES)
+    try:
+        set_inputs(xl, ws, {**BASE, "K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        ps = wb.Worksheets("Purchase Summary")
+        a9 = str(ps.Range("A9").Text or "")
+        c.check("BUY LIST (A9) is not an error (#SPILL! etc.)", not a9.startswith("#"), a9)
+        rows = [str(ps.Cells(r, 1).Text or "") for r in range(9, 21)]
+        c.check("BUY LIST shows the lumber lines (2x4, 2x6)", "2x4" in rows and "2x6" in rows, ", ".join(x for x in rows if x))
+        c.check("Purchase Summary A3 is still a formula", bool(ps.Range("A3").HasFormula), str(ps.Range("A3").Formula)[:80])
+        bad = [f"I{r}" for r in range(40, 140) if not ps.Cells(r, 9).HasFormula]
+        c.check("Helper notes I40:I139 are still formulas", not bad, ", ".join(bad[:8]))
+        c.check("Buy list header I8 = Notes", str(ps.Range("I8").Value) == "Notes", str(ps.Range("I8").Value))
+    except Exception as e:
+        c.check("purchase live case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+    return c
+
 def failed_generate_harness_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("Failed Generate clears BOM and shows error on status line")
     ws = wb.Worksheets(DES)
@@ -1494,7 +1518,7 @@ def main() -> int:
             else:
                 cases.append(shop_inputs_case(wb, "end of run"))
                 if REV in ("W", "X"):
-                    for fn in (revw_harness_case, failed_generate_harness_case):
+                    for fn in (revw_harness_case, failed_generate_harness_case, purchase_live_case):
                         print(f"running {fn.__name__}", flush=True)
                         try:
                             cases.append(fn(xl, wb, tmpdir))

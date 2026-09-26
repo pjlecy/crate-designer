@@ -812,23 +812,40 @@ Public Sub ApplyRevXTextFit()
     ws.Range("J9:M9").ShrinkToFit = False
     EnsureT10DisplayLayout ws
 
-    For Each nm In Array("AD24", "AD40", "AD41", "AD42", "AD43", "AD60")
+    ' Rows 24 and 40:43 are shared with the lumber BOM (rows 13-42): keep their height equal to the other BOM rows
+    ' and shrink the long house-style notes to fit their merge instead (full text stays in the cell / formula bar).
+    For Each nm In Array("AD24", "AD40", "AD41", "AD42", "AD43")
         With ws.Range(CStr(nm)).MergeArea
-            .WrapText = True
-            .VerticalAlignment = xlTop
+            .WrapText = False
+            .ShrinkToFit = True
+            .VerticalAlignment = xlCenter
         End With
     Next nm
-    ws.Rows(24).RowHeight = 30
-    ws.Rows("40:43").RowHeight = 28
+    ws.Rows(24).RowHeight = ws.Rows(23).RowHeight
+    ws.Rows("40:43").RowHeight = ws.Rows(23).RowHeight
+    With ws.Range("AD60").MergeArea
+        .WrapText = True
+        .VerticalAlignment = xlTop
+    End With
     ws.Rows(60).RowHeight = 36
     ws.Range("AD63").WrapText = True
     ws.Range("AD63").Font.Size = 9
     ws.Range("AH35").Font.Size = 9
 
+    ' Reference notes below the BOM: column A is only the narrow line-number column, so never wrap there.
+    ' A label with an explanation in B is folded into B ("Label - explanation"); the rest spill into empty cells.
+    Dim lbl As String, expl As String
     For r = 83 To 97
-        ws.Range("A" & r).WrapText = True
-        ws.Range("A" & r).Font.Size = 9
+        lbl = Trim$(CStr(ws.Range("A" & r).Value & ""))
+        expl = CStr(ws.Range("B" & r).Value & "")
+        If Len(lbl) > 0 And Len(Trim$(expl)) > 0 Then
+            If Left$(expl, Len(lbl) + 3) <> lbl & " - " Then ws.Range("B" & r).Value = lbl & " - " & expl
+            ws.Range("A" & r).ClearContents
+        End If
+        ws.Range("A" & r & ":B" & r).WrapText = False
+        ws.Range("A" & r & ":B" & r).Font.Size = 9
     Next r
+    If ws.Rows(63).RowHeight < 26 Then ws.Rows(63).RowHeight = 26
 
     ws.Range("A100:H103").Locked = False
     On Error Resume Next
@@ -841,20 +858,30 @@ Public Sub ApplyRevXTextFit()
     ws.Range("A100:H103").Locked = False
 
     If Not ps Is Nothing Then
-        t = CStr(ps.Range("A3").Value & "")
-        If Len(t) > 0 And InStr(1, UCase$(t), "PRICE WARNING", vbTextCompare) > 0 Then
-            SetRangeNote ps.Range("A3"), t
-            ps.Range("A3").Value = "PRICE WARNING (hover for details)"
+        ' A3 is a LIVE formula (mirrors the Designer A4 price warning): never overwrite it. Fit it in A3:I3 instead.
+        If Not ps.Range("A3").HasFormula Then
+            ps.Range("A3").Formula = "=IF(LEFT('Designer Calculator'!A4,5)=""PRICE"",'Designer Calculator'!A4,"""")"
         End If
+        If Not ps.Range("A3").MergeCells Then
+            If Application.WorksheetFunction.CountA(ps.Range("B3:I3")) = 0 Then ps.Range("A3:I3").Merge
+        End If
+        ps.Range("A3").MergeArea.WrapText = False
+        ps.Range("A3").MergeArea.ShrinkToFit = True
         ps.Range("A22").Value = "COMBINED COST"
-        ps.Range("I8").Value = "Est. avg (quote)"
-        For r = 9 To 60
-            t = CStr(ps.Cells(r, 9).Value & "")
-            If InStr(1, t, "Est. US retail", vbTextCompare) > 0 Or InStr(1, t, ChrW(8212), vbTextCompare) > 0 Then
-                ps.Cells(r, 9).Value = "Est. avg (quote)"
+        ' Column I is part of the BUY LIST spill (A9 = FILTER of A40:K139) and the helper table I40:I139 is formulas
+        ' (Stock Lumber notes). Never type into them: a constant in I9:I39 blocks the spill (#SPILL!).
+        ps.Range("I8").Value = "Notes"
+        For r = 9 To 39
+            If Not ps.Cells(r, 9).HasFormula And CStr(ps.Cells(r, 9).Formula) = "Est. avg (quote)" Then ps.Cells(r, 9).ClearContents
+        Next r
+        For r = 40 To 139
+            If Not ps.Cells(r, 9).HasFormula And CStr(ps.Cells(r, 9).Formula) = "Est. avg (quote)" Then
+                ps.Cells(r, 9).Formula = "=IF('Stock Lumber'!E" & (r - 35) & "="""","""",'Stock Lumber'!E" & (r - 35) & ")"
             End If
         Next r
-        ps.Columns("I").ColumnWidth = 14
+        ps.Columns("I").ColumnWidth = 24
+        ps.Range("I9:I39").ShrinkToFit = True
+        ps.Range("I40:I139").ShrinkToFit = True
     End If
 
     UpdateStatusLine ws
