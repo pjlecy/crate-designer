@@ -12,7 +12,9 @@ everything the shop needs to build it:
 
 Main file: `Lumber_Efficiency_Designer_Calculator_RevW.xlsm` (**Rev W**, layout and portability fixes from Rev V).
 `Lumber_Efficiency_Designer_Calculator_RevX.xlsm` (**Rev X**, text-fit / overflow fixes on the Rev W layout — status line,
-T10 display, header labels, Purchase Summary wording). The test harness defaults to Rev X when present.
+T10 display, header labels, Purchase Summary wording). `Lumber_Efficiency_Designer_Calculator_RevY.xlsm` (**Rev Y**,
+SolidWorks export builds the model Y-up: base on the Top Plane at Y = 0, crate length along X, width along -Z).
+The test harness defaults to Rev Y when present.
 `Lumber_Efficiency_Designer_Calculator_RevV.xlsm` remains in the repo root while Peter has it open; move it to
 `_archive\old_revs\` when closed. Rev R–Rev U are in `_archive\old_revs\` (byte-identical archives). See
 `FIRST_RUN_NEW_PC.md` for setup on another PC.
@@ -272,9 +274,17 @@ Copy root Rev W to `%TEMP%\revx\RevW_src.xlsm` (plain file copy; do not open the
 
 The build copies that source to `Lumber_Efficiency_Designer_Calculator_RevX.xlsm`, pushes `vba\`, runs `ApplyRevWWorkbookFixes` and `ApplyRevXTextFit`, sets `AppRev` to `="Rev X"`, and saves through `tests\xl_safe.py`. Rev X keeps every defined name and input cell address; it shortens on-screen labels and status text and puts the full wording in cell notes. Static checks: `python tests\test_revx_checks.py`.
 
+## Rebuild Rev Y
+
+Copy root Rev X to `%TEMP%\revy\RevX_src.xlsm` (plain file copy; do not open the root Rev X in a build script), then:
+
+`python tests\build\revy_build.py`
+
+The build copies that source to `Lumber_Efficiency_Designer_Calculator_RevY.xlsm`, pushes `vba\` (including generated `SWDirectBuild.bas` with the CSV→SolidWorks Y-up mapping), runs the Rev W and Rev X layout fixes, sets `AppRev` to `="Rev Y"`, and saves through `tests\xl_safe.py`. After editing `sw_macros\ExportCrateWeldment.bas`, regenerate the Excel module with `python tests\build\make_sw_excel_module.py` first. Static checks: `python tests\test_revy_checks.py`.
+
 ## Tests
 
-`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of **Rev X** by
+`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of **Rev Y** by
 default (`tests\run_crate_tests.py` with no argument), runs every case in `tests\cases.csv` plus
 import, clear, job save/load (with a hand-edited BOM), stale-export, kerf validation, Cut List,
 revision and print checks, and writes a PASS/FAIL report to `tests\results\<timestamp>.md`. Pass

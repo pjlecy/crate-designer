@@ -28,6 +28,7 @@ from crate_checks import (DES, cut_list_boards, error_cells, fmt_boards, num, pa
 from pack4_checks import lumber_lines, panel_lines  # noqa: E402
 from pack5_checks import (count_checks, cut_checks, group_checks, house_geometry, house_splice_checks,  # noqa: E402
                           hw_checks, panel_bom_checks, reference_positions, structure_checks, t10_checks)
+from sw_macro_port import csv_to_sw, load_members, sw_upright_summary  # noqa: E402
 from xl_safe import excel_app, export_modules, run_macro  # noqa: E402
 
 sys.path.insert(0, str(HERE / "build"))
@@ -35,8 +36,8 @@ import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
 OLD_REVS = ROOT / "_archive" / "old_revs"
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevX.xlsm"
-REV = "X"
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevY.xlsm"
+REV = "Y"
 
 
 def rev_workbook(filename: str) -> Path:
@@ -671,7 +672,7 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
     c.check("No other Rev letter in cells, formulas, shapes, headers or VBA", not stale, "; ".join(stale)[:220] or f"{len(hits)} Rev {REV} hit(s)")
     xl.Calculate()
     ws = wb.Worksheets(DES)
-    if REV in ("W", "X"):
+    if REV in ("W", "X", "Y"):
         j8 = ("1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase"
               if REV == "W" else "Size > Options > Generate > Export > Cut List")
         want = {(DES, "J8"): j8,
@@ -987,12 +988,17 @@ def revv_fixes_case(xl, wb) -> Case:
 
 
 def revw_fixes_case(xl, wb) -> Case:
-    """Rev W / Rev X layout fixes on the temporary copy (includes Rev V sheathing fixes)."""
-    c = Case("RevW workbook fixes on this copy" if REV == "W" else "RevW+RevX workbook fixes on this copy")
-    rebuild = "tests\\build\\revw_build.py" if REV == "W" else "tests\\build\\revx_build.py"
+    """Rev W / Rev X / Rev Y layout fixes on the temporary copy (includes Rev V sheathing fixes)."""
+    if REV == "W":
+        title, rebuild = "RevW workbook fixes on this copy", "tests\\build\\revw_build.py"
+    elif REV == "Y":
+        title, rebuild = "RevW+RevX workbook fixes on this copy", "tests\\build\\revy_build.py"
+    else:
+        title, rebuild = "RevW+RevX workbook fixes on this copy", "tests\\build\\revx_build.py"
+    c = Case(title)
     try:
         run_macro(xl, "ApplyRevWWorkbookFixes")
-        if REV == "X":
+        if REV in ("X", "Y"):
             run_macro(xl, "ApplyRevXTextFit")
     except Exception as e:
         c.check("ApplyRevWWorkbookFixes is in the workbook", False,
@@ -1145,6 +1151,58 @@ def revw_harness_case(xl, wb, tmpdir: Path) -> Case:
         c.check("RevW layout harness ran", False, f"{type(e).__name__}: {e}"[:200])
     return c
 
+
+
+def sw_upright_harness_case(xl, wb, tmpdir: Path) -> Case:
+    """Rev Y: SW model stands upright (CSV Z-up mapped to SolidWorks Y-up via MemberBody / SwUpAxisPoint)."""
+    c = Case("SW model stands upright: base below walls, inside footprint")
+    ws = wb.Worksheets(DES)
+    csv_path = tmpdir / "Exports" / "sw_placement.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    samples = [(0.0, 10.0, 5.0), (60.0, 35.0, 40.9375), (1.5, 2.5, 3.5)]
+    vba_bad = []
+    for x, y, z in samples:
+        py = csv_to_sw(x, y, z)
+        for i in range(3):
+            got = num(run_macro(xl, "SwUpAxisPoint", x, y, z, i))
+            if got is None or abs(got - py[i]) > 1e-6:
+                vba_bad.append(f"({x},{y},{z})[{i}] py {py[i]:g} vba {got!r}")
+    c.check("Python CsvToSw matches VBA SwUpAxisPoint", not vba_bad, "; ".join(vba_bad[:4]) or "3 sample points")
+
+    subcases = [
+        ("reference", {**BASE, "K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}, "", (60.0, 35.0, 40.9375)),
+        ("Peter 66x51x28", {**BASE, "K2": 66, "M2": 51, "K3": 28, "M3": 0}, "", (69.875, 54.875, 35.9375)),
+        ("pallet H=0", {**BASE, "K2": 48, "M2": 40, "K3": 0, "M3": 0}, "", (48.0, 40.0, 6.0)),
+        ("U5 4x4 4-way", {**BASE, "K2": 48, "M2": 40, "K3": 36, "M3": 0},
+         "opt_Skid=4x4;opt_ForkEntry=4-way", (51.875, 43.875, 44.4375)),
+    ]
+    try:
+        for label, vals, cells, (od_l, od_w, od_h) in subcases:
+            set_inputs(xl, ws, vals)
+            apply_cells(ws, cells)
+            run_macro(xl, "SetTestInputOverrides", "")
+            run_macro(xl, "GenerateCrate", True)
+            xl.Calculate()
+            if not csv_path.exists():
+                c.check(f"{label}: sw_placement.csv written", False, str(csv_path))
+                continue
+            members = load_members(csv_path)
+            sheet_od = tuple(num(ws.Range(a).Value) for a in ("Q10", "R10", "S10"))
+            if sheet_od[0] and abs(sheet_od[0] - od_l) <= TOL:
+                od_l, od_w, od_h = sheet_od
+            summary = sw_upright_summary(members, od_l, od_w, od_h, tol=TOL)
+            c.check(f"{label}: upright placement", summary["ok"], summary.get("detail", ""))
+    except Exception as e:
+        c.check("SW upright harness ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        try:
+            run_macro(xl, "SetTestInputOverrides", "")
+        except Exception:
+            pass
+    return c
 
 
 def purchase_live_case(xl, wb, tmpdir: Path) -> Case:
@@ -1478,7 +1536,7 @@ def main() -> int:
         try:
             xl.CalculateFull()
             head = headline(wb, wb_path)
-            if REV in ("W", "X"):
+            if REV in ("W", "X", "Y"):
                 cases.append(revw_fixes_case(xl, wb))
             else:
                 cases.append(revv_fixes_case(xl, wb))
@@ -1517,7 +1575,7 @@ def main() -> int:
                         break
             else:
                 cases.append(shop_inputs_case(wb, "end of run"))
-                if REV in ("W", "X"):
+                if REV in ("W", "X", "Y"):
                     for fn in (revw_harness_case, failed_generate_harness_case, purchase_live_case):
                         print(f"running {fn.__name__}", flush=True)
                         try:
@@ -1526,12 +1584,20 @@ def main() -> int:
                             c = Case(fn.__name__)
                             c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                             cases.append(c)
-                    if REV == "X":
+                    if REV in ("X", "Y"):
                         print("running revx_textfit_case", flush=True)
                         try:
                             cases.append(revx_textfit_case(xl, wb))
                         except Exception as e:
                             c = Case("revx_textfit_case")
+                            c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
+                            cases.append(c)
+                    if REV == "Y":
+                        print("running sw_upright_harness_case", flush=True)
+                        try:
+                            cases.append(sw_upright_harness_case(xl, wb, tmpdir))
+                        except Exception as e:
+                            c = Case("sw_upright_harness_case")
                             c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                             cases.append(c)
                     cases.append(p8_blank_saved_case(xl, wb_path, tmpdir))

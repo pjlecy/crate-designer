@@ -166,6 +166,27 @@ Function MapAxis(ByVal a As String) As String
     End Select
 End Function
 
+' CSV placement axes: X = length, Y = width, Z = up. SolidWorks model: Y-up (Top Plane = floor),
+' X = length, Z = -width toward the back. Rotation R about +X by -90 deg: (x, y, z) -> (x, z, -y).
+Sub CsvToSw(ByRef v() As Double)
+    Dim t As Double
+    t = v(1)
+    v(1) = v(2)
+    v(2) = -t
+End Sub
+
+' Same mapping as CsvToSw, callable from Excel tests without SolidWorks (idx 0..2 = X, Y, Z).
+Public Function SwUpAxisPoint(ByVal x As Double, ByVal y As Double, ByVal z As Double, ByVal idx As Long) As Double
+    Dim v(0 To 2) As Double
+    v(0) = x: v(1) = y: v(2) = z
+    CsvToSw v
+    If idx < 0 Or idx > 2 Then
+        SwUpAxisPoint = 0
+    Else
+        SwUpAxisPoint = v(idx)
+    End If
+End Function
+
 ' "X" / "Y" / "Z" for an axis-aligned member, "D" for an angled one.
 Function RunAxis(ByVal dx As Double, ByVal dy As Double, ByVal dz As Double) As String
     Dim L As Double
@@ -547,6 +568,11 @@ Function MemberBody(ByVal isPanel As Boolean, _
         For i = 0 To 2: o(i) = p1(i) - e2(i) * faceIn / 2# - e3(i) * thickIn / 2#: Next i
         sz(0) = L: sz(1) = faceIn: sz(2) = thickIn
     End If
+
+    CsvToSw e1
+    CsvToSw e2
+    CsvToSw e3
+    CsvToSw o
 
     On Error GoTo Fail
     Set modeler = swApp.GetModeler

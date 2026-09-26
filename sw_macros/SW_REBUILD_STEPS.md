@@ -1,5 +1,9 @@
 # SolidWorks export (Rev V direct build + manual .swp fallback)
 
+Placement CSV axes: **X = crate length, Y = width, Z = up** (skids at Z 0–3, lid at the top). The SolidWorks
+model is built **Y-up**: base on the Top Plane at **Y = 0**, crate length along **+X**, width along **-Z**
+(toward the back). `MemberBody` maps CSV coordinates with **R: (x, y, z) → (x, z, -y)** before placing geometry.
+
 `ExportCrateWeldment.bas` in this folder is the macro **source** (single source of truth). Excel does **not**
 need a `.swp` file: **Export to SolidWorks** writes `Exports\sw_placement.csv` and calls
 `SWDirectBuild.BuildCrateFromCsv` in the workbook (generated from this `.bas` by
@@ -45,6 +49,12 @@ After editing `ExportCrateWeldment.bas`:
 
 ```bat
 python tests\build\make_sw_excel_module.py
+python tests\build\revy_build.py %TEMP%\revy\RevX_src.xlsm Lumber_Efficiency_Designer_Calculator_RevY.xlsm
+```
+
+For Rev W only (older layout rev):
+
+```bat
 python tests\build\revw_build.py %TEMP%\revw\RevV_src.xlsm Lumber_Efficiency_Designer_Calculator_RevW.xlsm
 ```
 

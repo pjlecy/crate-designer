@@ -367,7 +367,7 @@ Public Sub ApplyRevVWorkbookFixes()
     ws.Range("D7").Formula = "='Purchase Summary'!A6"
 End Sub
 
-' True when AppRev is Rev X or later (text-fit layout).
+' True when AppRev letter is X or later (text-fit layout).
 Public Function LayoutRevAtLeastX() As Boolean
     Dim rev As String, letter As String
     rev = Trim$(CStr(Evaluate("AppRev") & ""))
