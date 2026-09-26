@@ -497,6 +497,26 @@ Public Sub MarkGeometryStale(Optional ByVal ws As Worksheet)
     On Error GoTo 0
 End Sub
 
+' After Calculate, name the TBD lines this job actually buys (qty > 0). C7 stays the priced sum.
+Private Sub AppendJobTbdWarning(ByVal ws As Worksheet)
+    Dim note As String, cur As String
+    note = JobTbdExclusionNote()
+    If Len(note) = 0 Then Exit Sub
+    cur = CStr(ws.Range("T10").Value & "")
+    If InStr(1, cur, note, vbTextCompare) > 0 Then Exit Sub
+    If Left$(cur, 12) = "Geometry OK" Then
+        ws.Range("T10").Value = "WARNING: " & note & " | " & cur
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+    ElseIf Len(cur) = 0 Then
+        ws.Range("T10").Value = "WARNING: " & note
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+    Else
+        ws.Range("T10").Value = cur & " | " & note
+    End If
+End Sub
+
 ' Outside (row 10) and clear (row 11) as long x short x high, plus T10 warnings / notes.
 Private Sub WriteGeometryOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom, ByVal warnText As String, ByVal noteText As String)
     Dim notes As String
@@ -681,6 +701,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     On Error Resume Next
     ws.Unprotect Password:=""
     On Error GoTo 0
+    ShowSkidBuildSuperseded ws
 
     inputErr = ValidateDesignerInputs(ws)
     If Len(inputErr) > 0 Then
@@ -805,6 +826,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     gNestRefreshing = False
     Application.EnableEvents = True
     Application.Calculate
+    AppendJobTbdWarning ws
     WriteSWExportPlacement g
 
     RefreshPanelNest
