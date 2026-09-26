@@ -385,6 +385,15 @@ Public Function LayoutRevAtLeastW() As Boolean
     LayoutRevAtLeastW = (letter >= "W")
 End Function
 
+' True when AppRev letter is Z or later (design rules block and status line).
+Public Function LayoutRevAtLeastZ() As Boolean
+    Dim rev As String, letter As String
+    rev = Trim$(CStr(Evaluate("AppRev") & ""))
+    If Left$(rev, 4) <> "Rev " Or Len(rev) < 5 Then Exit Function
+    letter = UCase$(Mid$(rev, 5, 1))
+    LayoutRevAtLeastZ = (letter >= "Z")
+End Function
+
 ' Layout rev W+: cream input / result / retired styles, status line, buttons, labels and shop wording.
 Public Sub EnsureRevWStyles(Optional ByVal ws As Worksheet)
     Dim wb As Workbook

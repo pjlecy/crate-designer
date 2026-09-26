@@ -23,7 +23,7 @@ End Function
 Private Function JobFieldSpec() As Variant
     JobFieldSpec = Array( _
         Array("job_no", "AE2", "s"), Array("customer", "AE3", "s"), Array("product", "AE4", "s"), _
-        Array("date", "AE5", "d"), Array("designed_by", "AE6", "s"), Array("product_weight_lb", "AE7", "n"), _
+        Array("date", "AE5", "d"), Array("designed_by", "AE6", "s"), Array("product_weight_lb", "AE7", "s"), _
         Array("product_length_in", "K2", "n"), Array("product_width_in", "M2", "n"), _
         Array("product_height_in", "K3", "n"), Array("air_gap_in", "M3", "n"), _
         Array("wall_material", "N4", "s"), Array("lid_material", "N5", "s"), _
@@ -49,7 +49,10 @@ Public Sub UpdatePrintHeaders()
     ch = PrintEsc(NameText("JobProduct"))
     wt = NameText("JobWeight")
     rh = PrintEsc(NameText("JobDate")) & IIf(Len(NameText("JobDesigner")) > 0, "  by " & PrintEsc(NameText("JobDesigner")), "") & _
-         IIf(Len(wt) > 0, "  |  " & PrintEsc(wt) & " lb", "")
+         IIf(Len(wt) > 0, "  |  " & PrintEsc(wt), "")
+    If LayoutRevAtLeastZ() And UCase$(Trim$(ShopText("DoNotStack"))) = "YES" Then
+        rh = rh & "  |  DO NOT STACK"
+    End If
     ' No PrintCommunication batching: one failing property there discards the whole batch.
     On Error Resume Next
     For Each nm In Array("Designer Calculator", "Cut List", "Purchase Summary", "Layout")
@@ -216,13 +219,27 @@ End Function
 Private Function ShopJson() As String
     Dim nm As Variant, out As String, c As Range
     out = "  ""shop_standards_at_save"": {"
-    For Each nm In Split(SHOP_NAMES & "," & HOUSE_NAMES, ",")
+    For Each nm In Split(SHOP_NAMES & "," & HOUSE_NAMES & "," & DESIGN_RULE_NAMES, ",")
         Set c = ShopCell(CStr(nm))
         If Not c Is Nothing Then out = out & vbCrLf & "    ""shop_" & nm & """: " & JsonVal(c.Value, True) & ","
     Next nm
     If Right$(out, 1) = "," Then out = Left$(out, Len(out) - 1)
     ShopJson = out & vbCrLf & "  }"
 End Function
+
+Private Sub RestoreDesignRulesFromJob(ByVal d As Object)
+    Dim nm As Variant, c As Range, key As String
+    If Not LayoutRevAtLeastZ() Then Exit Sub
+    For Each nm In Split(DESIGN_RULE_NAMES, ",")
+        key = "shop_" & nm
+        If d.Exists(key) Then
+            Set c = ShopCell(CStr(nm))
+            If Not c Is Nothing Then
+                If IsEmpty(d(key)) Then c.ClearContents Else c.Value = d(key)
+            End If
+        End If
+    Next nm
+End Sub
 
 ' Puts back the saved BOM (returns the number of lumber + panel lines restored, -1 = file has no BOM).
 Private Function RestoreBom(ByVal ws As Worksheet, ByVal d As Object) As Long
@@ -392,6 +409,7 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
         End If
     End If
     ShowSkidBuildSuperseded ws
+    RestoreDesignRulesFromJob d
     gLastBomLines = RestoreBom(ws, d)
     Application.EnableEvents = ev
     UpdatePalletModeUI ws

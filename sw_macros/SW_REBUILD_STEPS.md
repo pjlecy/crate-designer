@@ -12,7 +12,10 @@ need a `.swp` file: **Export to SolidWorks** writes `Exports\sw_placement.csv` a
 On each export Excel also copies `ExportCrateWeldment.bas` to `%LOCALAPPDATA%\CrateDesigner\` and writes
 `crate_root.txt` there and under the workbook's `Exports\` folder (for manual `.swp` fallback).
 
-## 1. Normal use (Rev W)
+## 1. Normal use (Rev W / Rev Z workbook)
+
+Use root `Lumber_Efficiency_Designer_Calculator_RevZ.xlsm` (or Rev W/X/Y) for design; Rev Z adds the
+**DESIGN RULES** block but the SolidWorks export path is unchanged.
 
 1. Press **Generate**, then **Export to SolidWorks**.
 2. Excel attaches to the running SolidWorks (or, if it is closed, opens it through the **SOLIDWORKS Design**

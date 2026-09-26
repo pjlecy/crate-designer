@@ -310,6 +310,7 @@ End Function
 ' ---------------------------------------------------------------- INPUT cells
 
 Private Sub LoadHouseInputs(ByRef g As CrateGeom)
+    Dim wtCls As String
     LoadOptions g
     g.forkHSet = ShopNum("ForkHMin", g.forkHMin)
     If g.forkHMin <= 0 Then g.forkHSet = False
@@ -330,8 +331,7 @@ Private Sub LoadHouseInputs(ByRef g As CrateGeom)
     g.stack = YesText(ShopText("StackLid"))
     g.joistSpSet = ShopNum("LidJoistMaxSp", g.joistSp)
     If g.joistSp <= 0 Then g.joistSpSet = False
-    g.weightSet = ShopNum("JobWeight", g.weight)
-    If g.weight <= 0 Then g.weightSet = False
+    g.weightSet = WeightInput(ShopText("JobWeight"), g.weight, wtCls)
 End Sub
 
 ' ---------------------------------------------------------------- geometry
@@ -340,6 +340,7 @@ End Sub
 ' notes (g.note) and hard failures (g.fail = DESIGN FAIL, nothing is built).
 Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     Dim cL As Double, cW As Double, i As Long
+    Dim panelSpan As Double, rule1Off As Boolean
     g.warn = "": g.note = "": g.fail = ""
     LoadHouseInputs g
     If g.pSkid <= 0 Or g.sStr <= 0 Or g.sVert <= 0 Or g.hRail <= 0 Or g.sLid <= 0 Or g.sLidShort <= 0 Or g.gMin < 0 Then
@@ -391,6 +392,8 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
             ShopCellAddr("NotchDepth") & ") cuts through the " & NumTxt(g.hSkid) & " in " & g.skidBuild & " skid"
     End If
     If Len(g.fail) > 0 Then Exit Sub
+
+    ApplyPanelSpanCap g, panelSpan, rule1Off
 
     g.nSkid = CeilT((g.ODL - g.sF) / g.pSkid) + 1
     If g.nSkid < 3 Then g.nSkid = 3
@@ -465,6 +468,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     End If
     PlanAllSeams g
     CheckForkAndTier g
+    EvaluateRule1 g, panelSpan, rule1Off
 End Sub
 
 ' Deck gap above DeckGapMax: every gap is g_min except the middle one, which takes one ripped filler board.
@@ -572,20 +576,10 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
                 NumTxt(g.forkGap) & " in fork gaps, below the least gap between skids " & NumTxt(g.forkGapMin) & " in (" & _
                 ShopCellAddr("ForkGapMin") & ") - no skid is dropped: raise max skid spacing, choose another skid, or engineer it"
         End If
-    Else
-        AddNote g, "Fork gaps " & NumTxt(g.forkGap) & " in not checked: least gap between skids (" & ShopCellAddr("ForkGapMin") & ") is blank"
     End If
     If g.nSkid > 3 Then AddNote g, g.nSkid - 1 & " fork gaps of " & NumTxt(g.forkGap) & _
         " in: for a balanced lift about the centre use a symmetric pair (gap k and gap " & g.nSkid & "-k)"
-    If g.forkHSet Then
-        If g.hSkid < g.forkHMin - EPS Then AddWarn g, "Fork-entry height " & NumTxt(g.hSkid) & " in (" & g.skidBuild & _
-            " skid) is below the minimum fork-entry height " & NumTxt(g.forkHMin) & " in: forks may not enter - choose a taller skid (" & ShopCellAddr("opt_Skid") & ")"
-        If g.fourWay And g.openD < g.forkHMin - EPS Then AddWarn g, "4-way end-entry openings are " & NumTxt(g.openD) & " in high (" & _
-            IIf(g.skidSolid, "NotchDepth", "one " & g.skidProf & " ply") & "), below the minimum fork-entry height " & NumTxt(g.forkHMin) & _
-            " in: forks may not enter from the ends"
-    Else
-        AddNote g, "Fork-entry height " & NumTxt(g.hSkid) & " in (" & g.skidBuild & ") not checked: minimum fork-entry height (" & ShopCellAddr("ForkHMin") & ") is blank"
-    End If
+    EvaluateRule2 g
     If g.fourWay Then
         eb = g.openC(1) - g.notchW / 2#
         mb = g.openC(2) - g.openC(1) - g.notchW
@@ -611,8 +605,7 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
     t = g.ts
     If g.hasLid And (g.tl < t Or t = 0) Then t = g.tl
     If Not g.weightSet Then
-        g.tier = "A (not checked)"
-        AddNote g, "Product weight (" & ShopCellAddr("JobWeight") & ") is blank: tier A (reference) construction, weight not checked"
+        g.tier = "A"
     ElseIf Not hasA Then
         g.tier = "A (not checked)"
         AddWarn g, "Product weight " & NumTxt(g.weight) & " lb is entered but the tier A max weight (" & ShopCellAddr("TierWA") & _

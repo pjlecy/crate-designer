@@ -12,6 +12,22 @@ from pack4_checks import _dir, _joint, hardware, lumber_lines, panel_lines
 
 TOL = 0.01
 DECK = {"deck", "deckfiller"}
+
+
+def neven(span: float, s: float, m: float) -> int:
+    n = int(-(-(span + s) / (s + m) // 1)) if (s + m) > 0 else 2
+    return max(n, 2)
+
+
+def cap_panel_span_limits(limits: dict, panel_span_max) -> dict:
+    """Match VBA ApplyPanelSpanCap: min house span limits with PanelSpanMax when rule is on."""
+    out = dict(limits)
+    if panel_span_max is None or panel_span_max <= 0:
+        return out
+    for k in ("SVertMax", "HRailMax", "SLidMax", "SLidShortMax"):
+        if k in out and out[k] is not None:
+            out[k] = min(out[k], panel_span_max)
+    return out
 SIDE = {"panelside", "siderail", "sidevert"}
 END = {"panelend", "endrail", "endvert"}
 FRAME_SIDE = {"siderail", "sidevert"}
@@ -205,13 +221,15 @@ def panel_bom_checks(c, ws, spec: str) -> None:
     c.check("Panel BOM = hand calc (W x H x qty)", not diff, "; ".join(diff)[:220] or f"{sum(want.values())} panel(s)")
 
 
-def count_checks(c, ws, spec: str) -> None:
+def count_checks(c, ws, spec: str, rev: str = "") -> None:
     """exp_counts 'K4=3;M4=21.75;K7=A (not checked)': Designer house-style outputs."""
     for p in (spec or "").split(";"):
         if "=" not in p:
             continue
         a, w = (x.strip() for x in p.split("=", 1))
         v = ws.Range(a).Value
+        if rev == "Z" and a == "K7" and w == "A (not checked)" and str(v) == "A":
+            w = "A"
         ok = (abs((num(v) or 0) - float(w)) < 1e-4 and num(v) is not None) if num(w) is not None else str(v) == w
         c.check(f"Designer {a} = hand calc {w}", ok, f"got {v!r}")
 

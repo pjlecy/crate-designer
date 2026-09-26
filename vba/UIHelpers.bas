@@ -7,17 +7,26 @@ End Function
 
 Private Function UncheckedCount() As Long
     Dim n As Long, c As Range
-    Set c = ShopCell("ForkGapMin")
-    If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
-    Set c = ShopCell("ForkHMin")
-    If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
-    Set c = ShopCell("JobWeight")
-    If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+    If LayoutRevAtLeastZ() Then
+        Set c = ShopCell("ForkHMin")
+        If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+        Set c = ShopCell("ForkTineW")
+        If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+        Set c = ShopCell("ForkSpreadMax")
+        If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+    Else
+        Set c = ShopCell("ForkGapMin")
+        If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+        Set c = ShopCell("ForkHMin")
+        If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+        Set c = ShopCell("JobWeight")
+        If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+    End If
     UncheckedCount = n
 End Function
 
 Private Function StatusLineShort(ByVal errPart As String, ByVal unchecked As String, ByVal okPart As String, ByVal overrideMsg As String) As String
-    Dim parts As String, n As Long
+    Dim parts As String, n As Long, rules As String
     If Len(overrideMsg) > 0 Then
         If Left$(UCase$(overrideMsg), 15) = "GENERATE FAILED" Then
             StatusLineShort = "GENERATE FAILED - hover for details"
@@ -45,9 +54,13 @@ Private Function StatusLineShort(ByVal errPart As String, ByVal unchecked As Str
     End If
     If Len(okPart) > 0 And Len(errPart) = 0 Then
         parts = parts & IIf(Len(parts) > 0, "  |  ", "") & "Geometry OK"
+        If LayoutRevAtLeastZ() Then
+            rules = DesignRulesStatusShort()
+            If Len(rules) > 0 Then parts = parts & " | " & rules
+        End If
     End If
     If Len(parts) = 0 Then parts = "Ready - enter size and press Generate"
-    StatusLineShort = Left$(parts, 70)
+    StatusLineShort = Left$(parts, 90)
 End Function
 
 Private Function T10DisplaySummary(ByVal fullText As String) As String
@@ -225,6 +238,9 @@ Public Sub UpdateStatusLine(Optional ByVal ws As Worksheet, Optional ByVal overr
         c.Value = StatusLineShort(errPart, unchecked, okPart, overrideMsg)
         c.WrapText = False
         c.ShrinkToFit = False
+        If LayoutRevAtLeastZ() And Len(okPart) > 0 And Len(errPart) = 0 Then
+            parts = parts & vbCrLf & DesignRulesHoverDetail()
+        End If
         SetRangeNote c.Cells(1, 1), parts
         On Error Resume Next
         ws.Range("A100").Value = parts
@@ -236,10 +252,10 @@ Public Sub UpdateStatusLine(Optional ByVal ws As Worksheet, Optional ByVal overr
     If Len(errPart) > 0 Then
         c.Font.Color = RGB(185, 28, 28)
         c.Interior.Color = RGB(254, 226, 226)
-    ElseIf Len(unchecked) > 0 And Len(okPart) = 0 Then
+    ElseIf (Len(unchecked) > 0 Or (LayoutRevAtLeastZ() And DesignRulesNeedsAttention())) And Len(okPart) = 0 Then
         c.Font.Color = RGB(146, 64, 14)
         c.Interior.Color = RGB(254, 243, 199)
-    ElseIf Len(unchecked) > 0 Then
+    ElseIf Len(unchecked) > 0 Or (LayoutRevAtLeastZ() And DesignRulesNeedsAttention()) Then
         c.Font.Color = RGB(146, 64, 14)
         c.Interior.Color = RGB(254, 249, 231)
     ElseIf Len(okPart) > 0 Then
@@ -257,22 +273,43 @@ End Sub
 
 Private Function UncheckedInputNotes() As String
     Dim notes As String, c As Range
-    Set c = ShopCell("ForkGapMin")
-    If Not c Is Nothing Then
-        If Len(Trim$(CStr(c.Value & ""))) = 0 Then
-            notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork gap (set Least gap between skids, " & c.Address(False, False) & ")"
+    If LayoutRevAtLeastZ() Then
+        Set c = ShopCell("ForkHMin")
+        If Not c Is Nothing Then
+            If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+                notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork-entry height (" & c.Address(False, False) & ")"
+            End If
         End If
-    End If
-    Set c = ShopCell("ForkHMin")
-    If Not c Is Nothing Then
-        If Len(Trim$(CStr(c.Value & ""))) = 0 Then
-            notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork-entry height (" & c.Address(False, False) & ")"
+        Set c = ShopCell("ForkTineW")
+        If Not c Is Nothing Then
+            If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+                notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork tine width (" & c.Address(False, False) & ")"
+            End If
         End If
-    End If
-    Set c = ShopCell("JobWeight")
-    If Not c Is Nothing Then
-        If Len(Trim$(CStr(c.Value & ""))) = 0 Then
-            notes = notes & IIf(Len(notes) > 0, " | ", "") & "weight (" & c.Address(False, False) & ")"
+        Set c = ShopCell("ForkSpreadMax")
+        If Not c Is Nothing Then
+            If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+                notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork spread max (" & c.Address(False, False) & ")"
+            End If
+        End If
+    Else
+        Set c = ShopCell("ForkGapMin")
+        If Not c Is Nothing Then
+            If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+                notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork gap (set Least gap between skids, " & c.Address(False, False) & ")"
+            End If
+        End If
+        Set c = ShopCell("ForkHMin")
+        If Not c Is Nothing Then
+            If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+                notes = notes & IIf(Len(notes) > 0, " | ", "") & "fork-entry height (" & c.Address(False, False) & ")"
+            End If
+        End If
+        Set c = ShopCell("JobWeight")
+        If Not c Is Nothing Then
+            If Len(Trim$(CStr(c.Value & ""))) = 0 Then
+                notes = notes & IIf(Len(notes) > 0, " | ", "") & "weight (" & c.Address(False, False) & ")"
+            End If
         End If
     End If
     If Len(notes) > 0 Then UncheckedInputNotes = "NOT CHECKED: " & notes
@@ -1020,6 +1057,7 @@ End Sub
 ' Positive numbers with sane shop maximums; returns "" when every input is usable.
 Public Function ValidateDesignerInputs(Optional ByVal ws As Worksheet) As String
     Dim msg As String
+    Dim wtLb As Double, wtCls As String
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     CheckRange msg, ws.Range("K2"), "Product length", 0, 480, False, False
     CheckRange msg, ws.Range("M2"), "Product width", 0, 480, False, False
@@ -1028,7 +1066,15 @@ Public Function ValidateDesignerInputs(Optional ByVal ws As Worksheet) As String
     CheckRange msg, ws.Range("K11"), "Top gap", 0, 24, True, True
     CheckRange msg, ws.Range("M11"), "Bottom cushion gap", 0, 24, True, True
     On Error Resume Next
-    CheckRange msg, ThisWorkbook.Names("JobWeight").RefersToRange, "Product weight (lb)", 0, 20000, True, True
+    If LayoutRevAtLeastZ() Then
+        If WeightInput(ThisWorkbook.Names("JobWeight").RefersToRange.Value, wtLb, wtCls) Then
+            If wtLb <= 0 Or wtLb > 20000 Then
+                msg = msg & IIf(Len(msg) > 0, " | ", "") & "Product weight must be from 1 to 20000 lb or a listed class"
+            End If
+        End If
+    Else
+        CheckRange msg, ThisWorkbook.Names("JobWeight").RefersToRange, "Product weight (lb)", 0, 20000, True, True
+    End If
     On Error GoTo 0
     CheckShop msg, "ScabLenFactor", "Scab length factor", 0, 20, False
     CheckShop msg, "GussetThick", "Gusset thickness", 0, 1.5, False
@@ -1141,6 +1187,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     inputErr = ValidateDesignerInputs(ws)
     If Len(inputErr) > 0 Then
         ClearGeneratedResults ws, inputErr
+        If LayoutRevAtLeastZ() Then ClearDesignRuleResults
         ApplyT10Message ws, "INPUT ERROR: " & inputErr, RGB(254, 226, 226), RGB(153, 27, 27)
         UpdateStatusLine ws, "GENERATE FAILED - " & inputErr & ". Old results cleared; fix the input and press Generate."
         If Not silent And Application.UserControl And Application.Visible Then
@@ -1184,6 +1231,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     ComputeHouseGeom g
     If Len(g.fail) > 0 Then
         ClearGeneratedResults ws, g.fail
+        If LayoutRevAtLeastZ() Then ClearDesignRuleResults
         ApplyT10Message ws, "DESIGN FAIL: " & g.fail & " - nothing generated", RGB(254, 226, 226), RGB(153, 27, 27)
         ws.Range("P10").Value = "DESIGN FAIL - see status line"
         ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
@@ -1198,6 +1246,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     End If
     BuildHouseMembers g
     PlanHouseBom g
+    If LayoutRevAtLeastZ() Then FinishDesignRules g
 
     warnText = reorientMsg
     If Len(g.warn) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & g.warn

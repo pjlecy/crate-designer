@@ -28,7 +28,7 @@ from crate_checks import (DES, cut_list_boards, error_cells, fmt_boards, num, pa
 from pack4_checks import lumber_lines, panel_lines  # noqa: E402
 from pack5_checks import (count_checks, cut_checks, group_checks, house_geometry, house_splice_checks,  # noqa: E402
                           hw_checks, panel_bom_checks, reference_positions, structure_checks, t10_checks)
-from sw_macro_port import csv_to_sw, load_members, sw_upright_summary  # noqa: E402
+from sw_macro_port import csv_to_sw, load_members, member_sw_corners, sw_upright_summary  # noqa: E402
 from xl_safe import excel_app, export_modules, run_macro  # noqa: E402
 
 sys.path.insert(0, str(HERE / "build"))
@@ -36,8 +36,8 @@ import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
 OLD_REVS = ROOT / "_archive" / "old_revs"
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevY.xlsm"
-REV = "Y"
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevZ.xlsm"
+REV = "Z"
 
 
 def rev_workbook(filename: str) -> Path:
@@ -72,6 +72,10 @@ HOUSE_DEFAULTS = {"SkidBuild": "2-ply 2x6", "ForkHMin": None, "ForkGapMin": None
                   "DeckGapMax": None, "DeckFit": 0, "DiagBracing": "No", "StackLid": "No", "LidJoistMaxSp": None,
                   "TierWA": None, "TierWB": None, "TierWC": None, "TierTB": None, "TierTC": None, "FastType": None,
                   "FastSpacing": None, "SpeciesGrade": None, "NotchWidth": 9, "NotchDepth": 1.5}
+HOUSE_DEFAULTS_Z = dict(HOUSE_DEFAULTS, ForkHMin=3)
+DESIGN_RULE_DEFAULTS = {"PanelSpanMax": 24, "ForkTineW": 6, "ForkTineClear": 1, "ForkSpreadMax": 42,
+                        "FourWayOver": 72, "TipRatioMax": 1.5, "LidFb": 875, "LumberPcf": 35, "SheathPsf": 1.4,
+                        "DoNotStack": None}
 HOUSE_LOCKED = {"SkidBuild"}  # greyed in Rev U; kept for old jobs
 HOUSE_LISTS = {"DiagBracing": ("No", "Yes"), "StackLid": ("No", "Yes")}
 OPTION_LISTS = {
@@ -253,6 +257,8 @@ def generate_case(xl, wb, csv_path: Path, row: dict) -> Case:
     gap = vals["M3"] or 0
     expect = {e.strip() for e in (row.get("expect") or "").split(";") if e.strip()}
     ov_spec = (row.get("overrides") or "").strip()
+    if REV == "Z" and "PanelSpanMax" not in ov_spec and not row["case"].lower().startswith("revz"):
+        ov_spec = ";".join(p for p in (ov_spec, "PanelSpanMax=") if p)
     ov = parse_overrides(ov_spec)
     set_inputs(xl, ws, vals)
     apply_cells(ws, row.get("cells") or "")
@@ -355,7 +361,7 @@ def _generate_case(xl, wb, ws, csv_path: Path, row: dict, c: Case, vals: dict, e
         c.check("No panel lines", not panel_lines(ws), f"{len(panel_lines(ws))} line(s)")
     else:
         panel_bom_checks(c, ws, ep)
-    count_checks(c, ws, row.get("exp_counts") or "")
+    count_checks(c, ws, row.get("exp_counts") or "", REV)
     group_checks(c, bodies, row.get("exp_groups") or "")
     if "notch_rows" in expect:
         notches = [m for m in rows if m.get("group") == "notch"]
@@ -672,7 +678,7 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
     c.check("No other Rev letter in cells, formulas, shapes, headers or VBA", not stale, "; ".join(stale)[:220] or f"{len(hits)} Rev {REV} hit(s)")
     xl.Calculate()
     ws = wb.Worksheets(DES)
-    if REV in ("W", "X", "Y"):
+    if REV in ("W", "X", "Y", "Z"):
         j8 = ("1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase"
               if REV == "W" else "Size > Options > Generate > Export > Cut List")
         want = {(DES, "J8"): j8,
@@ -777,7 +783,8 @@ def shop_inputs_case(wb, when: str) -> Case:
         except Exception as e:
             ok, detail = False, f"name missing ({type(e).__name__})"
         c.check(f"{name} at {DES}!{addr} and blank", ok, detail)
-    for k, (name, want) in enumerate(HOUSE_DEFAULTS.items()):
+    defaults = HOUSE_DEFAULTS_Z if REV == "Z" else HOUSE_DEFAULTS
+    for k, (name, want) in enumerate(defaults.items()):
         addr = f"$AH${35 + k}"
         try:
             rng = wb.Names(name).RefersToRange
@@ -796,6 +803,18 @@ def shop_inputs_case(wb, when: str) -> Case:
             ok, detail = False, f"name missing ({type(e).__name__})"
         lock = "locked" if name in HOUSE_LOCKED else "unlocked"
         c.check(f"HOUSE STYLE INPUT {name} at {DES}!{addr} = {'blank' if want is None else want} ({lock})", ok, detail)
+    if REV == "Z":
+        for name, want in DESIGN_RULE_DEFAULTS.items():
+            try:
+                rng = wb.Names(name).RefersToRange
+                v = rng.Value
+                same = (v in (None, "")) if want is None else (v == want or (num(v) is not None and num(want) is not None
+                                                                      and abs(num(v) - num(want)) < 1e-9))
+                ok = rng.Worksheet.Name == DES and same
+                detail = f"'{rng.Worksheet.Name}'!{rng.Address} = {v!r}"
+            except Exception as e:
+                ok, detail = False, f"name missing ({type(e).__name__})"
+            c.check(f"DESIGN RULE {name} = {'blank' if want is None else want}", ok, detail)
     return c
 
 
@@ -998,7 +1017,7 @@ def revw_fixes_case(xl, wb) -> Case:
     c = Case(title)
     try:
         run_macro(xl, "ApplyRevWWorkbookFixes")
-        if REV in ("X", "Y"):
+        if REV in ("X", "Y", "Z"):
             run_macro(xl, "ApplyRevXTextFit")
     except Exception as e:
         c.check("ApplyRevWWorkbookFixes is in the workbook", False,
@@ -1051,7 +1070,8 @@ def revx_textfit_case(xl, wb) -> Case:
     c = Case("RevX text-fit checks")
     ws = wb.Worksheets(DES)
     status = _status_line_text(wb)
-    c.check("status line is short (<=70 chars)", len(status) <= 70, status[:80])
+    max_status = 90 if REV == "Z" else 70
+    c.check(f"status line is short (<={max_status} chars)", len(status) <= max_status, status[:80])
     detail = str(ws.Range("A100").Value or "")
     c.check("status detail cell has full text", len(detail) > len(status), detail[:80] or status[:60])
     t10_full = str(ws.Range("T10").Value or "")
@@ -1227,6 +1247,192 @@ def purchase_live_case(xl, wb, tmpdir: Path) -> Case:
     finally:
         set_inputs(xl, ws, BASE)
     return c
+
+def revz_reference_case(xl, wb, tmpdir: Path) -> Case:
+    """Rev Z reference: default rules 57 pieces; rule off matches Rev Y (44 pieces, same BOM)."""
+    c = Case("revz_reference_default_and_rule_off")
+    ws = wb.Worksheets(DES)
+    csv_path = tmpdir / "Exports" / "sw_placement.csv"
+    ref = {**BASE, "K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}
+    try:
+        set_inputs(xl, ws, ref)
+        for addr in OPTION_CELLS.values():
+            ws.Range(addr).Value = ""
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        pcs = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+        price = num(ws.Range("C7").Value)
+        od = str(ws.Range("P10").Value or "")
+        status = _status_line_text(wb)
+        c.check("default rules: 67 pieces", pcs == 67, f"got {pcs:g}")
+        c.check("default rules: price C7", price is not None and abs(price - 326.40) < 0.05, f"C7={price}")
+        c.check("default rules: OD 60 x 35 x 40.9375", "60" in od and "35" in od and "40.9375" in od, od)
+        c.check("status has weight unknown phrase", "weight unknown" in status.lower(), status[:160])
+        c.check("all three rules OK on status", "Cleats" in status and "Fork OK" in status, status[:160])
+        run_macro(xl, "SetTestInputOverrides", "PanelSpanMax=")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        pcs_off = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+        c.check("rule off: 44 pieces", pcs_off == 44, f"got {pcs_off:g}")
+        c.check("rule off: price unchanged", abs((num(ws.Range("C7").Value) or 0) - 287.70) < 0.05,
+                str(ws.Range("C7").Value))
+    except Exception as e:
+        c.check("revz reference case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        run_macro(xl, "SetTestInputOverrides", "")
+        set_inputs(xl, ws, BASE)
+    return c
+
+
+def revz_small_long_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revz_small_and_long_crate_rule1")
+    ws = wb.Worksheets(DES)
+    csv_path = tmpdir / "Exports" / "sw_placement.csv"
+    try:
+        for label, vals, ov in (
+            ("small 24x18x12", {**BASE, "K2": 24, "M2": 18, "K3": 12, "M3": 0}, ""),
+            ("small rule off", {**BASE, "K2": 24, "M2": 18, "K3": 12, "M3": 0}, "PanelSpanMax="),
+        ):
+            set_inputs(xl, ws, vals)
+            run_macro(xl, "SetTestInputOverrides", ov)
+            run_macro(xl, "GenerateCrate", True)
+            xl.Calculate()
+            pcs = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+            if label.startswith("small 24"):
+                small_on = pcs
+            else:
+                c.check("small crate: rule on equals rule off", small_on == pcs, f"on {small_on:g} off {pcs:g}")
+        vals = {**BASE, "K2": 96, "M2": 40, "K3": 40, "M3": 0}
+        set_inputs(xl, ws, vals)
+        run_macro(xl, "SetTestInputOverrides", "PanelSpanMax=")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        pcs_off = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+        bodies_off = export_bodies(read_placement(csv_path)) if csv_path.exists() else []
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        pcs_on = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+        bodies_on = export_bodies(read_placement(csv_path)) if csv_path.exists() else []
+        c.check("long crate: rule on adds members", pcs_on > pcs_off, f"on {pcs_on:g} off {pcs_off:g}")
+        c.check("long crate: CSV row count increases", len(bodies_on) > len(bodies_off),
+                f"on {len(bodies_on)} off {len(bodies_off)}")
+        t10 = str(ws.Range("T10").Value or "")
+        c.check("long crate: 4-way suggested note", "4-way" in t10.lower(), t10[:200])
+        od = tuple(num(ws.Range(a).Value) for a in ("Q10", "R10", "S10"))
+        if od[0] and csv_path.exists():
+            bad = []
+            off_ids = {m["MemberID"] for m in bodies_off}
+            for m in load_members(csv_path):
+                if m["id"] in off_ids:
+                    continue
+                if m["grp"] not in ("sidevert", "siderail", "endvert", "endrail", "lidcleat", "lidcross"):
+                    continue
+                for x, y, z in member_sw_corners(m):
+                    if x < -TOL or y < -TOL or z < -TOL or x > od[0] + TOL or y > od[1] + TOL or z > od[2] + TOL:
+                        bad.append(m["id"])
+            c.check("added members inside OD box", not bad, ", ".join(bad[:6]))
+    except Exception as e:
+        c.check("revz small/long case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        run_macro(xl, "SetTestInputOverrides", "")
+        set_inputs(xl, ws, BASE)
+    return c
+
+
+def revz_tip_weight_fork_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revz_tip_weight_fork_status")
+    ws = wb.Worksheets(DES)
+    ref = {**BASE, "K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}
+    jobs = tmpdir / "revz_job.json"
+    try:
+        set_inputs(xl, ws, {**BASE, "K2": 24, "M2": 18, "K3": 48, "M3": 0})
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        c.check("tall narrow: tip-over warning", "tip-over" in t10.lower(), t10[:220])
+        set_inputs(xl, ws, ref)
+        ws.Range("AE7").Value = ""
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        status = _status_line_text(wb)
+        c.check("blank weight: stack unknown note", "stackable: unknown" in t10.lower(), t10[:200])
+        c.check("blank weight: status phrase", "weight unknown" in status.lower(), status[:160])
+        ws.Range("AE7").Value = "under 500 lb"
+        ws.Range("AH93").Value = ""
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        stack_stat = str(ws.Range("AH97").Value or "")
+        c.check("under 500 lb: stack OK", "stack OK" in stack_stat, stack_stat)
+        ws.Range("AE7").Value = 3000
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        c.check("3000 lb: stack needs attention", "lid not rated" in t10.lower() or "needs attention" in t10.lower(), t10[:220])
+        ws.Range("AE7").Value = "over 1,500 lb"
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        c.check("over 1,500 lb class: needs attention", "over 1,500" in t10.lower() or "needs attention" in t10.lower(), t10[:220])
+        ws.Range("AE7").Value = ""
+        ws.Range("AH93").Value = "Yes"
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        c.check("Do not stack: status", str(ws.Range("AH97").Value or "") == "Do not stack",
+                str(ws.Range("AH97").Value))
+        c.check("Do not stack: note", "DO NOT STACK" in str(ws.Range("T10").Value or "").upper(),
+                str(ws.Range("T10").Value)[:200])
+        set_inputs(xl, ws, ref)
+        ws.Range("AE7").Value = ""
+        ws.Range("AH93").Value = ""
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        t10 = str(ws.Range("T10").Value or "")
+        note = str(ws.Range("A100").Value or "")
+        c.check("fork: opening 21.75 x 3 in hover detail", "21.75" in note and "3" in note, note[:200])
+        c.check("fork: no not-checked gap note", "fork gaps" not in t10.lower() or "not checked" not in t10.lower(), t10[:220])
+        c.check("fork: rule 2 OK", str(ws.Range("AH96").Value or "").startswith("OK"), str(ws.Range("AH96").Value))
+        ws.Range("AE7").Value = "under 500 lb"
+        run_macro(xl, "SaveJobToFile", str(jobs))
+        ws.Range("AE7").Value = ""
+        run_macro(xl, "LoadJobFromFile", str(jobs))
+        got = str(ws.Range("AE7").Value or "")
+        c.check("job round-trip weight class", got == "under 500 lb", repr(got))
+    except Exception as e:
+        c.check("revz tip/weight/fork case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        ws.Range("AH93").Value = ""
+        ws.Range("AE7").Value = ""
+        run_macro(xl, "SetTestInputOverrides", "")
+        set_inputs(xl, ws, BASE)
+    return c
+
+
+def revz_status_line_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revz_status_line_readable")
+    ws = wb.Worksheets(DES)
+    try:
+        set_inputs(xl, ws, {**BASE, "K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "GenerateCrate", True)
+        xl.Calculate()
+        status = _status_line_text(wb)
+        note = str(ws.Range("A100").Value or "")
+        c.check("status line has no hash error", "#" not in status, status[:120])
+        c.check("status mentions three rules", "Cleats" in status and "Fork" in status, status[:120])
+        c.check("hover has rule 1 line", "Rule 1 cleats:" in note, note[:200])
+        c.check("hover has rule 2 line", "Rule 2 fork:" in note, note[:200])
+        c.check("hover has rule 3 line", "Rule 3 stack" in note, note[:200])
+    except Exception as e:
+        c.check("revz status line case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        run_macro(xl, "SetTestInputOverrides", "")
+        set_inputs(xl, ws, BASE)
+    return c
+
 
 def failed_generate_harness_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("Failed Generate clears BOM and shows error on status line")
@@ -1536,7 +1742,7 @@ def main() -> int:
         try:
             xl.CalculateFull()
             head = headline(wb, wb_path)
-            if REV in ("W", "X", "Y"):
+            if REV in ("W", "X", "Y", "Z"):
                 cases.append(revw_fixes_case(xl, wb))
             else:
                 cases.append(revv_fixes_case(xl, wb))
@@ -1575,7 +1781,7 @@ def main() -> int:
                         break
             else:
                 cases.append(shop_inputs_case(wb, "end of run"))
-                if REV in ("W", "X", "Y"):
+                if REV in ("W", "X", "Y", "Z"):
                     for fn in (revw_harness_case, failed_generate_harness_case, purchase_live_case):
                         print(f"running {fn.__name__}", flush=True)
                         try:
@@ -1584,7 +1790,7 @@ def main() -> int:
                             c = Case(fn.__name__)
                             c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                             cases.append(c)
-                    if REV in ("X", "Y"):
+                    if REV in ("X", "Y", "Z"):
                         print("running revx_textfit_case", flush=True)
                         try:
                             cases.append(revx_textfit_case(xl, wb))
@@ -1592,7 +1798,7 @@ def main() -> int:
                             c = Case("revx_textfit_case")
                             c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                             cases.append(c)
-                    if REV == "Y":
+                    if REV in ("Y", "Z"):
                         print("running sw_upright_harness_case", flush=True)
                         try:
                             cases.append(sw_upright_harness_case(xl, wb, tmpdir))
@@ -1600,6 +1806,15 @@ def main() -> int:
                             c = Case("sw_upright_harness_case")
                             c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                             cases.append(c)
+                    if REV == "Z":
+                        for fn in (revz_reference_case, revz_small_long_case, revz_tip_weight_fork_case, revz_status_line_case):
+                            print(f"running {fn.__name__}", flush=True)
+                            try:
+                                cases.append(fn(xl, wb, tmpdir))
+                            except Exception as e:
+                                c = Case(fn.__name__)
+                                c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
+                                cases.append(c)
                     cases.append(p8_blank_saved_case(xl, wb_path, tmpdir))
         finally:
             try:

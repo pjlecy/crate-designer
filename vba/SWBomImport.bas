@@ -314,6 +314,7 @@ Public Sub ClearEntireDesignerBOM()
     ws.Range("AJ13:AN40").ClearContents
     ws.Range("AD27:AH32").ClearContents
     ClearT10Message ws
+    If LayoutRevAtLeastZ() Then ClearDesignRuleResults
     SetBomSource "cleared"
     ClearNestDiagrams ws
     ClearPanelCutList cutWs

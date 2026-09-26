@@ -14,7 +14,8 @@ Main file: `Lumber_Efficiency_Designer_Calculator_RevW.xlsm` (**Rev W**, layout 
 `Lumber_Efficiency_Designer_Calculator_RevX.xlsm` (**Rev X**, text-fit / overflow fixes on the Rev W layout — status line,
 T10 display, header labels, Purchase Summary wording). `Lumber_Efficiency_Designer_Calculator_RevY.xlsm` (**Rev Y**,
 SolidWorks export builds the model Y-up: base on the Top Plane at Y = 0, crate length along X, width along -Z).
-The test harness defaults to Rev Y when present.
+`Lumber_Efficiency_Designer_Calculator_RevZ.xlsm` (**Rev Z**, three editable design rules: panel-span cleats,
+fork/handling checks, stacking / tip-over; weight input accepts lb or a class). The test harness defaults to Rev Z when present.
 `Lumber_Efficiency_Designer_Calculator_RevV.xlsm` remains in the repo root while Peter has it open; move it to
 `_archive\old_revs\` when closed. Rev R–Rev U are in `_archive\old_revs\` (byte-identical archives). See
 `FIRST_RUN_NEW_PC.md` for setup on another PC.
@@ -282,9 +283,42 @@ Copy root Rev X to `%TEMP%\revy\RevX_src.xlsm` (plain file copy; do not open the
 
 The build copies that source to `Lumber_Efficiency_Designer_Calculator_RevY.xlsm`, pushes `vba\` (including generated `SWDirectBuild.bas` with the CSV→SolidWorks Y-up mapping), runs the Rev W and Rev X layout fixes, sets `AppRev` to `="Rev Y"`, and saves through `tests\xl_safe.py`. After editing `sw_macros\ExportCrateWeldment.bas`, regenerate the Excel module with `python tests\build\make_sw_excel_module.py` first. Static checks: `python tests\test_revy_checks.py`.
 
+## Rev Z design rules
+
+Rev Z adds a **DESIGN RULES** block on Designer Calculator (AD83:AI97) below the construction options.
+Every threshold is editable and labelled **shop default - confirm** (not from a published source). Blank
+`PanelSpanMax` turns rule 1 off and restores the Rev Y member layout exactly.
+
+| Name | Default | What it does |
+|---|---|---|
+| `PanelSpanMax` | 24 in | Caps wall / lid cleat spacing; adds intermediate verticals, rails and lid cleats when bays would exceed this |
+| `ForkHMin` (AH36) | 3 in | Minimum fork opening height (existing house-style cell) |
+| `ForkTineW` | 6 in | Typical fork tine width for tine-fit check |
+| `ForkTineClear` | 1 in | Side clearance each tine needs in an opening |
+| `ForkSpreadMax` | 42 in | Maximum outside fork spread |
+| `FourWayOver` | 72 in | Suggests 4-way entry when OD length or width exceeds this |
+| `TipRatioMax` | 1.5 | Warn when outside height / narrow base exceeds this |
+| `LidFb` | 875 psi | Allowable bending stress for stack-on-lid check |
+| `LumberPcf` / `SheathPsf` | 35 / 1.4 | Tare weight for stack check |
+| `DoNotStack` | blank | Job flag: skips stack math, marks the traveler |
+
+**Product weight (AE7)** accepts a number (lb) or a class (`under 500 lb`, `500-1,500 lb`, `over 1,500 lb`).
+Blank weight runs every check that does not need weight and shows **weight unknown – house style assumed** on
+the status line. The three rule results appear in J9:M9 after Generate (full detail in the hover note and A100).
+
+## Rebuild Rev Z
+
+Copy root Rev Y to `%TEMP%\revz\RevY_src.xlsm` (plain file copy; do not open the root Rev Y in a build script), then:
+
+`python tests\build\revz_build.py`
+
+The build works only in `%TEMP%\revz\build\` (so `Exports\` is not written into the repo), runs
+`ApplyRevZDesignRules`, sets `AppRev` to `="Rev Z"`, and copies the closed workbook to the repo root.
+Static checks: `python tests\test_revz_checks.py`.
+
 ## Tests
 
-`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of **Rev Y** by
+`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of **Rev Z** by
 default (`tests\run_crate_tests.py` with no argument), runs every case in `tests\cases.csv` plus
 import, clear, job save/load (with a hand-edited BOM), stale-export, kerf validation, Cut List,
 revision and print checks, and writes a PASS/FAIL report to `tests\results\<timestamp>.md`. Pass
