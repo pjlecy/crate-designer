@@ -972,11 +972,15 @@ def sheath_active_cell_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("Sheathing honoured when the active cell is not A1")
     ws = wb.Worksheets(DES)
     try:
+        # A row-relative name is stored against the active cell. Define it from A1 so
+        # $N4/$N5 stay N4/N5; selecting K3 first makes Excel record them as $N6/$N7.
+        xl.EnableEvents = False
+        ws.Unprotect("")
+        ws.Activate()
+        ws.Range("A1").Select()
         _set_sheath_names(wb, False)
         wall = str(wb.Names("opt_WallSheath").RefersTo or "").replace(" ", "")
         c.check("opt_WallSheath was set row-relative", "$N$4" not in wall and wall.endswith("$N4"), wall)
-        xl.EnableEvents = False
-        ws.Activate()
         ws.Range("K3").Select()
         cut = wb.Worksheets("Cut List")
         cut.Activate()
