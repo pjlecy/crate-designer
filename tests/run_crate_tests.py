@@ -39,7 +39,7 @@ REV = "U"
 
 
 def workbook_rev(path: Path) -> str:
-    m = re.search(r"Rev([A-Z])\b", path.stem, re.I)
+    m = re.search(r"Calculator_Rev([A-Z])(?:_|\.|$)", path.stem, re.I)
     return (m.group(1).upper() if m else "U")
 FIXTURES = HERE / "fixtures"
 INPUTS = ["K2", "M2", "K3", "M3", "N4", "N5", "D3", "M10", "K11", "M11"]
@@ -939,6 +939,22 @@ def write_report(cases: list[Case], wb_path: Path, started: datetime, partial: b
     return path
 
 
+def sw_direct_module_case() -> Case:
+    """SWDirectBuild.bas must match the generator output from ExportCrateWeldment.bas."""
+    import subprocess
+
+    c = Case("SWDirectBuild.bas generator up to date")
+    try:
+        r = subprocess.run([sys.executable, str(HERE / "build" / "make_sw_excel_module.py"), "check"],
+                           capture_output=True, text=True, cwd=ROOT)
+        ok = r.returncode == 0
+        detail = (r.stdout or r.stderr or "").strip()
+    except Exception as e:
+        ok, detail = False, f"{type(e).__name__}: {e}"[:200]
+    c.check("make_sw_excel_module.py check", ok, detail)
+    return c
+
+
 def revv_fixes_case(xl, wb) -> Case:
     """Upgrade the temporary copy only. A missing macro is a FAIL, not a silent skip."""
     c = Case("RevV workbook fixes on this copy")
@@ -1192,7 +1208,7 @@ def main() -> int:
     tmpdir = Path(tempfile.mkdtemp(prefix="crate_tests_"))
     tmp = tmpdir / wb_path.name
     shutil.copy2(wb_path, tmp)
-    cases: list[Case] = []
+    cases: list[Case] = [sw_direct_module_case()]
     head = None
     with excel_app(need_vbom=True) as xl:
         wb = xl.Workbooks.Open(str(tmp), UpdateLinks=0)

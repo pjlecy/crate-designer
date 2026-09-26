@@ -16,6 +16,12 @@ if not defined PY (
     if not defined NOPAUSE pause
     exit /b 2
 )
+%PY% tests\build\make_sw_excel_module.py check
+if errorlevel 1 (
+    echo SWDirectBuild.bas is out of date - run: python tests\build\make_sw_excel_module.py
+    if not defined NOPAUSE pause
+    exit /b 1
+)
 %PY% tests\run_crate_tests.py %*
 set RC=%ERRORLEVEL%
 if "%RC%"=="0" (echo ALL PASS) else (echo SOME TESTS FAILED - see the newest file in tests\results)

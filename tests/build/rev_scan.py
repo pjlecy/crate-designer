@@ -51,6 +51,8 @@ def scan(wb, include_vba: bool = True) -> list[str]:
             cm = c.CodeModule
             for n in range(1, cm.CountOfLines + 1):
                 ln = cm.Lines(n, 1)
+                if c.Name == "SWDirectBuild" and ln.lstrip().startswith("'"):
+                    continue  # generated macro source documents Rev S/T history in comments only
                 if REV_RE.search(ln):
                     hits.append(f"VBA {c.Name}:{n}: {ln.strip()[:90]}")
     return hits
