@@ -264,9 +264,17 @@ Then run `tests\run_tests.bat` on a PC with Excel. Checks that do not need Excel
 
 SolidWorks: **Export to SolidWorks** in Rev V builds the part directly; the manual `.swp` route in `sw_macros\SW_REBUILD_STEPS.md` is fallback only. `%TEMP%\swcheck\sw_build_u.py` is not in this repo. `tests\sw_macro_port.py` is the pure-Python stand-in for the T.4 cut-list, notch-skip, volume and oversize rules.
 
+## Rebuild Rev X
+
+Copy root Rev W to `%TEMP%\revx\RevW_src.xlsm` (plain file copy; do not open the root Rev W in a build script), then:
+
+`python tests\build\revx_build.py`
+
+The build copies that source to `Lumber_Efficiency_Designer_Calculator_RevX.xlsm`, pushes `vba\`, runs `ApplyRevWWorkbookFixes` and `ApplyRevXTextFit`, sets `AppRev` to `="Rev X"`, and saves through `tests\xl_safe.py`. Rev X keeps every defined name and input cell address; it shortens on-screen labels and status text and puts the full wording in cell notes. Static checks: `python tests\test_revx_checks.py`.
+
 ## Tests
 
-`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of **Rev U** by
+`tests\run_tests.bat` (needs Python 3 with `pywin32`) opens a temporary copy of **Rev X** by
 default (`tests\run_crate_tests.py` with no argument), runs every case in `tests\cases.csv` plus
 import, clear, job save/load (with a hand-edited BOM), stale-export, kerf validation, Cut List,
 revision and print checks, and writes a PASS/FAIL report to `tests\results\<timestamp>.md`. Pass

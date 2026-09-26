@@ -67,7 +67,7 @@ Private Function T10DisplaySummary(ByVal fullText As String) As String
         T10DisplaySummary = "WARNING - hover for details"
         Exit Function
     End If
-    If Left$(s, 12) = "Geometry OK" Then
+    If InStr(1, s, "Geometry OK", vbTextCompare) = 1 Then
         n = 0: p = 1
         Do
             p = InStr(p, s, "NOTE:", vbTextCompare)
@@ -84,47 +84,74 @@ Private Function T10DisplaySummary(ByVal fullText As String) As String
     If Len(s) <= 65 Then T10DisplaySummary = s Else T10DisplaySummary = Left$(s, 62) & "..."
 End Function
 
+Public Sub EnsureT10DisplayLayout(ByVal ws As Worksheet)
+    Dim wasProt As Boolean
+    wasProt = ws.ProtectContents
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    ws.Range("T10:AA11").UnMerge
+    ws.Range("AB10:AE10").Merge
+    ws.Range("AB10:AE10").WrapText = False
+    ws.Range("AB10:AE10").ShrinkToFit = False
+    ws.Range("AB10:AE10").Font.Size = 9
+    ws.Range("AB10:AE10").VerticalAlignment = xlCenter
+    ws.Range("T10").NumberFormat = ";;;"
+    ws.Range("T10").Locked = False
+    ws.Range("AB10:AE10").Locked = False
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
 Public Sub ApplyT10Message(ByVal ws As Worksheet, ByVal fullText As String, ByVal fill As Long, ByVal fColor As Long)
     Dim disp As Range
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    On Error GoTo 0
     ws.Range("T10").Value = fullText
-    If Not LayoutRevAtLeastW() Then
+    If Not LayoutRevAtLeastX() Then
         ws.Range("T10").NumberFormat = "@"
         ws.Range("T10").Interior.Color = fill
         ws.Range("T10").Font.Color = fColor
         Exit Sub
     End If
+    On Error Resume Next
+    ws.Range("T10:AA11").UnMerge
+    ws.Range("AB10:AE10").Merge
+    On Error GoTo 0
     ws.Range("T10").NumberFormat = ";;;"
-    Set disp = ws.Range("U10:AA11").MergeArea.Cells(1, 1)
+    ws.Range("T10").Locked = False
+    ws.Range("AB10:AE10").Locked = False
+    Set disp = ws.Range("AB10")
     disp.Value = T10DisplaySummary(fullText)
     disp.Interior.Color = fill
     disp.Font.Color = fColor
+    disp.WrapText = False
+    On Error Resume Next
     SetRangeNote disp, fullText
+    On Error GoTo 0
 End Sub
 
 Public Sub RefreshT10Display(Optional ByVal ws As Worksheet)
-    Dim full As String, disp As Range
+    Dim full As String, fill As Long, fColor As Long
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
-    If Not LayoutRevAtLeastW() Then Exit Sub
+    If Not LayoutRevAtLeastX() Then Exit Sub
     full = CStr(ws.Range("T10").Value & "")
     If Len(full) = 0 Then
-        On Error Resume Next
-        ws.Range("U10:AA11").ClearContents
-        ws.Range("U10:AA11").ClearComments
-        On Error GoTo 0
+        ClearT10Message ws
         Exit Sub
     End If
-    Set disp = ws.Range("U10:AA11").MergeArea.Cells(1, 1)
-    disp.Value = T10DisplaySummary(full)
-    SetRangeNote disp, full
+    fill = ws.Range("T10").Interior.Color
+    fColor = ws.Range("T10").Font.Color
+    ApplyT10Message ws, full, fill, fColor
 End Sub
 
 Public Sub ClearT10Message(Optional ByVal ws As Worksheet)
     If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     ws.Range("T10").ClearContents
-    If LayoutRevAtLeastW() Then
-        ws.Range("U10:AA11").ClearContents
-        ws.Range("U10:AA11").ClearComments
+    If LayoutRevAtLeastX() Then
+        ws.Range("AB10:AE10").ClearContents
+        ws.Range("AB10:AE10").ClearComments
     End If
 End Sub
 
@@ -194,12 +221,14 @@ Public Sub UpdateStatusLine(Optional ByVal ws As Worksheet, Optional ByVal overr
     End If
     If Len(parts) = 0 Then parts = "Ready - enter size and press Generate"
 
-    If LayoutRevAtLeastW() Then
+    If LayoutRevAtLeastX() Then
         c.Value = StatusLineShort(errPart, unchecked, okPart, overrideMsg)
         c.WrapText = False
         c.ShrinkToFit = False
         SetRangeNote c.Cells(1, 1), parts
+        On Error Resume Next
         ws.Range("A100").Value = parts
+        On Error GoTo 0
     Else
         c.Value = parts
         c.WrapText = True
@@ -1107,6 +1136,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     ws.Unprotect Password:=""
     On Error GoTo 0
     ShowSkidBuildSuperseded ws
+    If LayoutRevAtLeastX() Then EnsureT10DisplayLayout ws
 
     inputErr = ValidateDesignerInputs(ws)
     If Len(inputErr) > 0 Then

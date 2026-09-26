@@ -35,7 +35,6 @@ def main() -> None:
                 set_module_code(wb, m.stem, m.read_text(encoding="utf-8"))
         run_macro(xl, "ApplyRevWWorkbookFixes")
         run_macro(xl, "ApplyRevXTextFit")
-        wb.Names("AppRev").RefersTo = '="Rev X"'
         ws = wb.Worksheets(DES)
         ws.Range("K2").Value = 56.125
         ws.Range("M2").Value = 31.125
@@ -48,6 +47,9 @@ def main() -> None:
         run_macro(xl, "SetTestInputOverrides", "")
         run_macro(xl, "GenerateCrate", True)
         xl.CalculateFull()
+        wb.Names("AppRev").RefersTo = '="Rev X"'
+        run_macro(xl, "UpdateStatusLine")
+        run_macro(xl, "RefreshT10Display")
         t10 = str(ws.Range("T10").Value or "")
 
         def _n(v):

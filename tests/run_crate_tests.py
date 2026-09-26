@@ -673,7 +673,7 @@ def rev_case(xl, wb, tmpdir: Path) -> Case:
     ws = wb.Worksheets(DES)
     if REV in ("W", "X"):
         j8 = ("1 Size  >  2 Options  >  3 Generate  >  4 Export to SolidWorks  >  5 Cut List / Purchase"
-              if REV == "W" else "1 Size > 2 Options > 3 Generate > 4 Export > 5 Cut List")
+              if REV == "W" else "Size > Options > Generate > Export > Cut List")
         want = {(DES, "J8"): j8,
                 ("Cut List", "J1"): f"Panel Cut List \u2014 Rev {REV} (sheets)"}
     else:
@@ -1046,19 +1046,13 @@ def revx_textfit_case(xl, wb) -> Case:
     ws = wb.Worksheets(DES)
     status = _status_line_text(wb)
     c.check("status line is short (<=70 chars)", len(status) <= 70, status[:80])
-    try:
-        sl = wb.Names("StatusLine").RefersToRange.MergeArea.Cells(1, 1)
-        note = ""
-        try:
-            note = str(sl.Comment.Text())
-        except Exception:
-            pass
-        c.check("status line has a note with full detail", len(note) > len(status), note[:80] or status[:60])
-    except Exception as e:
-        c.check("status line note", False, f"{type(e).__name__}: {e}"[:120])
+    detail = str(ws.Range("A100").Value or "")
+    c.check("status detail cell has full text", len(detail) > len(status), detail[:80] or status[:60])
     t10_full = str(ws.Range("T10").Value or "")
     if t10_full.startswith("Geometry OK"):
         c.check("T10 value still holds full geometry message", "NOTE:" in t10_full or "no warnings" in t10_full, t10_full[:120])
+        ab10 = str(ws.Range("AB10").Value or "")
+        c.check("T10 display summary is short", len(ab10) <= 65, ab10[:80])
     for r, h in ((9, 32), (10, 16), (11, 18)):
         got = float(ws.Rows(r).RowHeight)
         c.check(f"row {r} height unchanged ({h})", abs(got - h) < 0.1, str(got))
@@ -1066,8 +1060,9 @@ def revx_textfit_case(xl, wb) -> Case:
     for addr, text, max_len in (
         ("J2", "Length (in) *", 20),
         ("L2", "Width (in) *", 20),
-        ("J8", "1 Size > 2 Options > 3 Generate > 4 Export > 5 Cut List", 60),
-        ("E10", "Enter L x W x H; press Generate", 40),
+        ("J8", "Size > Options > Generate > Export > Cut List", 45),
+        ("E10", "Enter size", 12),
+        ("L11", "Cushion (in)", 14),
         ("Q5", "Panels", 12),
     ):
         val = str(ws.Range(addr).Value or "")

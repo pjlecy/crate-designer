@@ -367,7 +367,16 @@ Public Sub ApplyRevVWorkbookFixes()
     ws.Range("D7").Formula = "='Purchase Summary'!A6"
 End Sub
 
-' True when AppRev is Rev W or later (layout rev W+).
+' True when AppRev is Rev X or later (text-fit layout).
+Public Function LayoutRevAtLeastX() As Boolean
+    Dim rev As String, letter As String
+    rev = Trim$(CStr(Evaluate("AppRev") & ""))
+    If Left$(rev, 4) <> "Rev " Or Len(rev) < 5 Then Exit Function
+    letter = UCase$(Mid$(rev, 5, 1))
+    LayoutRevAtLeastX = (letter >= "X")
+End Function
+
+' Layout revision W+ (retired AH35 block and related cells).
 Public Function LayoutRevAtLeastW() As Boolean
     Dim rev As String, letter As String
     rev = Trim$(CStr(Evaluate("AppRev") & ""))
@@ -767,15 +776,21 @@ Public Sub ApplyRevXTextFit()
     ws.Range("J6").Value = "Skid height"
     ws.Range("J7").Value = "Weight tier"
     ws.Range("J11").Value = "Top gap (in)"
-    ws.Range("L11").Value = "Bottom cushion (in)"
+    ws.Range("L11").Value = "Cushion (in)"
+    ws.Range("L11").WrapText = False
+    ws.Range("L11").Font.Size = 8
+    SetRangeNote ws.Range("L11"), "Bottom cushion gap (in); 0 = off"
     ws.Range("L10").Value = "Lay-down OK?"
     ws.Range("L10").WrapText = False
-    ws.Range("J8").Value = "1 Size > 2 Options > 3 Generate > 4 Export > 5 Cut List"
+    ws.Range("J8").Value = "Size > Options > Generate > Export > Cut List"
     ws.Range("J8").WrapText = False
     ws.Range("J8").Font.Size = 9
     note = "Enter product L x W x H (+ gaps); Generate sizes skids, stringers, deck, walls and lid. K4:M7 show counts. Limits: HOUSE STYLE INPUTS; member choices: CONSTRUCTION OPTIONS."
-    ws.Range("E10").Value = "Enter L x W x H; press Generate"
+    ws.Range("E10").Value = "Enter size"
+    ws.Range("E10").Font.Size = 8
     SetRangeNote ws.Range("E10"), note
+    ws.Range("H3").Value = "No unit col/suffix"
+    ws.Range("H3").Font.Size = 8
     ws.Range("Q5").Value = "Panels"
     ws.Range("T5").Value = "Sheets"
     ws.Range("X5").Value = "Efficiency"
@@ -795,7 +810,7 @@ Public Sub ApplyRevXTextFit()
 
     ws.Range("J9:M9").WrapText = False
     ws.Range("J9:M9").ShrinkToFit = False
-    SetupT10Display ws
+    EnsureT10DisplayLayout ws
 
     For Each nm In Array("AD24", "AD40", "AD41", "AD42", "AD43", "AD60")
         With ws.Range(CStr(nm)).MergeArea
@@ -815,12 +830,15 @@ Public Sub ApplyRevXTextFit()
         ws.Range("A" & r).Font.Size = 9
     Next r
 
-    ws.Range("A100:H103").Merge
+    ws.Range("A100:H103").Locked = False
+    On Error Resume Next
+    If Not ws.Range("A100").MergeCells Then ws.Range("A100:H103").Merge
     ws.Range("A100").Value = ""
     ws.Range("A100").WrapText = True
     ws.Range("A100").VerticalAlignment = xlTop
     ws.Range("A100").Font.Size = 9
     ws.Range("A100").Font.Color = RGB(100, 116, 139)
+    ws.Range("A100:H103").Locked = False
 
     If Not ps Is Nothing Then
         t = CStr(ps.Range("A3").Value & "")
@@ -844,28 +862,13 @@ Public Sub ApplyRevXTextFit()
     On Error GoTo 0
 End Sub
 
-Private Sub SetupT10Display(ByVal ws As Worksheet)
-    On Error Resume Next
-    ws.Range("T10:AA11").UnMerge
-    ws.Range("U10:AA11").Merge
-    ws.Range("U10:AA11").WrapText = False
-    ws.Range("U10:AA11").ShrinkToFit = False
-    ws.Range("U10:AA11").Font.Size = 9
-    ws.Range("U10:AA11").VerticalAlignment = xlCenter
-    ws.Range("T10").NumberFormat = ";;;"
-    On Error GoTo 0
-End Sub
-
 Public Sub SetRangeNote(ByVal rng As Range, ByVal txt As String)
+    Dim target As Range
     On Error Resume Next
-    rng.ClearComments
+    Set target = rng.MergeArea.Cells(1, 1)
+    target.ClearComments
     If Len(Trim$(txt)) = 0 Then Exit Sub
-    rng.AddComment txt
-    With rng.Comment
-        .Visible = False
-        .Shape.TextFrame.AutoSize = False
-        .Shape.Width = 320
-        .Shape.Height = 120
-    End With
+    target.AddComment Trim$(txt)
+    If Not target.Comment Is Nothing Then target.Comment.Visible = False
     On Error GoTo 0
 End Sub

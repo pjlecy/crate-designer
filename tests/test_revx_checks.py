@@ -45,6 +45,7 @@ def main() -> int:
     opts = (ROOT / "vba" / "CrateOptions.bas").read_text(encoding="utf-8")
     check("ApplyRevXTextFit is in CrateOptions.bas", "ApplyRevXTextFit" in opts)
     check("LayoutRevAtLeastW helper present", "LayoutRevAtLeastW" in opts)
+    check("LayoutRevAtLeastX helper present", "LayoutRevAtLeastX" in opts)
 
     ui = (ROOT / "vba" / "UIHelpers.bas").read_text(encoding="utf-8")
     check("ApplyT10Message in UIHelpers.bas", "ApplyT10Message" in ui)
