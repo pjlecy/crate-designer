@@ -388,9 +388,7 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
         ElseIf Len(Trim$(CStr(d("skid_build") & ""))) > 0 Then
             gJobLoadWarn = "Skid build """ & CStr(d("skid_build")) & _
                 """ is not recognised (expected 2-ply 2x6, 3-ply 2x6 or 4x6 flat): Skid (AF64) left blank so it defaults to 2x6 stacked flat x2"
-            ws.Range("T10").Value = "WARNING: " & gJobLoadWarn
-            ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-            ws.Range("T10").Font.Color = RGB(153, 27, 27)
+            ApplyT10Message ws, "WARNING: " & gJobLoadWarn, RGB(254, 226, 226), RGB(153, 27, 27)
         End If
     End If
     ShowSkidBuildSuperseded ws

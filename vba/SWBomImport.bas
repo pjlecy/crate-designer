@@ -152,14 +152,9 @@ NextR:
     If nSkip > 0 Then summary = summary & " | Skipped " & nSkip & " line(s) with no quantity, profile or size"
     If Len(spl) > 0 Then summary = summary & " | " & spl
     ws.Unprotect Password:=""
-    ws.Range("T10").Value = IIf(nDropL + nDropP + nSkip > 0 Or Len(spl) > 0, "WARNING: ", "") & summary
-    If nDropL + nDropP + nSkip > 0 Or Len(spl) > 0 Then
-        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-        ws.Range("T10").Font.Color = RGB(153, 27, 27)
-    Else
-        ws.Range("T10").Interior.Color = RGB(220, 252, 231)
-        ws.Range("T10").Font.Color = RGB(22, 101, 52)
-    End If
+    ApplyT10Message ws, IIf(nDropL + nDropP + nSkip > 0 Or Len(spl) > 0, "WARNING: ", "") & summary, _
+        IIf(nDropL + nDropP + nSkip > 0 Or Len(spl) > 0, RGB(254, 226, 226), RGB(220, 252, 231)), _
+        IIf(nDropL + nDropP + nSkip > 0 Or Len(spl) > 0, RGB(153, 27, 27), RGB(22, 101, 52))
     If Not silent Then MsgBox Replace(summary, " | ", vbCrLf & vbCrLf), _
         IIf(nDropL + nDropP + nSkip > 0 Or Len(spl) > 0, vbExclamation, vbInformation), "SW Import"
 Done:
@@ -318,7 +313,7 @@ Public Sub ClearEntireDesignerBOM()
     ws.Range(ws.Cells(13, 27), ws.Cells(42, 27)).Value = 0
     ws.Range("AJ13:AN40").ClearContents
     ws.Range("AD27:AH32").ClearContents
-    ws.Range("T10").ClearContents
+    ClearT10Message ws
     SetBomSource "cleared"
     ClearNestDiagrams ws
     ClearPanelCutList cutWs

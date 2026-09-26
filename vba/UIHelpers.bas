@@ -5,6 +5,129 @@ Private Function StatusLineCell(Optional ByVal ws As Worksheet) As Range
     Set StatusLineCell = ws.Range("J9:M9")
 End Function
 
+Private Function UncheckedCount() As Long
+    Dim n As Long, c As Range
+    Set c = ShopCell("ForkGapMin")
+    If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+    Set c = ShopCell("ForkHMin")
+    If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+    Set c = ShopCell("JobWeight")
+    If Not c Is Nothing Then If Len(Trim$(CStr(c.Value & ""))) = 0 Then n = n + 1
+    UncheckedCount = n
+End Function
+
+Private Function StatusLineShort(ByVal errPart As String, ByVal unchecked As String, ByVal okPart As String, ByVal overrideMsg As String) As String
+    Dim parts As String, n As Long
+    If Len(overrideMsg) > 0 Then
+        If Left$(UCase$(overrideMsg), 15) = "GENERATE FAILED" Then
+            StatusLineShort = "GENERATE FAILED - hover for details"
+        ElseIf InStr(1, UCase$(overrideMsg), "STALE", vbTextCompare) > 0 Then
+            StatusLineShort = Left$(overrideMsg, 70)
+        Else
+            StatusLineShort = Left$(overrideMsg, 70)
+        End If
+        Exit Function
+    End If
+    If Len(errPart) > 0 Then
+        If InStr(1, UCase$(errPart), "STALE", vbTextCompare) > 0 Then
+            parts = Left$(errPart, 70)
+        ElseIf Left$(errPart, 8) = "WARNING:" Then
+            parts = "WARNING - hover for details"
+        ElseIf Left$(errPart, 12) = "INPUT ERROR:" Or Left$(errPart, 12) = "DESIGN FAIL:" Then
+            parts = "GENERATE FAILED - hover for details"
+        Else
+            parts = Left$(errPart, 70)
+        End If
+    End If
+    If Len(unchecked) > 0 Then
+        n = UncheckedCount()
+        parts = parts & IIf(Len(parts) > 0, "  |  ", "") & CStr(n) & " check(s) not done - hover for details"
+    End If
+    If Len(okPart) > 0 And Len(errPart) = 0 Then
+        parts = parts & IIf(Len(parts) > 0, "  |  ", "") & "Geometry OK"
+    End If
+    If Len(parts) = 0 Then parts = "Ready - enter size and press Generate"
+    StatusLineShort = Left$(parts, 70)
+End Function
+
+Private Function T10DisplaySummary(ByVal fullText As String) As String
+    Dim s As String, n As Long, p As Long
+    s = Trim$(fullText)
+    If Len(s) = 0 Then Exit Function
+    If Left$(s, 12) = "INPUT ERROR:" Then
+        T10DisplaySummary = Left$(s, 65)
+        If Len(s) > 65 Then T10DisplaySummary = T10DisplaySummary & " (hover)"
+        Exit Function
+    End If
+    If Left$(s, 12) = "DESIGN FAIL:" Then
+        T10DisplaySummary = "DESIGN FAIL - hover for details"
+        Exit Function
+    End If
+    If Left$(s, 8) = "WARNING:" Then
+        T10DisplaySummary = "WARNING - hover for details"
+        Exit Function
+    End If
+    If Left$(s, 12) = "Geometry OK" Then
+        n = 0: p = 1
+        Do
+            p = InStr(p, s, "NOTE:", vbTextCompare)
+            If p = 0 Then Exit Do
+            n = n + 1: p = p + 5
+        Loop
+        If n > 0 Then
+            T10DisplaySummary = "Geometry OK - " & CStr(n) & " note(s) (hover)"
+        Else
+            T10DisplaySummary = "Geometry OK"
+        End If
+        Exit Function
+    End If
+    If Len(s) <= 65 Then T10DisplaySummary = s Else T10DisplaySummary = Left$(s, 62) & "..."
+End Function
+
+Public Sub ApplyT10Message(ByVal ws As Worksheet, ByVal fullText As String, ByVal fill As Long, ByVal fColor As Long)
+    Dim disp As Range
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    ws.Range("T10").Value = fullText
+    If Not LayoutRevAtLeastW() Then
+        ws.Range("T10").NumberFormat = "@"
+        ws.Range("T10").Interior.Color = fill
+        ws.Range("T10").Font.Color = fColor
+        Exit Sub
+    End If
+    ws.Range("T10").NumberFormat = ";;;"
+    Set disp = ws.Range("U10:AA11").MergeArea.Cells(1, 1)
+    disp.Value = T10DisplaySummary(fullText)
+    disp.Interior.Color = fill
+    disp.Font.Color = fColor
+    SetRangeNote disp, fullText
+End Sub
+
+Public Sub RefreshT10Display(Optional ByVal ws As Worksheet)
+    Dim full As String, disp As Range
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    If Not LayoutRevAtLeastW() Then Exit Sub
+    full = CStr(ws.Range("T10").Value & "")
+    If Len(full) = 0 Then
+        On Error Resume Next
+        ws.Range("U10:AA11").ClearContents
+        ws.Range("U10:AA11").ClearComments
+        On Error GoTo 0
+        Exit Sub
+    End If
+    Set disp = ws.Range("U10:AA11").MergeArea.Cells(1, 1)
+    disp.Value = T10DisplaySummary(full)
+    SetRangeNote disp, full
+End Sub
+
+Public Sub ClearT10Message(Optional ByVal ws As Worksheet)
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    ws.Range("T10").ClearContents
+    If LayoutRevAtLeastW() Then
+        ws.Range("U10:AA11").ClearContents
+        ws.Range("U10:AA11").ClearComments
+    End If
+End Sub
+
 ' Clears generated BOM rows, totals, panel cut list, and optionally marks the layout stale.
 Public Sub ClearGeneratedResults(ByVal ws As Worksheet, Optional ByVal reason As String = "")
     Dim cutWs As Worksheet, lay As Worksheet
@@ -71,8 +194,16 @@ Public Sub UpdateStatusLine(Optional ByVal ws As Worksheet, Optional ByVal overr
     End If
     If Len(parts) = 0 Then parts = "Ready - enter size and press Generate"
 
-    c.Value = parts
-    c.WrapText = True
+    If LayoutRevAtLeastW() Then
+        c.Value = StatusLineShort(errPart, unchecked, okPart, overrideMsg)
+        c.WrapText = False
+        c.ShrinkToFit = False
+        SetRangeNote c.Cells(1, 1), parts
+        ws.Range("A100").Value = parts
+    Else
+        c.Value = parts
+        c.WrapText = True
+    End If
     If Len(errPart) > 0 Then
         c.Font.Color = RGB(185, 28, 28)
         c.Interior.Color = RGB(254, 226, 226)
@@ -723,9 +854,7 @@ Public Function CheckKerfCell(ByVal ws As Worksheet) As Boolean
                 Application.EnableEvents = False
                 wasProt = ws.ProtectContents
                 ws.Unprotect Password:=""
-                ws.Range("T10").Value = "Kerf " & CStr(CDbl(v)) & " in accepted - press Generate to refresh the warnings"
-                ws.Range("T10").Interior.Color = RGB(220, 252, 231)
-                ws.Range("T10").Font.Color = RGB(22, 101, 52)
+                ApplyT10Message ws, "Kerf " & CStr(CDbl(v)) & " in accepted - press Generate to refresh the warnings", RGB(220, 252, 231), RGB(22, 101, 52)
                 If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
                 Application.EnableEvents = True
             End If
@@ -740,9 +869,7 @@ Public Function CheckKerfCell(ByVal ws As Worksheet) As Boolean
     wasProt = ws.ProtectContents
     ws.Unprotect Password:=""
     ws.Range("D3").Value = Val(lastGood)
-    ws.Range("T10").Value = "INPUT ERROR: " & msg
-    ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-    ws.Range("T10").Font.Color = RGB(153, 27, 27)
+    ApplyT10Message ws, "INPUT ERROR: " & msg, RGB(254, 226, 226), RGB(153, 27, 27)
     If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
     Application.EnableEvents = True
     If Application.UserControl And Application.Visible Then MsgBox msg, vbExclamation, "Kerf"
@@ -791,15 +918,11 @@ Private Sub AppendJobTbdWarning(ByVal ws As Worksheet)
     cur = CStr(ws.Range("T10").Value & "")
     If InStr(1, cur, note, vbTextCompare) > 0 Then Exit Sub
     If Left$(cur, 12) = "Geometry OK" Then
-        ws.Range("T10").Value = "WARNING: " & note & " | " & cur
-        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        ApplyT10Message ws, "WARNING: " & note & " | " & cur, RGB(254, 226, 226), RGB(153, 27, 27)
     ElseIf Len(cur) = 0 Then
-        ws.Range("T10").Value = "WARNING: " & note
-        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        ApplyT10Message ws, "WARNING: " & note, RGB(254, 226, 226), RGB(153, 27, 27)
     Else
-        ws.Range("T10").Value = cur & " | " & note
+        ApplyT10Message ws, cur & " | " & note, RGB(254, 226, 226), RGB(153, 27, 27)
     End If
 End Sub
 
@@ -813,13 +936,9 @@ Private Sub WriteGeometryOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom, By
     ws.Range("P10:S11").Interior.Color = RGB(236, 253, 245)
     If Len(noteText) > 0 Then notes = "NOTE: " & Replace(noteText, " | ", " | NOTE: ")
     If Len(warnText) = 0 Then
-        ws.Range("T10").Value = "Geometry OK - " & IIf(Len(notes) > 0, notes, "no warnings")
-        ws.Range("T10").Interior.Color = RGB(220, 252, 231)
-        ws.Range("T10").Font.Color = RGB(22, 101, 52)
+        ApplyT10Message ws, "Geometry OK - " & IIf(Len(notes) > 0, notes, "no warnings"), RGB(220, 252, 231), RGB(22, 101, 52)
     Else
-        ws.Range("T10").Value = "WARNING: " & warnText & IIf(Len(notes) > 0, " | " & notes, "")
-        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        ApplyT10Message ws, "WARNING: " & warnText & IIf(Len(notes) > 0, " | " & notes, ""), RGB(254, 226, 226), RGB(153, 27, 27)
     End If
 End Sub
 
@@ -992,9 +1111,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     inputErr = ValidateDesignerInputs(ws)
     If Len(inputErr) > 0 Then
         ClearGeneratedResults ws, inputErr
-        ws.Range("T10").Value = "INPUT ERROR: " & inputErr
-        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        ApplyT10Message ws, "INPUT ERROR: " & inputErr, RGB(254, 226, 226), RGB(153, 27, 27)
         UpdateStatusLine ws, "GENERATE FAILED - " & inputErr & ". Old results cleared; fix the input and press Generate."
         If Not silent And Application.UserControl And Application.Visible Then
             MsgBox "Fix these inputs, then Generate again:" & vbCrLf & vbCrLf & _
@@ -1037,9 +1154,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     ComputeHouseGeom g
     If Len(g.fail) > 0 Then
         ClearGeneratedResults ws, g.fail
-        ws.Range("T10").Value = "DESIGN FAIL: " & g.fail & " - nothing generated"
-        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
-        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        ApplyT10Message ws, "DESIGN FAIL: " & g.fail & " - nothing generated", RGB(254, 226, 226), RGB(153, 27, 27)
         ws.Range("P10").Value = "DESIGN FAIL - see status line"
         ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
         MarkExportStale "design failed"
