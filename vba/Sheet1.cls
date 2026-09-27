@@ -11,13 +11,18 @@ Private Sub Worksheet_Change(ByVal Target As Range)
         MarkGeometryStale Me
     End If
     If gNestRefreshing Then GoTo Done
+    If Not Intersect(Target, Me.Range("AH115:AH127")) Is Nothing Then
+        If LayoutRevAtLeastAD() Then MarkGeometryStale Me: RefreshStockPlan
+    End If
     If Not Intersect(Target, Me.Range("D3")) Is Nothing Then
         If Not CheckKerfCell(Me) Then GoTo Done
         MarkExportStale "kerf changed"
+        If LayoutRevAtLeastAD() Then RefreshStockPlan
     End If
     If Not Intersect(Target, Me.Range("B13:F42")) Is Nothing Then
         SetBomSource "edited"
         MarkExportStale "lumber BOM edited by hand"
+        If LayoutRevAtLeastAD() Then RefreshStockPlan
     End If
     Set hit = Intersect(Target, Me.Range("O13:T42"))
     If hit Is Nothing Then GoTo Done

@@ -404,3 +404,32 @@ the saved workbook (with its SHA-256). The workbook itself is never saved by the
 - SolidWorks colours: OSB walls and lid tan 196,158,104; pine / SPF lumber light blond tones per group (Designer AD106:AH113;
   the macro uses the same defaults when a CSV has no Color column).
 - Build: python tests/build/revac_build.py (from a temp copy of Rev AB). Tests: python tests/run_crate_tests.py.
+
+## Rev AD: efficiency on every level without the cost of mechanical strength
+
+All new limits are editable and labelled on Designer AD115:AH125 ("shop default - confirm"); the efficiency summary is at
+AD127:AI137 (house-style baseline vs this design: pieces, boards bought, board feet, lumber waste, sheets, sheet waste, cost,
+strength margin, what changed).
+
+- Skid option (Designer AF64): 2x6 stacked flat x2 (house default, 3 in fork opening) or 4x4 solid (3.5 in). 4-way notches,
+  fork opening and OD height follow the choice.
+- Cut-from-stock nest: the actual cuts are packed into the stock lengths listed in NestStockLens (default 96,120,144,192 in;
+  only lengths marked Active on Stock Lumber are used) with the Designer D3 kerf. Several single-length and mixed-length
+  plans (including the Rev AC next-fit plan) are compared and the cheapest one is kept (then least stock bought, then fewer
+  boards). An unpriced (TBD) length only wins when it clearly pays. The plan is on the hidden "Stock Plan" sheet and feeds
+  Designer G/I/J/AB/AC, Purchase Summary and the Cut List; if it is stale the Rev AC formulas are used.
+- Sheet nest: pieces are packed on the stock sheet (4x8) with a MaxRects packer that reuses offcuts and may rotate a piece,
+  except that wall pieces keep the Rule 1 strong-axis direction (note "sheet long side along H/W"). The Rev AC shelf nest is
+  kept when it needs fewer sheets. Seams stay on framing members as in Rev AC.
+- Load sizing (LoadSizing = Yes and a job weight): picks the lightest skid / stringer option from AutoSkidList x
+  AutoStrList (only when those dropdowns are blank), the fewest stringers and skids, and the fewest deck boards with gaps up
+  to DeckGapLoadMax, that keep the strength margin >= 1 at SafetyFactor with MemberFb. Simple beam checks: deck boards
+  between stringers, stringers between skids, and 4-way skids at the notches. A middle skid is only added when the clear
+  span is over SkidSpanMax or the load needs it. NearLimit warns. No weight = house style. If nothing passes, house style is
+  kept and flagged "engineer it".
+- Deck snap (SnapTol, 0.25 in): deck boards are cut up to SnapTol shorter when that buys less stock; the inside size and
+  OD do not change.
+- Limitations: the beam model is simplified (uniform load, simple spans, no fork cantilever, no fastener check); the
+  defaults need confirming; 16 ft prices are ballpark.
+- Build: python tests/build/revad_build.py (from a temp copy of Rev AC). Tests: python tests/test_revad_checks.py and
+  python tests/run_crate_tests.py.

@@ -169,6 +169,13 @@ Public Type CrateGeom
     runY(1 To 3) As Double
     cutQ As Double
     cutMin As Double
+    lsOn As Boolean        ' Rev AD: load sizing chose the base members
+    lsNSkid As Long
+    lsNStr As Long
+    lsNDeck As Long
+    lsMargin As Double     ' strength margin of the chosen base (0 = not evaluated)
+    lsGov As String
+    snapCut As Double      ' Rev AD: deck boards shortened by this (in)
 End Type
 
 ' Members (one row per physical piece before splicing) and sheathing panel pieces of the current crate.
@@ -230,11 +237,11 @@ Private gDeckU() As Double, gDeckV() As Double, gDeckNU As Long, gDeckNV As Long
 
 ' ---------------------------------------------------------------- small helpers
 
-Private Function CeilT(ByVal x As Double) As Long
+Public Function CeilT(ByVal x As Double) As Long
     CeilT = -Int(-(x - EPS))
 End Function
 
-Private Function FloorT(ByVal x As Double) As Long
+Public Function FloorT(ByVal x As Double) As Long
     FloorT = Int(x + EPS)
 End Function
 
@@ -377,6 +384,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     If g.cutQ > 0 Then RoundClearToCuts g
     g.ODL = g.l + 2# * g.bo
     g.ODW = g.w + 2# * g.bo
+    If LayoutRevAtLeastAD() Then LoadSizeChoose g
     g.zDeck = g.hSkid + g.tStr + g.tDeck
     g.zClearTop = g.zDeck + g.h
     g.joistD = 0
@@ -419,6 +427,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     g.nStr = CeilT((g.w - g.stF) / g.sStr) + 1
     If g.nStr < 3 Then g.nStr = 3
     If g.deckPly Then g.nDeck = 0 Else g.nDeck = FloorT((g.l + g.gMin) / (g.dF + g.gMin))
+    If g.lsOn Then LoadSizeApplyCounts g
     If Not g.palletOnly Then
         g.nVS = NEven(g.ODL, g.sVert, g.mF): g.nRS = NEven(g.Hside, g.hRail, g.mF)
         g.nVE = NEven(g.w, g.sVert, g.mF): g.nRE = NEven(g.Hend, g.hRail, g.mF)
@@ -454,6 +463,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     Else
         g.deckY0 = g.bo + g.deckFit / 2#: g.deckLen = g.w - g.deckFit
     End If
+    If LayoutRevAtLeastAD() And Not g.deckPly Then SnapDeckLength g
     If g.deckPly Then PlanDeckPly g Else PlanDeckFiller g
     If g.fourWay Then
         g.openC(1) = g.ODW / 4#: g.openC(2) = 3# * g.ODW / 4#
@@ -1091,6 +1101,7 @@ Private Sub BuildPanels(ByRef g As CrateGeom)
     If g.hasWalls Then
         seamOn = IIf(g.seamDouble, "doubled " & g.frameProf, g.seamProf) & " frame members"
         nt = PieceNote(g.sideOver, gSideNU, gSideNV, seamOn)
+        If LayoutRevAtLeastAD() And Len(gWallOrientSide) > 0 And Not g.sideOver Then nt = nt & IIf(Len(nt) > 0, "; ", "") & "sheet long side along " & IIf(gWallOrientSide = "H", "H", "W")
         If gSideNU * gSideNV > 1 Then d = "Side wall piece" Else d = "Side wall"
         For s = 1 To 2
             If s = 1 Then yc = g.tFrame + g.ts / 2# Else yc = g.ODW - g.tFrame - g.ts / 2#
@@ -1102,6 +1113,7 @@ Private Sub BuildPanels(ByRef g As CrateGeom)
             Next a
         Next s
         nt = PieceNote(g.endOver, gEndNU, gEndNV, seamOn)
+        If LayoutRevAtLeastAD() And Len(gWallOrientEnd) > 0 And Not g.endOver Then nt = nt & IIf(Len(nt) > 0, "; ", "") & "sheet long side along " & IIf(gWallOrientEnd = "H", "W", "H")
         If gEndNU * gEndNV > 1 Then d = "End wall piece" Else d = "End wall"
         For s = 1 To 2
             If s = 1 Then xc = g.tFrame + g.ts / 2# Else xc = g.ODL - g.tFrame - g.ts / 2#

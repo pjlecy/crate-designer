@@ -105,7 +105,7 @@ End Function
 ' The "what it changes" note shown under each option row.
 Public Function OptionNote(ByVal nm As String) As String
     Select Case LCase$(nm)
-        Case "opt_skid": OptionNote = "Skid size / build: skid height h_skid, skid face, fork height, OD height"
+        Case "opt_skid": OptionNote = "Skid: 2x6 stacked flat x2 = house default (3 in fork opening); 4x4 = solid (3.5 in); 4-way notches follow the choice"
         Case "opt_strprof": OptionNote = "Stringer lumber: stringer face, count and spacing"
         Case "opt_strorient": OptionNote = "flat = 1.5 in high; on edge = the lumber width high (raises deck and OD)"
         Case "opt_deck": OptionNote = "Boards: count and gap; Plywood solid: sheets, seams on stringers / blocking"
@@ -202,10 +202,9 @@ NextItem:
     AddWarn g, OptionLabel(nm) & " """ & raw & """ (" & where & ") is not a listed option or a stocked sheet: using the default " & items(0)
 End Function
 
-' Every construction option into the geometry: member profiles, faces, thicknesses and build-ups.
-Public Sub LoadOptions(ByRef g As CrateGeom)
+Public Sub ApplySkidBuild(ByRef g As CrateGeom, ByVal build As String)
     Dim t As Double, w As Double
-    g.skidBuild = OptionValue(g, "opt_Skid")
+    g.skidBuild = build
     g.skidProf = Split(g.skidBuild, " ")(0)
     LumberSize g.skidProf, t, w
     If InStr(g.skidBuild, "stacked") > 0 Then
@@ -216,11 +215,21 @@ Public Sub LoadOptions(ByRef g As CrateGeom)
         g.nPly = 1: g.plyT = t: g.sF = w: g.skidSolid = True
     End If
     g.hSkid = g.nPly * g.plyT
+End Sub
 
-    g.strProf = OptionValue(g, "opt_StrProf")
-    g.strOnEdge = (OptionValue(g, "opt_StrOrient") = "on edge")
+Public Sub ApplyStrChoice(ByRef g As CrateGeom, ByVal prof As String, ByVal onEdge As Boolean)
+    Dim t As Double, w As Double
+    g.strProf = prof
+    g.strOnEdge = onEdge
     LumberSize g.strProf, t, w
     If g.strOnEdge Then g.stF = t: g.tStr = w Else g.stF = w: g.tStr = t
+End Sub
+
+' Every construction option into the geometry: member profiles, faces, thicknesses and build-ups.
+Public Sub LoadOptions(ByRef g As CrateGeom)
+    Dim t As Double, w As Double
+    ApplySkidBuild g, OptionValue(g, "opt_Skid")
+    ApplyStrChoice g, OptionValue(g, "opt_StrProf"), (OptionValue(g, "opt_StrOrient") = "on edge")
 
     g.deckOpt = OptionValue(g, "opt_Deck")
     g.deckPly = (Left$(LCase$(g.deckOpt), 8) = "plywood " Or Left$(LCase$(g.deckOpt), 4) = "ply ")
@@ -390,7 +399,15 @@ Public Function AppRevOrdinalFromText(ByVal rev As String) As Long
 End Function
 
 Public Function AppRevOrdinal() As Long
-    AppRevOrdinal = AppRevOrdinalFromText(Trim$(CStr(Evaluate("AppRev") & "")))
+    ' Rev AD: evaluate AppRev in this workbook (Application.Evaluate uses the ACTIVE workbook, where the name
+    ' may not exist and returns #NAME?, a Type mismatch when another workbook is active).
+    Dim v As Variant
+    On Error Resume Next
+    v = ThisWorkbook.Worksheets("Designer Calculator").Evaluate("AppRev")
+    If Err.Number <> 0 Then Err.Clear: v = Application.Evaluate("AppRev")
+    On Error GoTo 0
+    If IsError(v) Then Exit Function
+    AppRevOrdinal = AppRevOrdinalFromText(Trim$(CStr(v & "")))
 End Function
 
 ' True when AppRev letter is X or later (text-fit layout).
@@ -420,6 +437,11 @@ End Function
 
 Public Function LayoutRevAtLeastAC() As Boolean
     LayoutRevAtLeastAC = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev AC"))
+End Function
+
+' Rev AD: efficiency (cut-from-stock nest, sheet nest, load sizing, efficiency summary).
+Public Function LayoutRevAtLeastAD() As Boolean
+    LayoutRevAtLeastAD = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev AD"))
 End Function
 
 ' Layout rev W+: cream input / result / retired styles, status line, buttons, labels and shop wording.

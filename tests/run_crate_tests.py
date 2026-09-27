@@ -41,6 +41,11 @@ def run_macro(xl, name, *args, **kw):
     if name == "SetTestInputOverrides" and LEGACY_ROUND_OFF:
         spec = str(args[0] if args else "")
         args = (";".join(p for p in ("CutRound=", spec) if p),) + tuple(args[1:])
+    if name == "SetTestInputOverrides" and REV_ORDER.get(REV, 0) >= REV_ORDER["AD"]:
+        # Rev AD: the generic house-style cases run with deck snapping, load sizing and the cost-optimal lumber nest off
+        # (NestStockLens=off = Rev AC next-fit) and without the Rev AD 16 ft stock rows; the rev AD cases turn them on.
+        spec = str(args[0] if args else "")
+        args = (";".join(p for p in ("SnapTol=;LoadSizing=;NestStockLens=off", spec) if p),) + tuple(args[1:])
     return _run_macro_raw(xl, name, *args, **kw)
 
 sys.path.insert(0, str(HERE / "build"))
@@ -48,9 +53,9 @@ import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
 OLD_REVS = ROOT / "_archive" / "old_revs"
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevAC.xlsm"
-REV = "AC"
-REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27, "AB": 28, "AC": 29}
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevAD.xlsm"
+REV = "AD"
+REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27, "AB": 28, "AC": 29, "AD": 30}
 
 
 def rev_workbook(filename: str) -> Path:
@@ -1054,6 +1059,8 @@ def revw_fixes_case(xl, wb) -> Case:
         title, rebuild = "RevW workbook fixes on this copy", "tests\\build\\revw_build.py"
     elif REV == "Y":
         title, rebuild = "RevW+RevX workbook fixes on this copy", "tests\\build\\revy_build.py"
+    elif rev_at_least("AD"):
+        title, rebuild = "RevW+RevX+RevZ+RevAA+RevAB+RevAC+RevAD workbook fixes on this copy", "tests\\build\\revad_build.py"
     elif rev_at_least("AC"):
         title, rebuild = "RevW+RevX+RevZ+RevAA+RevAB+RevAC workbook fixes on this copy", "tests\\build\\revac_build.py"
     elif rev_at_least("AB"):
@@ -1077,6 +1084,11 @@ def revw_fixes_case(xl, wb) -> Case:
             run_macro(xl, "ApplyRevACSetup")
             errs = str(run_macro(xl, "RevACLastErrors") or "")
             c.check("ApplyRevACSetup ran without step errors", not errs, errs[:160])
+        if rev_at_least("AD"):
+            run_macro(xl, "ApplyRevADSetup")
+            errs = str(run_macro(xl, "RevADLastErrors") or "")
+            c.check("ApplyRevADSetup ran without step errors", not errs, errs[:160])
+            _ad_stock16(wb, False)
     except Exception as e:
         c.check("ApplyRevWWorkbookFixes is in the workbook", False,
                 f"{type(e).__name__}: {e}"[:160] + f" — rebuild with {rebuild} or sync_vba.py push")
@@ -2477,6 +2489,264 @@ def revac_colors_case(xl, wb, tmpdir: Path) -> Case:
     return c
 
 
+
+# ---------------------------------------------------------------- Rev AD cases (efficiency)
+
+AD_NEST = ";NestStockLens=96,120,144,192"
+
+
+def _ad_stock16(wb, on: bool) -> int:
+    """Rev AD ships two ballpark 16 ft rows (Stock Lumber note 'Rev AD ballpark'). The generic cases were hand-calculated
+    for the Rev AC stock list, so they run with those rows inactive; the Rev AD cases switch them on."""
+    sl = wb.Worksheets("Stock Lumber")
+    try:
+        sl.Unprotect("")
+    except Exception:
+        pass
+    n = 0
+    for r in range(5, 104):
+        if "rev ad ballpark" in str(sl.Cells(r, 5).Value or "").lower():
+            sl.Cells(r, 3).Value = "Yes" if on else "No"
+            n += 1
+    return n
+
+AD_NAMES = ("NestStockLens", "LoadSizing", "SafetyFactor", "MemberFb", "NearLimit", "DeckGapLoadMax", "SkidSpanMax",
+            "SnapTol", "AutoSkidList", "AutoStrList", "LoadSizeMaxRise")
+
+
+def _ad_stock(wb) -> dict:
+    """{profile: [(length, price or None)]} of the ACTIVE Stock Lumber rows."""
+    sl = wb.Worksheets("Stock Lumber")
+    out: dict = {}
+    for r in sl.Range("A5:F103").Value:
+        prof, ln, act, price = str(r[0] or "").strip(), num(r[1]), str(r[2] or "").strip().upper(), num(r[5])
+        if prof and ln and ln > 0 and act == "YES":
+            out.setdefault(prof, []).append((ln, price if price and price > 0 else None))
+    return out
+
+
+def _ad_revac_plan(cuts: list, lens: list, kerf: float) -> list:
+    """Rev AC formula method: next-fit decreasing per length, or mixed next-fit (smallest stock >= cut)."""
+    s = sorted([c for c in cuts if c <= max(lens) + 1e-9], reverse=True)
+    if not s:
+        return []
+
+    def single(L):
+        n, rem = 0, 0.0
+        for c in s:
+            if n > 0 and c + kerf <= rem + 1e-9:
+                rem -= c + kerf
+            else:
+                n, rem = n + 1, L - c
+        return n
+    best = None
+    for L in sorted(lens):
+        if L + 1e-9 >= s[0]:
+            n = single(L)
+            key = (n, n * L, L)
+            if best is None or key < best[0]:
+                best = (key, L)
+    boards, rem, open_ = [], 0.0, False
+    for c in s:
+        if open_ and c + kerf <= rem + 1e-9:
+            rem -= c + kerf
+        else:
+            fit = [L for L in lens if L + 1e-9 >= c]
+            if not fit:
+                continue
+            L = min(fit)
+            boards.append(L)
+            rem, open_ = L - c, True
+    if best is not None:
+        sN, sA = best[0][0], best[0][1]
+        mN, mA = len(boards), sum(boards)
+        if not (mN > 0 and (mN < sN or (mN == sN and mA < sA - 1e-9))):
+            return [best[1]] * sN
+    return boards
+
+
+def _ad_lumber_costs(wb, ws) -> tuple:
+    """(Rev AD priced cost, Rev AD TBD boards, Rev AC-method priced cost, Rev AC-method TBD boards) for the Designer BOM."""
+    stock = _ad_stock(wb)
+    kerf = num(ws.Range("D3").Value) or 0.0
+    by: dict = {}
+    for r in ws.Range("B13:E42").Value:
+        prof, cut, qty = str(r[1] or "").strip(), num(r[2]), num(r[3])
+        if prof and cut and qty and cut > 0 and qty > 0:
+            by.setdefault(prof, []).extend([cut] * int(qty))
+    ac_cost = ac_tbd = 0.0
+    for prof, cuts in by.items():
+        rows = stock.get(prof, [])
+        if not rows:
+            continue
+        price = {ln: p for ln, p in rows}
+        for L in _ad_revac_plan(cuts, [ln for ln, _p in rows], kerf):
+            if price.get(L):
+                ac_cost += price[L]
+            else:
+                ac_tbd += 1
+    ad_cost = ad_tbd = 0.0
+    ps = wb.Worksheets("Purchase Summary")
+    for a, b, _c, d, _e, f, *_ in ps.Range("A40:I139").Value:
+        q = num(d)
+        if a and q and q > 0:
+            if num(f) and num(f) > 0:
+                ad_cost += q * num(f)
+            else:
+                ad_tbd += q
+    return round(ad_cost, 2), int(ad_tbd), round(ac_cost, 2), int(ac_tbd)
+
+
+def _ad_summary(ws) -> dict:
+    keys = ("pieces", "boards", "bf", "waste", "sheets", "sheet_waste", "cost", "margin")
+    return {k: (ws.Range("AF%d" % (129 + i)).Value, ws.Range("AG%d" % (129 + i)).Value) for i, k in enumerate(keys)}
+
+
+def revad_settings_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revad_efficiency_settings_labelled_editable")
+    ws = wb.Worksheets(DES)
+    for nm in AD_NAMES:
+        try:
+            cell = wb.Names(nm).RefersToRange
+        except Exception:
+            c.check(f"{nm} named input exists", False, "missing")
+            continue
+        lbl = str(ws.Range("AD%d" % cell.Row).MergeArea.Cells(1, 1).Value or "")
+        basis = str(ws.Range("AI%d" % cell.Row).Value or "")
+        c.check(f"{nm} ({cell.Address}) labelled and unlocked", bool(lbl) and not cell.Locked and
+                ("confirm" in basis.lower() or "rev ad" in basis.lower()), f"{lbl[:60]} | {basis[:40]} | value {cell.Value}")
+    for nm in ("SafetyFactor", "NearLimit", "DeckGapLoadMax", "SkidSpanMax", "SnapTol", "MemberFb"):
+        basis = str(ws.Range("AI%d" % wb.Names(nm).RefersToRange.Row).Value or "")
+        c.check(f"{nm} marked shop default - confirm", "shop default - confirm" in basis, basis)
+    try:
+        sp = wb.Worksheets("Stock Plan")
+        c.check("Stock Plan sheet exists and is hidden", sp.Visible == 0, str(sp.Visible))
+    except Exception as e:
+        c.check("Stock Plan sheet exists", False, str(e)[:80])
+    st = _ad_stock(wb)
+    c.check("16 ft 2x4 / 2x6 stock rows active and priced", any(l == 192 and p for l, p in st.get("2x4", [])) and
+            any(l == 192 and p for l, p in st.get("2x6", [])), str(st.get("2x4")) + " " + str(st.get("2x6")))
+    c.check("Skid option note names both skid builds and fork openings",
+            "3 in" in str(ws.Range("AD65").Value) and "3.5" in str(ws.Range("AD65").Value), str(ws.Range("AD65").Value))
+    return c
+
+
+def _ad_common(c: Case, xl, wb, ws, tag: str) -> dict:
+    sp = wb.Worksheets("Stock Plan")
+    t10 = str(ws.Range("T10").Value or "")
+    c.check(f"{tag}: generated (no INPUT ERROR / DESIGN FAIL)", not t10.startswith(("INPUT ERROR", "DESIGN FAIL", "GENERATE FAILED")) and bool(t10), t10[:160])
+    c.check(f"{tag}: Stock Plan valid (BOM / Cut List / Purchase read it)", sp.Range("B5").Value is True, str(sp.Range("B5").Value))
+    cb, pb = cut_list_boards(wb), purchase_boards(wb)
+    e6 = num(ws.Range("E6").Value) or 0
+    c.check(f"{tag}: Cut List boards = E6 = Purchase", total(cb) == e6 == total(pb) and cb == pb,
+            f"Cut List {fmt_boards(cb)} | E6 {g(e6)} | Purchase {fmt_boards(pb)}")
+    adc, adt, acc, act = _ad_lumber_costs(wb, ws)
+    c.check(f"{tag}: lumber cost not above the Rev AC method (same BOM, same prices)", adc <= acc + 0.01 and adt <= act,
+            f"Rev AD ${adc} ({adt} TBD) vs Rev AC method ${acc} ({act} TBD)")
+    s = _ad_summary(ws)
+    c.check(f"{tag}: efficiency summary written", all(v[1] not in (None, "") for k, v in s.items() if k != "margin"), str(s)[:200])
+    pn = panel_nest(wb)
+    c.check(f"{tag}: sheet nest inside the sheets, kerf kept", pn["overhang"] <= 1e-6 and pn["kerf_violations"] == 0,
+            f"{pn['sheets']} sheet(s), {pn['pieces']} piece(s)")
+    return s
+
+
+def revad_nest_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revad_stock_nest_ref_peter_96")
+    ws = wb.Worksheets(DES)
+    for tag, vals in (("reference 56.125x31.125x33", {"K2": 56.125, "M2": 31.125, "K3": 33}),
+                      ("Peter 66x51x28", {"K2": 66, "M2": 51, "K3": 28}),
+                      ("96x48x48", {"K2": 96, "M2": 48, "K3": 48})):
+        r = _ab_generate(xl, wb, vals, AB_ROUND + AD_NEST + ";SnapTol=0.25;LoadSizing=Yes")
+        s = _ad_common(c, xl, wb, ws, tag)
+        c.check(f"{tag}: no weight = house style base (no load sizing note, margin n/a)",
+                "Load sizing (" not in r["j9"] + str(ws.Range("T10").Value) and "n/a" in str(s["margin"][1]), str(s["margin"]))
+    return c
+
+
+def revad_load_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revad_load_sizing_margin_kept")
+    ws = wb.Worksheets(DES)
+    vals = {"K2": 96, "M2": 48, "K3": 48}
+    house = _ab_generate(xl, wb, vals, AB_ROUND + AD_NEST + ";SnapTol=;JobWeight=1000;LoadSizing=No")
+    hs = _ad_summary(ws)
+    r = _ab_generate(xl, wb, vals, AB_ROUND + AD_NEST + ";SnapTol=;JobWeight=1000;LoadSizing=Yes")
+    s = _ad_common(c, xl, wb, ws, "96x48x48 1000 lb")
+    m = num(s["margin"][1])
+    c.check("1000 lb: strength margin of the chosen base >= 1.00 (safety factor kept)", m is not None and m >= 1.0 - 1e-9, str(s["margin"]))
+    c.check("1000 lb: lighter or equal to the house style (board feet)", (num(s["bf"][1]) or 0) <= (num(hs["bf"][1]) or 0) + 1e-6,
+            f"load sizing {s['bf'][1]} bf vs house {hs['bf'][1]} bf")
+    txt = str(ws.Range("T10").Value or "") + " " + r["j9"]
+    c.check("1000 lb: load sizing reported in the notes", "Load sizing" in txt, txt[:200])
+    r2 = _ab_generate(xl, wb, vals, AB_ROUND + AD_NEST + ";SnapTol=;JobWeight=40000;LoadSizing=Yes")
+    s2 = _ad_summary(ws)
+    m2 = num(s2["margin"][1])
+    txt2 = str(ws.Range("T10").Value or "") + " " + r2["j9"]
+    c.check("40000 lb: below-limit design is flagged (engineer it) instead of passed",
+            (m2 is not None and m2 >= 1.0) or "engineer it" in txt2, f"margin {s2['margin'][1]} | {txt2[:200]}")
+    return c
+
+
+def revad_skid4x4_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revad_skid_choice_2x6_stacked_or_4x4")
+    ws = wb.Worksheets(DES)
+    for skid, want_h in (("", "3 H"), ("4x4", "3.5 H")):
+        for entry in ("2-way", "4-way"):
+            cells = {"AF64": skid, "AF80": entry} if skid else {"AF80": entry}
+            r = _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28}, AB_ROUND + AD_NEST + ";SnapTol=0.25;LoadSizing=Yes", cells)
+            fork = str(ws.Range("AD63").Value or "")
+            c.check(f"skid {skid or 'default 2x6 stacked'} {entry}: generated, fork opening {want_h}",
+                    not r["t10"].startswith(("INPUT ERROR", "DESIGN FAIL", "GENERATE FAILED")) and (want_h in fork or want_h.replace(" H", ".0 H") in fork), f"{fork} | {r['t10'][:100]}")
+            skids = [l for l in r["lum"] if "skid" in str(l[0]).lower()]
+            prof = "4x4" if skid == "4x4" else "2x6"
+            c.check(f"skid {skid or 'default'} {entry}: skid lines use {prof}", skids and all(str(l[1]) == prof for l in skids), str(skids)[:160])
+            if entry == "4-way":
+                notes = r["t10"] + " " + r["j9"]
+                c.check(f"skid {skid or 'default'} 4-way: notch / cut-ply note present", "4-way" in notes or "notch" in notes.lower(), notes[:160])
+    return c
+
+
+def revad_orientation_snap_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revad_sheet_strong_axis_and_deck_snap")
+    ws = wb.Worksheets(DES)
+    _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28}, AB_ROUND + AD_NEST + ";PanelSpanMax=24;SnapTol=0.25;LoadSizing=Yes")
+    locks = {}
+    for r in range(13, 43):
+        note = str(ws.Cells(r, 20).Value or "")
+        if "sheet long side along" in note:
+            locks[r - 12] = ("W" if note.rstrip().endswith("along W") or "along W;" in note else "H",
+                             num(ws.Cells(r, 17).Value), num(ws.Cells(r, 18).Value))
+    c.check("Rule 1 on: wall pieces carry the sheet strong-axis note", bool(locks), str(locks)[:120])
+    cl = wb.Worksheets("Cut List")
+    bad, seen, sw, sh = [], 0, None, None
+    for row in cl.Range("J5:S400").Value:
+        t = row[0]
+        if t == "SHEET":
+            sw, sh = num(row[4]), num(row[5])
+        elif t == "CUT":
+            line = int(num(row[6]) or 0)
+            if line in locks and sw and sh and abs(sw - sh) > 1e-6:
+                side, wv, hv = locks[line]
+                along_long = num(row[5]) if sh > sw else num(row[4])
+                want = wv if side == "W" else hv
+                seen += 1
+                if abs(along_long - want) > 1e-6:
+                    bad.append((line, row[4], row[5]))
+        elif t in (None, ""):
+            break
+    c.check("Locked wall pieces nested with the strong axis as noted", seen > 0 and not bad, f"{seen} checked, wrong {bad[:4]}")
+    base = _ab_generate(xl, wb, {"K2": 60, "M2": 48, "K3": 30}, AB_ROUND + AD_NEST + ";SnapTol=;LoadSizing=")
+    snap = _ab_generate(xl, wb, {"K2": 60, "M2": 48, "K3": 30}, AB_ROUND + AD_NEST + ";SnapTol=0.25;LoadSizing=")
+    deck0 = [l for l in base["lum"] if str(l[0]).startswith("Deck board")]
+    deck1 = [l for l in snap["lum"] if str(l[0]).startswith("Deck board")]
+    c.check("Deck snap: outside size unchanged", base["od"] == snap["od"], f"{base['od']} vs {snap['od']}")
+    d0 = num(deck0[0][2]) if deck0 else None
+    d1 = num(deck1[0][2]) if deck1 else None
+    c.check("Deck snap: deck boards shortened by at most SnapTol, only when it saves stock",
+            d0 is not None and d1 is not None and 0 <= d0 - d1 <= 0.25 + 1e-9, f"deck cut {d0} -> {d1}")
+    return c
+
+
 def main() -> int:
     args = sys.argv[1:]
     only = None
@@ -2611,6 +2881,23 @@ def main() -> int:
                                 cases.append(c)
                             finally:
                                 try:
+                                    run_macro(xl, "SetTestInputOverrides", "")
+                                except Exception:
+                                    pass
+                    if rev_at_least("AD"):
+                        for fn in (revad_settings_case, revad_nest_case, revad_load_case, revad_skid4x4_case,
+                                   revad_orientation_snap_case):
+                            print(f"running {fn.__name__}", flush=True)
+                            try:
+                                _ad_stock16(wb, True)
+                                cases.append(fn(xl, wb, tmpdir))
+                            except Exception as e:
+                                c = Case(fn.__name__)
+                                c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
+                                cases.append(c)
+                            finally:
+                                try:
+                                    _ad_stock16(wb, False)
                                     run_macro(xl, "SetTestInputOverrides", "")
                                 except Exception:
                                     pass

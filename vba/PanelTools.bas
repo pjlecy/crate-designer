@@ -21,6 +21,9 @@ Private Const MaxPieceQty As Long = 2000
 Private Const CutListStartRow As Long = 5
 Private Const CutListCol As Long = 10
 
+Private mLock() As Long
+Private mLockOn As Boolean
+
 Private Function NormMat(ByVal s As String) As String
     NormMat = UCase$(CanonicalSheet(s))
 End Function
@@ -100,6 +103,41 @@ Private Sub SheetRow(ByVal cutWs As Worksheet, ByRef outRow As Long, ByVal mat A
     outRow = outRow + 1
 End Sub
 
+Private Function PieceLock(ByVal note As String) As Long
+    PieceLock = 0
+    If Not LayoutRevAtLeastAD() Then Exit Function
+    If InStr(1, note, "sheet long side along W", vbTextCompare) > 0 Then PieceLock = 1
+    If InStr(1, note, "sheet long side along H", vbTextCompare) > 0 Then PieceLock = 2
+End Function
+
+Private Function LockAllows(ByVal lk As Long, ByVal rotated As Boolean, ByVal sw As Double, ByVal sh As Double) As Boolean
+    If lk = 0 Or Abs(sw - sh) < 0.001 Then
+        LockAllows = True
+        Exit Function
+    End If
+    If lk = 1 Then
+        If sh > sw Then
+            LockAllows = rotated
+        Else
+            LockAllows = Not rotated
+        End If
+    ElseIf lk = 2 Then
+        If sh > sw Then
+            LockAllows = Not rotated
+        Else
+            LockAllows = rotated
+        End If
+    Else
+        LockAllows = True
+    End If
+End Function
+
+Private Function OrientOK(ByVal i As Long, ByVal rotated As Boolean, ByVal sw As Double, ByVal sh As Double) As Boolean
+    If Not mLockOn Then OrientOK = True: Exit Function
+    If i < LBound(mLock) Or i > UBound(mLock) Then OrientOK = True: Exit Function
+    OrientOK = LockAllows(mLock(i), rotated, sw, sh)
+End Function
+
 ' One nesting routine for both the Designer sheet count (emit=False) and the Cut List (emit=True),
 ' so the two can never disagree. Kerf is left between every pair of neighbouring pieces and shelves.
 Private Function NestSheets(ByRef pw() As Double, ByRef ph() As Double, ByRef pDesc() As String, ByRef pLine() As Long, _
@@ -162,12 +200,12 @@ Private Function NestSheets(ByRef pw() As Double, ByRef ph() As Double, ByRef pD
             best = 0: bestH = -1: bestW = 0: orientW = 0: orientH = 0
             For i = 1 To n
                 If Not left(i) Then GoTo NextPick
-                If pw(i) <= sw + 0.0001 And ph(i) <= freeH + 0.0001 Then
+                If pw(i) <= sw + 0.0001 And ph(i) <= freeH + 0.0001 And OrientOK(i, False, sw, sh) Then
                     If ph(i) > bestH + 0.0000001 Or (Abs(ph(i) - bestH) < 0.0000001 And pw(i) > bestW) Then
                         best = i: bestH = ph(i): bestW = pw(i): orientW = pw(i): orientH = ph(i)
                     End If
                 End If
-                If ph(i) <= sw + 0.0001 And pw(i) <= freeH + 0.0001 Then
+                If ph(i) <= sw + 0.0001 And pw(i) <= freeH + 0.0001 And OrientOK(i, True, sw, sh) Then
                     If pw(i) > bestH + 0.0000001 Or (Abs(pw(i) - bestH) < 0.0000001 And ph(i) > bestW) Then
                         best = i: bestH = pw(i): bestW = ph(i): orientW = ph(i): orientH = pw(i)
                     End If
@@ -186,10 +224,10 @@ NextPick:
                 best = 0: bestW = 0: orientW = 0: orientH = 0
                 For i = 1 To n
                     If Not left(i) Then GoTo NextFill
-                    If pw(i) <= freeW + 0.0001 And ph(i) <= shelfH + 0.0001 Then
+                    If pw(i) <= freeW + 0.0001 And ph(i) <= shelfH + 0.0001 And OrientOK(i, False, sw, sh) Then
                         If pw(i) > bestW Then best = i: bestW = pw(i): orientW = pw(i): orientH = ph(i)
                     End If
-                    If ph(i) <= freeW + 0.0001 And pw(i) <= shelfH + 0.0001 Then
+                    If ph(i) <= freeW + 0.0001 And pw(i) <= shelfH + 0.0001 And OrientOK(i, True, sw, sh) Then
                         If ph(i) > bestW Then best = i: bestW = ph(i): orientW = ph(i): orientH = pw(i)
                     End If
 NextFill:
@@ -212,6 +250,147 @@ NextFill:
         If Not progress Then Exit Do
     Loop
     NestSheets = sheets
+End Function
+
+Private Function NestMaxRects(ByRef pw() As Double, ByRef ph() As Double, ByRef pDesc() As String, ByRef pLine() As Long, _
+    ByVal n As Long, ByVal sw As Double, ByVal sh As Double, ByVal kerf As Double, ByVal emit As Boolean, ByVal cutWs As Worksheet, _
+    ByVal mat As String, ByRef outRow As Long, ByVal sheetBase As Long) As Long
+    Dim placed() As Boolean, i As Long, j As Long, k As Long, rot As Long
+    Dim sheets As Long, placedCount As Long, atSheetStart As Long
+    Dim nFree As Long, nNew As Long
+    Dim fx(1 To 400) As Double, fy(1 To 400) As Double, fw(1 To 400) As Double, fh(1 To 400) As Double
+    Dim nx(1 To 400) As Double, ny(1 To 400) As Double, nw(1 To 400) As Double, nh(1 To 400) As Double
+    Dim bestI As Long, bestJ As Long, bestRot As Boolean
+    Dim bestShort As Double, bestLong As Double, bestArea As Double
+    Dim pw2 As Double, ph2 As Double, sLeft As Double, lLeft As Double, area As Double
+    Dim ox As Double, oy As Double, ow As Double, oh As Double
+    Dim rx As Double, ry As Double, rw As Double, rh As Double
+    Dim placedW As Double, placedH As Double, placeX As Double, placeY As Double
+    Dim used As Double, remAmt As Double, sheetRowIdx As Long
+    Dim keep As Boolean
+
+    NestMaxRects = 0
+    If n <= 0 Then Exit Function
+
+    For i = 1 To n
+        If Not ((pw(i) <= sw + 0.0001 And ph(i) <= sh + 0.0001 And OrientOK(i, False, sw, sh)) Or _
+                (ph(i) <= sw + 0.0001 And pw(i) <= sh + 0.0001 And OrientOK(i, True, sw, sh))) Then Exit Function
+    Next i
+
+    ReDim placed(1 To n)
+    placedCount = 0: sheets = 0
+
+    Do While placedCount < n
+        sheets = sheets + 1
+        atSheetStart = placedCount
+        nFree = 1: fx(1) = 0: fy(1) = 0: fw(1) = sw: fh(1) = sh
+        used = 0
+        If emit Then sheetRowIdx = outRow: SheetRow cutWs, outRow, mat, sw, sh, sheetBase + sheets
+
+        Do
+            bestI = 0: bestJ = 0: bestShort = 1E+30: bestLong = 1E+30: bestArea = -1
+            For i = 1 To n
+                If placed(i) Then GoTo NextPickMR
+                For rot = 0 To 1
+                    If rot = 0 Then
+                        pw2 = pw(i): ph2 = ph(i)
+                    Else
+                        pw2 = ph(i): ph2 = pw(i)
+                    End If
+                    If Not OrientOK(i, rot <> 0, sw, sh) Then GoTo NextRotMR
+                    For j = 1 To nFree
+                        If pw2 <= fw(j) + 0.0001 And ph2 <= fh(j) + 0.0001 Then
+                            sLeft = fw(j) - pw2
+                            If fh(j) - ph2 < sLeft Then sLeft = fh(j) - ph2
+                            lLeft = fw(j) - pw2
+                            If fh(j) - ph2 > lLeft Then lLeft = fh(j) - ph2
+                            area = pw(i) * ph(i)
+                            If bestI = 0 Or sLeft < bestShort - 0.0000001 Or _
+                                (Abs(sLeft - bestShort) < 0.0000001 And lLeft < bestLong - 0.0000001) Or _
+                                (Abs(sLeft - bestShort) < 0.0000001 And Abs(lLeft - bestLong) < 0.0000001 And area > bestArea + 0.0000001) Then
+                                bestI = i: bestJ = j: bestRot = (rot <> 0)
+                                bestShort = sLeft: bestLong = lLeft: bestArea = area
+                            End If
+                        End If
+                    Next j
+NextRotMR:
+                Next rot
+NextPickMR:
+            Next i
+
+            If bestI = 0 Then Exit Do
+
+            If bestRot Then
+                placedW = ph(bestI): placedH = pw(bestI)
+            Else
+                placedW = pw(bestI): placedH = ph(bestI)
+            End If
+            placeX = fx(bestJ): placeY = fy(bestJ)
+            placed(bestI) = True: placedCount = placedCount + 1
+            used = used + placedW * placedH
+            If emit Then CutRow cutWs, outRow, mat, pDesc(bestI), placedW, placedH, pLine(bestI), placeX, placeY
+
+            ox = placeX: oy = placeY
+            ow = placedW + kerf
+            If ow > sw - ox Then ow = sw - ox
+            oh = placedH + kerf
+            If oh > sh - oy Then oh = sh - oy
+
+            nNew = 0
+            For k = 1 To nFree
+                rx = fx(k): ry = fy(k): rw = fw(k): rh = fh(k)
+                If rx + rw <= ox + 0.0001 Or ox + ow <= rx + 0.0001 Or ry + rh <= oy + 0.0001 Or oy + oh <= ry + 0.0001 Then
+                    If nNew < 400 Then
+                        nNew = nNew + 1
+                        nx(nNew) = rx: ny(nNew) = ry: nw(nNew) = rw: nh(nNew) = rh
+                    End If
+                Else
+                    If ox > rx + 0.01 Then
+                        If nNew < 400 Then nNew = nNew + 1: nx(nNew) = rx: ny(nNew) = ry: nw(nNew) = ox - rx: nh(nNew) = rh
+                    End If
+                    If rx + rw > ox + ow + 0.01 Then
+                        If nNew < 400 Then nNew = nNew + 1: nx(nNew) = ox + ow: ny(nNew) = ry: nw(nNew) = rx + rw - ox - ow: nh(nNew) = rh
+                    End If
+                    If oy > ry + 0.01 Then
+                        If nNew < 400 Then nNew = nNew + 1: nx(nNew) = rx: ny(nNew) = ry: nw(nNew) = rw: nh(nNew) = oy - ry
+                    End If
+                    If ry + rh > oy + oh + 0.01 Then
+                        If nNew < 400 Then nNew = nNew + 1: nx(nNew) = rx: ny(nNew) = oy + oh: nw(nNew) = rw: nh(nNew) = ry + rh - oy - oh
+                    End If
+                End If
+            Next k
+
+            nFree = 0
+            For k = 1 To nNew
+                If nw(k) >= 0.01 And nh(k) >= 0.01 Then
+                    keep = True
+                    For j = 1 To nNew
+                        If j <> k Then
+                            If nx(k) >= nx(j) - 0.0001 And ny(k) >= ny(j) - 0.0001 And _
+                                nx(k) + nw(k) <= nx(j) + nw(j) + 0.0001 And ny(k) + nh(k) <= ny(j) + nh(j) + 0.0001 Then
+                                ' identical rects: keep the first one only
+                                If j < k Or Not (Abs(nx(k) - nx(j)) < 0.0001 And Abs(ny(k) - ny(j)) < 0.0001 And _
+                                    Abs(nw(k) - nw(j)) < 0.0001 And Abs(nh(k) - nh(j)) < 0.0001) Then keep = False: Exit For
+                            End If
+                        End If
+                    Next j
+                    If keep And nFree < 400 Then
+                        nFree = nFree + 1
+                        fx(nFree) = nx(k): fy(nFree) = ny(k): fw(nFree) = nw(k): fh(nFree) = nh(k)
+                    End If
+                End If
+            Next k
+        Loop
+
+        If emit Then
+            remAmt = sw * sh - used
+            If remAmt < 0 Then remAmt = 0
+            cutWs.Cells(sheetRowIdx, CutListCol + 7).Value = remAmt
+        End If
+        If placedCount = atSheetStart Then Exit Function
+    Loop
+
+    NestMaxRects = sheets
 End Function
 
 
@@ -371,10 +550,11 @@ Public Sub RefreshPanelNest()
     Dim fits As Boolean, first As Boolean
     Dim remAmt As Double, alloc As Double
     Dim r3 As Long, w3 As Double, h3 As Double
-    Dim pw() As Double, ph() As Double, pDesc() As String, pLine() As Long
+    Dim pw() As Double, ph() As Double, pDesc() As String, pLine() As Long, pLk() As Long
     Dim capped As Long, outRow As Long, sheetBase As Long, dryRow As Long
-    Dim useGrid As Boolean, bestGrid As Boolean
-    Dim statusCell As Range
+    Dim useGrid As Boolean, bestGrid As Boolean, bestMax As Boolean, useMax As Boolean
+    Dim hasLock As Boolean, lockRelaxNote As String, pass As Long, lock3 As Long, mr As Long
+    Dim statusCell As Range, errTxt As String, stg As String
 
     If gNestRefreshing Then Exit Sub
     gNestRefreshing = True
@@ -393,7 +573,7 @@ Public Sub RefreshPanelNest()
     Set statusCell = ws.Range("P7")
     kerf = Val(ws.Range("D3").Value & "")
     If kerf < 0 Then kerf = 0
-    seen = "|": capped = 0
+    seen = "|": capped = 0: lockRelaxNote = ""
 
     ClearPanelCutList cutWs
     WritePanelCutListHeader cutWs
@@ -424,8 +604,9 @@ Public Sub RefreshPanelNest()
         End If
         seen = seen & NormMat(mat) & "|"
 
-        n = 0: area = 0: uni = True: w0 = 0: h0 = 0
-        ReDim pw(1 To 1): ReDim ph(1 To 1): ReDim pDesc(1 To 1): ReDim pLine(1 To 1)
+        stg = "collect " & mat
+        n = 0: area = 0: uni = True: w0 = 0: h0 = 0: hasLock = False
+        ReDim pw(1 To 1): ReDim ph(1 To 1): ReDim pDesc(1 To 1): ReDim pLine(1 To 1): ReDim pLk(1 To 1)
         For rr = PFirst To PLast
             If NormMat(CStr(ws.Cells(rr, CMat).Value & "")) <> NormMat(mat) Then GoTo ContRR
             If Not (IsNumeric(ws.Cells(rr, cW).Value) And IsNumeric(ws.Cells(rr, CH).Value) And IsNumeric(ws.Cells(rr, CQty).Value)) Then GoTo ContRR
@@ -443,56 +624,90 @@ Public Sub RefreshPanelNest()
             For qi = 1 To q
                 n = n + 1
                 ReDim Preserve pw(1 To n): ReDim Preserve ph(1 To n)
-                ReDim Preserve pDesc(1 To n): ReDim Preserve pLine(1 To n)
+                ReDim Preserve pDesc(1 To n): ReDim Preserve pLine(1 To n): ReDim Preserve pLk(1 To n)
                 pw(n) = W: ph(n) = H
                 pDesc(n) = CStr(ws.Cells(rr, CDesc).Value & "")
                 pLine(n) = rr - PFirst + 1
+                If IsError(ws.Cells(rr, CNotes).Value) Then pLk(n) = 0 Else pLk(n) = PieceLock(CStr(ws.Cells(rr, CNotes).Value & ""))
+                If pLk(n) > 0 Then hasLock = True
             Next qi
             area = area + W * H * q
 ContRR:
         Next rr
 
-        first = True: bestSheets = 0: bestW = 0: bestH = 0: bestPcs = 0: bestAlloc = 0: bestGrid = False
-        For rr = 5 To 54
-            If NormMat(CStr(st.Cells(rr, 1).Value & "")) <> NormMat(mat) Then GoTo ContST
-            If Not IsYes(st.Cells(rr, 4).Value) Then GoTo ContST
-            If Not (IsNumeric(st.Cells(rr, 2).Value) And IsNumeric(st.Cells(rr, 3).Value)) Then GoTo ContST
-            sw = CDbl(st.Cells(rr, 2).Value): sh = CDbl(st.Cells(rr, 3).Value)
-            If sw <= 0 Or sh <= 0 Then GoTo ContST
-            fits = True
-            For r3 = PFirst To PLast
-                If NormMat(CStr(ws.Cells(r3, CMat).Value & "")) <> NormMat(mat) Then GoTo ContFit
-                If Not (IsNumeric(ws.Cells(r3, cW).Value) And IsNumeric(ws.Cells(r3, CH).Value)) Then GoTo ContFit
-                w3 = CDbl(ws.Cells(r3, cW).Value): h3 = CDbl(ws.Cells(r3, CH).Value)
-                If w3 <= 0 Or h3 <= 0 Then GoTo ContFit
-                If Not ((w3 <= sw + 0.0001 And h3 <= sh + 0.0001) Or (h3 <= sw + 0.0001 And w3 <= sh + 0.0001)) Then
-                    fits = False: Exit For
-                End If
+        If n > 0 Then
+            ReDim mLock(1 To n)
+            For qi = 1 To n: mLock(qi) = pLk(qi): Next qi
+        Else
+            ReDim mLock(1 To 1)
+        End If
+        mLockOn = hasLock
+
+        first = True: bestSheets = 0: bestW = 0: bestH = 0: bestPcs = 0: bestAlloc = 0: bestGrid = False: bestMax = False
+        For pass = 1 To 2
+            If pass = 2 Then
+                If Not (first And hasLock) Then Exit For
+                mLockOn = False
+                lockRelaxNote = lockRelaxNote & " - strong axis not enforced for " & mat
+                first = True: bestSheets = 0: bestW = 0: bestH = 0: bestPcs = 0: bestAlloc = 0: bestGrid = False: bestMax = False
+            End If
+            For rr = 5 To 54
+                If NormMat(CStr(st.Cells(rr, 1).Value & "")) <> NormMat(mat) Then GoTo ContST
+                If Not IsYes(st.Cells(rr, 4).Value) Then GoTo ContST
+                If Not (IsNumeric(st.Cells(rr, 2).Value) And IsNumeric(st.Cells(rr, 3).Value)) Then GoTo ContST
+                sw = CDbl(st.Cells(rr, 2).Value): sh = CDbl(st.Cells(rr, 3).Value)
+                If sw <= 0 Or sh <= 0 Then GoTo ContST
+                fits = True
+                For r3 = PFirst To PLast
+                    If NormMat(CStr(ws.Cells(r3, CMat).Value & "")) <> NormMat(mat) Then GoTo ContFit
+                    If Not (IsNumeric(ws.Cells(r3, cW).Value) And IsNumeric(ws.Cells(r3, CH).Value)) Then GoTo ContFit
+                    w3 = CDbl(ws.Cells(r3, cW).Value): h3 = CDbl(ws.Cells(r3, CH).Value)
+                    If w3 <= 0 Or h3 <= 0 Then GoTo ContFit
+                    If mLockOn Then
+                        If IsError(ws.Cells(r3, CNotes).Value) Then lock3 = 0 Else lock3 = PieceLock(CStr(ws.Cells(r3, CNotes).Value & ""))
+                        If Not ((w3 <= sw + 0.0001 And h3 <= sh + 0.0001 And LockAllows(lock3, False, sw, sh)) Or _
+                            (h3 <= sw + 0.0001 And w3 <= sh + 0.0001 And LockAllows(lock3, True, sw, sh))) Then
+                            fits = False: Exit For
+                        End If
+                    Else
+                        If Not ((w3 <= sw + 0.0001 And h3 <= sh + 0.0001) Or (h3 <= sw + 0.0001 And w3 <= sh + 0.0001)) Then
+                            fits = False: Exit For
+                        End If
+                    End If
 ContFit:
-            Next r3
-            If Not fits Then GoTo ContST
-            sheets = NestSheets(pw, ph, pDesc, pLine, n, sw, sh, kerf, False, False, Nothing, mat, dryRow, 0)
-            useGrid = False: pcs = 0
-            If uni And n > 0 Then
-                pcs = GridPcs(sw, sh, w0, h0, kerf)
-                If pcs > 0 Then
-                    If Int((n + pcs - 1) / pcs) < sheets Then sheets = Int((n + pcs - 1) / pcs): useGrid = True
+                Next r3
+                If Not fits Then GoTo ContST
+                stg = "shelf " & mat
+                sheets = NestSheets(pw, ph, pDesc, pLine, n, sw, sh, kerf, False, False, Nothing, mat, dryRow, 0)
+                useGrid = False: pcs = 0: useMax = False
+                If uni And n > 0 And Not hasLock Then
+                    pcs = GridPcs(sw, sh, w0, h0, kerf)
+                    If pcs > 0 Then
+                        If Int((n + pcs - 1) / pcs) < sheets Then sheets = Int((n + pcs - 1) / pcs): useGrid = True
+                    End If
                 End If
-            End If
-            If Not useGrid Then pcs = 0
-            If sheets <= 0 Then GoTo ContST
-            If first Or sheets < bestSheets Or (sheets = bestSheets And sheets * sw * sh < bestAlloc) Then
-                first = False
-                bestSheets = sheets: bestAlloc = sheets * sw * sh
-                bestW = sw: bestH = sh: bestPcs = pcs: bestGrid = useGrid
-            End If
+                If LayoutRevAtLeastAD() Then
+                    stg = "maxrects " & mat
+                    mr = NestMaxRects(pw, ph, pDesc, pLine, n, sw, sh, kerf, False, Nothing, mat, dryRow, 0)
+                    If mr > 0 And mr < sheets Then sheets = mr: useMax = True: useGrid = False: pcs = 0
+                End If
+                If Not useGrid Then pcs = 0
+                If sheets <= 0 Then GoTo ContST
+                If first Or sheets < bestSheets Or (sheets = bestSheets And sheets * sw * sh < bestAlloc) Then
+                    first = False
+                    bestSheets = sheets: bestAlloc = sheets * sw * sh
+                    bestW = sw: bestH = sh: bestPcs = pcs: bestGrid = useGrid: bestMax = useMax
+                End If
 ContST:
-        Next rr
+            Next rr
+            If Not first Then Exit For
+        Next pass
 
         If first Or n = 0 Then
             ws.Range(ws.Cells(r, CPref), ws.Cells(r, CWaste)).ClearContents
             ws.Cells(r, CAlloc).Value = 0
         Else
+            stg = "emit " & mat
             ws.Cells(r, CPref).Value = Format(bestW, "0") & "x" & Format(bestH, "0")
             If bestPcs > 0 Then ws.Cells(r, CPcs).Value = bestPcs Else ws.Cells(r, CPcs).Value = "mixed"
             ws.Cells(r, CSheets).Value = bestSheets
@@ -502,7 +717,11 @@ ContST:
             ws.Cells(r, CRem).Value = remAmt
             If alloc > 0 Then ws.Cells(r, CWaste).Value = remAmt / alloc Else ws.Cells(r, CWaste).ClearContents
             ws.Cells(r, CAlloc).Value = alloc
-            NestSheets pw, ph, pDesc, pLine, n, bestW, bestH, kerf, bestGrid, True, cutWs, mat, outRow, sheetBase
+            If bestMax Then
+                NestMaxRects pw, ph, pDesc, pLine, n, bestW, bestH, kerf, True, cutWs, mat, outRow, sheetBase
+            Else
+                NestSheets pw, ph, pDesc, pLine, n, bestW, bestH, kerf, bestGrid, True, cutWs, mat, outRow, sheetBase
+            End If
             sheetBase = sheetBase + bestSheets
         End If
 NextR:
@@ -534,29 +753,40 @@ NextR:
     On Error GoTo 0
 
     If capped > 0 Then
-        statusCell.Value = "Nest OK - capped " & capped & " line(s)"
+        statusCell.Value = "Nest OK - capped " & capped & " line(s)" & lockRelaxNote
         statusCell.Interior.Color = RGB(255, 243, 205)
     Else
-        statusCell.Value = "Nest OK (auto)"
+        statusCell.Value = "Nest OK (auto)" & lockRelaxNote
         statusCell.Interior.Color = RGB(220, 252, 231)
     End If
+
+    mLockOn = False
 
     On Error Resume Next
     On Error Resume Next
     ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
     On Error GoTo 0
 
+    ' Rev AD: lumber cut-from-stock plan (cost-optimal nest) refreshed with every nest refresh.
+    On Error Resume Next
+    If LayoutRevAtLeastAD() Then RefreshStockPlan
+    On Error GoTo 0
+
+    stg = "diagram"
     DrawPanelNestDiagram
 
     ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    stg = "shade"
     ShadePooledRows
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     gNestRefreshing = False
     Exit Sub
 Fail:
+    errTxt = Err.Description & " (error " & Err.Number & " at " & stg & ")"
     On Error Resume Next
-    statusCell.Value = "Nest ERROR: " & Err.Description
+    mLockOn = False
+    statusCell.Value = "Nest ERROR: " & errTxt
     statusCell.Interior.Color = RGB(254, 226, 226)
     Application.EnableEvents = True
     Application.ScreenUpdating = True
@@ -729,7 +959,64 @@ Private Function CoerceQty(ByVal v As Variant) As Double
     If IsNumeric(v) Then CoerceQty = CDbl(v) Else CoerceQty = 0
 End Function
 
+Public Function BaselineSheets(ByVal mat As String, ByRef pw() As Double, ByRef ph() As Double, ByVal n As Long, ByVal kerf As Double, _
+    ByRef bestW As Double, ByRef bestH As Double) As Long
+    Dim st As Worksheet, rr As Long, i As Long
+    Dim sw As Double, sh As Double, sheets As Long, first As Boolean
+    Dim bestSheets As Long, bestAlloc As Double, uni As Boolean, w0 As Double, h0 As Double
+    Dim pcs As Double, useGrid As Boolean, fits As Boolean
+    Dim pDesc() As String, pLine() As Long, dryRow As Long
 
+    mLockOn = False
+    BaselineSheets = 0
+    bestW = 0: bestH = 0
+    If n <= 0 Then Exit Function
+
+    Set st = ThisWorkbook.Worksheets("Stock Sheets")
+    ReDim pDesc(1 To n): ReDim pLine(1 To n)
+    For i = 1 To n
+        pDesc(i) = ""
+        pLine(i) = i
+    Next i
+
+    uni = True: w0 = pw(1): h0 = ph(1)
+    For i = 2 To n
+        If Not ((Abs(pw(i) - w0) < 0.001 And Abs(ph(i) - h0) < 0.001) Or (Abs(pw(i) - h0) < 0.001 And Abs(ph(i) - w0) < 0.001)) Then uni = False
+    Next i
+
+    first = True: bestSheets = 0: bestAlloc = 0
+    For rr = 5 To 54
+        If NormMat(CStr(st.Cells(rr, 1).Value & "")) <> NormMat(mat) Then GoTo ContBL
+        If Not IsYes(st.Cells(rr, 4).Value) Then GoTo ContBL
+        If Not (IsNumeric(st.Cells(rr, 2).Value) And IsNumeric(st.Cells(rr, 3).Value)) Then GoTo ContBL
+        sw = CDbl(st.Cells(rr, 2).Value): sh = CDbl(st.Cells(rr, 3).Value)
+        If sw <= 0 Or sh <= 0 Then GoTo ContBL
+        fits = True
+        For i = 1 To n
+            If Not ((pw(i) <= sw + 0.0001 And ph(i) <= sh + 0.0001) Or (ph(i) <= sw + 0.0001 And pw(i) <= sh + 0.0001)) Then
+                fits = False: Exit For
+            End If
+        Next i
+        If Not fits Then GoTo ContBL
+        sheets = NestSheets(pw, ph, pDesc, pLine, n, sw, sh, kerf, False, False, Nothing, mat, dryRow, 0)
+        useGrid = False: pcs = 0
+        If uni And n > 0 Then
+            pcs = GridPcs(sw, sh, w0, h0, kerf)
+            If pcs > 0 Then
+                If Int((n + pcs - 1) / pcs) < sheets Then sheets = Int((n + pcs - 1) / pcs): useGrid = True
+            End If
+        End If
+        If sheets <= 0 Then GoTo ContBL
+        If first Or sheets < bestSheets Or (sheets = bestSheets And sheets * sw * sh < bestAlloc) Then
+            first = False
+            bestSheets = sheets: bestAlloc = sheets * sw * sh
+            bestW = sw: bestH = sh
+        End If
+ContBL:
+    Next rr
+
+    BaselineSheets = bestSheets
+End Function
 
 
 

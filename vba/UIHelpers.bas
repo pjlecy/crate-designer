@@ -1263,6 +1263,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     End If
     g.prodL = prodL: g.prodW = prodW: g.prodH = prodH: g.gap = gap
 
+    If LayoutRevAtLeastAD() Then EffBaselineCompute g
     ComputeHouseGeom g
     If Len(g.fail) > 0 Then
         ClearGeneratedResults ws, g.fail
@@ -1353,6 +1354,7 @@ Public Sub GenerateCrate(ByVal silent As Boolean)
     WriteSWExportPlacement g
 
     RefreshPanelNest
+    If LayoutRevAtLeastAD() Then EffWriteSummary g: ProtectDesignerSheet ws
     ShowViewBoth
     On Error Resume Next
     ws.Range("K2").Select

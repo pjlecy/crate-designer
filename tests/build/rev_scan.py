@@ -61,12 +61,14 @@ def scan(wb, include_vba: bool = True) -> list[str]:
 def stale_hits(hits: list[str], current: str) -> list[str]:
     """Hits whose revision letter is not the current one (current = 'S' for 'Rev S', 'AA' for 'Rev AA')."""
     allowed = {current[0]} if len(current) == 1 else {current}
-    if current in ("AA", "AB", "AC"):
+    if current in ("AA", "AB", "AC", "AD"):
         allowed |= {"Z", "Y", "X", "W"}  # AA/AB/AC inherit layout/features from prior letter revs
-    if current in ("AB", "AC"):
+    if current in ("AB", "AC", "AD"):
         allowed |= {"AA"}
-    if current == "AC":
+    if current in ("AC", "AD"):
         allowed |= {"AB"}
+    if current == "AD":
+        allowed |= {"AC"}
     out = []
     for h in hits:
         if h.startswith("VBA ") and "Rev Z+" in h:
