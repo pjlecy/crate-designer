@@ -23,11 +23,13 @@ Public Sub ApplyRevADSetup()
     stepName = "AD_SettingsBlock": AD_SettingsBlock ws
     stepName = "AD_SummaryBlock": AD_SummaryBlock ws
     stepName = "AD_StockRows": AD_StockRows
+    stepName = "AD_FillBallparkPrices": AD_FillBallparkPrices
     stepName = "AD_StockPlan": AD_StockPlan
     stepName = "AD_WrapBomFormulas": AD_WrapBomFormulas ws
     stepName = "AD_WrapPurchase": AD_WrapPurchase
     stepName = "AD_WrapCutList": AD_WrapCutList
     stepName = "AD_SkidNote": AD_SkidNote ws
+    stepName = "EnsureChoicePanel": EnsureChoicePanel ws
 
     Application.EnableEvents = True
     Exit Sub
@@ -145,6 +147,51 @@ Private Sub AD_StockRows()
     Next i
 End Sub
 
+' Rev AD (Peter approved 27 Sep 2026): every active stock row gets a price. Blank / TBD prices are filled with
+' ballpark US retail estimates in line with the existing ballpark rows (about the same $ per lineal foot as the
+' same profile, a little more per foot for 16 ft). Supplier 'Ballpark avg', note 'Ballpark avg - replace w/ quote'.
+' A price already entered is never changed. Unpriced-stock flagging stays as a safety net for new rows.
+Private Sub AD_FillBallparkPrices()
+    Dim sl As Worksheet, st As Worksheet, specs As Variant, i As Long, r As Long
+    Set sl = ThisWorkbook.Worksheets("Stock Lumber")
+    sl.Unprotect Password:=""
+    specs = Array( _
+        Array("1x4", 96, 4.5), Array("1x4", 120, 5.65), Array("1x4", 144, 6.75), _
+        Array("2x8", 120, 20.75), Array("2x8", 144, 24.9), Array("2x8", 192, 33.6), _
+        Array("4x4", 192, 36.8), _
+        Array("4x6", 96, 28), Array("4x6", 120, 35), Array("4x6", 144, 42), Array("4x6", 192, 57.6), _
+        Array("6x6", 96, 45), Array("6x6", 120, 56.25), Array("6x6", 144, 67.5), Array("6x6", 192, 92))
+    For r = 5 To 103
+        If Len(Trim$(CStr(sl.Cells(r, 1).Value & ""))) > 0 And PosNum(sl.Cells(r, 6).Value) <= 0 Then
+            For i = LBound(specs) To UBound(specs)
+                If Trim$(CStr(sl.Cells(r, 1).Value & "")) = specs(i)(0) And Abs(Val(sl.Cells(r, 2).Value & "") - specs(i)(1)) < 0.001 Then
+                    sl.Cells(r, 4).Value = "Ballpark avg"
+                    sl.Cells(r, 5).Value = "Ballpark avg - replace w/ quote"
+                    sl.Cells(r, 6).Value = specs(i)(2)
+                    sl.Cells(r, 6).NumberFormat = "$#,##0.00"
+                    Exit For
+                End If
+            Next i
+        End If
+    Next r
+    Set st = ThisWorkbook.Worksheets("Stock Sheets")
+    st.Unprotect Password:=""
+    specs = Array(Array("Plywood 1/4", 25), Array("Plywood 3/8", 35), Array("Plywood 5/8", 56), Array("OSB 1/2", 32))
+    For r = 5 To 54
+        If Len(Trim$(CStr(st.Cells(r, 1).Value & ""))) > 0 And PosNum(st.Cells(r, 7).Value) <= 0 Then
+            For i = LBound(specs) To UBound(specs)
+                If StrComp(Trim$(CStr(st.Cells(r, 1).Value & "")), specs(i)(0), vbTextCompare) = 0 And _
+                    Val(st.Cells(r, 2).Value & "") = 48 And Val(st.Cells(r, 3).Value & "") = 96 Then
+                    st.Cells(r, 5).Value = "Ballpark avg"
+                    st.Cells(r, 6).Value = "Ballpark avg - replace w/ quote"
+                    st.Cells(r, 7).Value = specs(i)(1)
+                    Exit For
+                End If
+            Next i
+        End If
+    Next r
+End Sub
+
 Private Sub AD_StockPlan()
     EnsureStockPlanSheet
 End Sub
@@ -209,4 +256,5 @@ End Sub
 
 Private Sub AD_SkidNote(ByVal ws As Worksheet)
     ws.Range("AD65").Value = OptionNote("opt_skid")
+    ws.Range("AD67").Value = OptionNote("opt_strprof")
 End Sub

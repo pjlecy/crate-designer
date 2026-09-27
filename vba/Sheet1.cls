@@ -3,6 +3,15 @@ Private Sub Worksheet_Change(ByVal Target As Range)
     Dim hit As Range
     Dim hitH As Range
     On Error GoTo Done
+    If LayoutRevAtLeastAD() Then
+        ' Rev AD: J4 / J5 / J6 panel dropdowns mirror opt_Skid / opt_StrProf + opt_StrOrient / opt_Runners (either side can be edited)
+        If Not Intersect(Target, Me.Range("J4:J6")) Is Nothing Then
+            PanelChoiceChanged Me, Target
+            MarkGeometryStale Me
+            GoTo Done
+        End If
+        If Not Intersect(Target, Me.Range("AF64,AF66,AF68,AF82")) Is Nothing Then SyncChoicePanel Me
+    End If
     Set hitH = Intersect(Target, Me.Range("K3"))
     If Not hitH Is Nothing Then
         UpdatePalletModeUI Me

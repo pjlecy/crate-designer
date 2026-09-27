@@ -76,7 +76,7 @@ End Function
 Public Function OptionList(ByVal nm As String) As String
     Select Case LCase$(nm)
         Case "opt_skid": OptionList = "2x6 stacked flat x2,2x6 on edge,4x4,4x6 flat,4x6 on edge,6x6,2x6 stacked flat x3"
-        Case "opt_strprof": OptionList = "2x6,2x4,2x8"
+        Case "opt_strprof": OptionList = "2x6,2x4,2x8,4x4"
         Case "opt_strorient": OptionList = "flat,on edge"
         Case "opt_deck": OptionList = "2x6 boards,2x4 boards,2x8 boards,Plywood 3/4 solid,Plywood 1/2 solid"
         Case "opt_wallsheath", "opt_lidsheath": OptionList = "OSB 7/16,Plywood 1/2,Plywood 3/4,(none)"
@@ -105,8 +105,8 @@ End Function
 ' The "what it changes" note shown under each option row.
 Public Function OptionNote(ByVal nm As String) As String
     Select Case LCase$(nm)
-        Case "opt_skid": OptionNote = "Skid: 2x6 stacked flat x2 = house default (3 in fork opening); 4x4 = solid (3.5 in); 4-way notches follow the choice"
-        Case "opt_strprof": OptionNote = "Stringer lumber: stringer face, count and spacing"
+        Case "opt_skid": OptionNote = "Skid: 2x6 stacked flat x2 = house default (3 in fork opening); 4x4 = solid (3.5 in); 4-way notches follow the choice. Also on the panel (J4)"
+        Case "opt_strprof": OptionNote = "Stringer lumber: stringer face, count and spacing; 4x4 = solid square (3.5 in high either way). Also on the panel (J5)"
         Case "opt_strorient": OptionNote = "flat = 1.5 in high; on edge = the lumber width high (raises deck and OD)"
         Case "opt_deck": OptionNote = "Boards: count and gap; Plywood solid: sheets, seams on stringers / blocking"
         Case "opt_wallsheath": OptionNote = "Set in N4 (named opt_WallSheath): t_s, build-out bo, wall panels"
@@ -114,7 +114,7 @@ Public Function OptionNote(ByVal nm As String) As String
         Case "opt_lidsheath": OptionNote = "Set in N5 (named opt_LidSheath): t_l, lid panel, OD height"
         Case "opt_lidcleat": OptionNote = "Lid cleat face: long cleat count and cross pieces"
         Case "opt_forkentry": OptionNote = "4-way = partial 4-way: end-entry openings W x D; forks from the long faces as before"
-        Case "opt_runners": OptionNote = "Yes = 1x4 runners (0.75 x 3.5) under the skids along the length; OD height +0.75, fork opening unchanged"
+        Case "opt_runners": OptionNote = "Yes = 1x4 runners (0.75 x 3.5) under the skids along the length; OD height +0.75, fork opening unchanged. Also on the panel (J6)"
     End Select
 End Function
 

@@ -11,6 +11,15 @@ Private Const KNAPSACK_NODE_CAP As Long = 20000
 
 ' ---------------------------------------------------------------- board feet and list parsing
 
+' A cell's positive number, 0 for text such as "TBD", blanks and errors (VBA's And does not short-circuit,
+' so IsNumeric(x) And CDbl(x) > 0 raised a Type mismatch on a "TBD" price).
+Public Function PosNum(ByVal v As Variant) As Double
+    If IsError(v) Then Exit Function
+    If IsEmpty(v) Then Exit Function
+    If Not IsNumeric(v) Then Exit Function
+    If CDbl(v) > 0 Then PosNum = CDbl(v)
+End Function
+
 Public Function NominalBF(ByVal prof As String, ByVal lenIn As Double) As Double
     Dim p As String, xPos As Long, a As Double, b As Double
     p = LCase$(Replace(Replace(Trim$(prof), " ", ""), ChrW(215), "x"))
@@ -931,7 +940,7 @@ Private Sub SPProfileCandidates(ByVal sl As Worksheet, ByVal prof As String, ByR
                         ReDim Preserve lens(1 To nL)
                         ReDim Preserve costs(1 To nL)
                         lens(nL) = L
-                        If IsNumeric(sl.Cells(r, 6).Value) And CDbl(sl.Cells(r, 6).Value) > 0 Then
+                        If PosNum(sl.Cells(r, 6).Value) > 0 Then
                             price = CDbl(sl.Cells(r, 6).Value)
                             costs(nL) = price
                             If L > 0 And price / L > maxRate Then maxRate = price / L
@@ -959,7 +968,7 @@ Private Function SPStockPrice(ByVal sl As Worksheet, ByVal prof As String, ByVal
     For r = 5 To 103
         If Trim$(CStr(sl.Cells(r, 1).Value & "")) = prof And UCase$(Trim$(CStr(sl.Cells(r, 3).Value & ""))) = "YES" Then
             If Abs(Val(sl.Cells(r, 2).Value & "") - L) < FIT_EPS Then
-                If IsNumeric(sl.Cells(r, 6).Value) And CDbl(sl.Cells(r, 6).Value) > 0 Then
+                If PosNum(sl.Cells(r, 6).Value) > 0 Then
                     SPStockPrice = CDbl(sl.Cells(r, 6).Value)
                     Exit Function
                 End If

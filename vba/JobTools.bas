@@ -413,6 +413,7 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
         End If
     End If
     ShowSkidBuildSuperseded ws
+    If LayoutRevAtLeastAD() Then SyncChoicePanel ws
     RestoreDesignRulesFromJob d
     gLastBomLines = RestoreBom(ws, d)
     Application.EnableEvents = ev

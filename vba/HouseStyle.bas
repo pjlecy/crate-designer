@@ -668,7 +668,7 @@ Private Sub CheckForkAndTier(ByRef g As CrateGeom)
         ElseIf hasC Then
             g.tier = "C"
             If g.skidProf <> "4x6" And g.skidProf <> "6x6" Then AddWarn g, "Tier C needs a 4x6 or 6x6 skid: change Skid (" & ShopCellAddr("opt_Skid") & ")"
-            If Not g.strOnEdge Then AddWarn g, "Tier C needs stringers on edge: set Stringer orientation (" & ShopCellAddr("opt_StrOrient") & ") to on edge"
+            If Not g.strOnEdge And g.tStr < g.stF - EPS Then AddWarn g, "Tier C needs stringers on edge: set Stringer orientation (" & ShopCellAddr("opt_StrOrient") & ") to on edge"
             If Not hasTC Then
                 AddWarn g, "Tier C sheathing thickness (" & ShopCellAddr("TierTC") & ") is blank - sheathing not checked"
             ElseIf (g.hasWalls And g.ts < tC - EPS) Or (g.hasLid And g.tl < tC - EPS) Then

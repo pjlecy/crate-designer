@@ -22,7 +22,12 @@ try:
     for k in ["opt_Skid","opt_StrProf","opt_StrOrient","opt_Deck","opt_WallFrame","opt_LidCleat","opt_ForkEntry","opt_Runners"]:
         try: wb.Names(k).RefersToRange.MergeArea.ClearContents()
         except Exception: pass
-    for k, v in opts.items(): wb.Names(k).RefersToRange.MergeArea.Cells(1, 1).Value = v
+    for k, v in opts.items():
+        # cell_<addr>=value types into a Designer cell (events on), e.g. cell_J4=4x4 for the Rev AD panel dropdowns
+        if k.startswith("cell_"): d.Range(k[5:]).Value = v
+        else: wb.Names(k).RefersToRange.MergeArea.Cells(1, 1).Value = v
+    r["option_cells"] = {a: d.Range(a).Text for a in ("J4", "J5", "AF64", "AF66", "AF68")}
+    print("option cells after picks", r["option_cells"], flush=True)
     d.Range("K2").Value = L; d.Range("M2").Value = W; d.Range("K3").Value = H; d.Range("M3").Value = 0
     xl.Run("'" + wb.Name + "'!GenerateCrate", True); xl.CalculateFull()
     r["OD"] = [d.Range(a).Value for a in ("Q10", "R10", "S10")]

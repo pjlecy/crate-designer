@@ -1036,7 +1036,11 @@ Private Sub WriteHouseOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom)
     Dim c As Range
     ws.Range("K4").Value = g.nSkid
     ws.Range("M4").Value = Round(g.forkGap, 4)
-    ws.Range("J5").Value = "Stringers (" & g.strProf & IIf(g.strOnEdge, " on edge", " flat") & ")"
+    If LayoutRevAtLeastAD() Then
+        SyncChoicePanel ws, g.skidBuild, StrChoiceText(g.strProf, IIf(g.strOnEdge, "on edge", "flat"))
+    Else
+        ws.Range("J5").Value = "Stringers (" & g.strProf & IIf(g.strOnEdge, " on edge", " flat") & ")"
+    End If
     ws.Range("K5").Value = g.nStr
     If g.deckPly Then
         ws.Range("L5").Value = "Deck sheets (" & g.deckMat & ")"
@@ -1461,6 +1465,7 @@ Private Sub LockDesignerInputs(ByVal ws As Worksheet)
     ws.Range("AH14,AH15,AH23").Locked = True
     ws.Range("AH35:AH59").Locked = False
     ws.Range("AH35").Locked = True
+    If LayoutRevAtLeastAD() Then ws.Range("J4:J6").Locked = False
     For Each nm In Split(OPTION_INPUTS, ",")
         Set c = ShopCell(CStr(nm))
         If Not c Is Nothing Then c.MergeArea.Locked = False

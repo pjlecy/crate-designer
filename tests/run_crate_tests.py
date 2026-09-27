@@ -1164,7 +1164,7 @@ def revx_textfit_case(xl, wb) -> Case:
         labels = (
             ("J2", "Length (in) *", 20),
             ("L2", "Width (in) *", 20),
-            ("J6", "Deck gap (in)", 16),
+            *((("J6", "Deck gap (in)", 16),) if not rev_at_least("AD") else ()),
             ("L11", "Cushion (in)", 14),
             ("Q5", "Panel lines", 14),
         )
@@ -1177,6 +1177,10 @@ def revx_textfit_case(xl, wb) -> Case:
             ("L11", "Cushion (in)", 14),
             ("Q5", "Panels", 12),
         )
+    if rev_at_least("AD"):
+        # Rev AD: J6 is the Runners dropdown; the deck gap value K6 carries its own "Deck gap" label (number format)
+        c.check("J6 = Runners dropdown (No / Yes)", str(ws.Range("J6").Validation.Formula1) == "No,Yes", str(ws.Range("J6").Validation.Formula1))
+        c.check("K6 labelled Deck gap", "Deck gap" in str(ws.Range("K6").NumberFormat), str(ws.Range("K6").NumberFormat))
     for addr, text, max_len in labels:
         val = str(ws.Range(addr).Value or "")
         c.check(f"{addr} label", val == text, val)
@@ -1906,6 +1910,14 @@ def sheath_active_cell_case(xl, wb, tmpdir: Path) -> Case:
 def tbd_exclusion_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("This job's total names TBD items")
     ws = wb.Worksheets(DES)
+    sl6 = wb.Worksheets("Stock Lumber")
+    saved6 = {}
+    if rev_at_least("AD"):
+        # Rev AD prices every stock row (ballpark); blank the 6x6 prices here so the TBD safety net is still exercised
+        for r in range(5, 104):
+            if str(sl6.Cells(r, 1).Value or "").strip() == "6x6":
+                saved6[r] = sl6.Cells(r, 6).Value
+                sl6.Cells(r, 6).Value = ""
     try:
         set_inputs(xl, ws, BASE)
         for name, addr in OPTION_CELLS.items():
@@ -1920,6 +1932,8 @@ def tbd_exclusion_case(xl, wb, tmpdir: Path) -> Case:
     except Exception as e:
         c.check("TBD note case ran", False, f"{type(e).__name__}: {e}"[:200])
     finally:
+        for r, v in saved6.items():
+            sl6.Cells(r, 6).Value = v
         set_inputs(xl, ws, BASE)
         for addr in OPTION_CELLS.values():
             ws.Range(addr).Value = ""
@@ -2176,10 +2190,17 @@ def revab_runners_case(xl, wb, tmpdir: Path) -> Case:
         c.check("BOM line Runner 1x4 60 x 2", any(str(r[0]).startswith("Runner") and str(r[1]) == "1x4" and abs(num(r[2]) - 60) < 1e-6 and num(r[3]) == 2 for r in on["lum"]), str(on["lum"][-2:]))
         c.check("T10 note: forks enter above the runners, opening height unchanged",
                 "Runners: 2 x 1x4" in on["t10"] and "fork opening height unchanged" in on["t10"], on["t10"][:200])
-        c.check("price TBD for 1x4: total excludes it (named)", "1x4" in on["t10"] + str(wb.Worksheets(DES).Range("D7").Value or ""), str(wb.Worksheets(DES).Range("D7").Value))
+        if rev_at_least("AD"):
+            # Rev AD: 1x4 has a ballpark price (Peter approved), so the total includes the runners
+            c.check("1x4 priced (Rev AD ballpark): total does not exclude it", "1x4" not in str(wb.Worksheets(DES).Range("D7").Value or ""), str(wb.Worksheets(DES).Range("D7").Value))
+        else:
+            c.check("price TBD for 1x4: total excludes it (named)", "1x4" in on["t10"] + str(wb.Worksheets(DES).Range("D7").Value or ""), str(wb.Worksheets(DES).Range("D7").Value))
         sl = wb.Worksheets("Stock Lumber")
         stock = {int(num(sl.Cells(r, 2).Value) or 0): (str(sl.Cells(r, 3).Value), str(sl.Cells(r, 6).Value)) for r in range(5, 105) if str(sl.Cells(r, 1).Value or "").strip() == "1x4"}
-        c.check("Stock Lumber 1x4 at 96 / 120 / 144, active, price TBD", all(stock.get(L, ("", ""))[0] == "Yes" and stock.get(L, ("", ""))[1] == "TBD" for L in (96, 120, 144)), str(stock))
+        if rev_at_least("AD"):
+            c.check("Stock Lumber 1x4 at 96 / 120 / 144, active, ballpark priced", all(stock.get(L, ("", ""))[0] == "Yes" and (num(stock.get(L, ("", "0"))[1]) or 0) > 0 for L in (96, 120, 144)), str(stock))
+        else:
+            c.check("Stock Lumber 1x4 at 96 / 120 / 144, active, price TBD", all(stock.get(L, ("", ""))[0] == "Yes" and stock.get(L, ("", ""))[1] == "TBD" for L in (96, 120, 144)), str(stock))
         pj = _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28, "M3": 0}, cells={"AF82": "Yes"})
         run = sorted(round(num(r.get("Y1")), 4) for r in pj["rows"] if r.get("Group") == "Runner")
         c.check("Peter job (55 in skids > 48): 3 runners incl. a middle one", run == [1.75, 27.5, 53.25], str(run))
@@ -2706,6 +2727,106 @@ def revad_skid4x4_case(xl, wb, tmpdir: Path) -> Case:
     return c
 
 
+def revad_panel_choice_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revad_panel_skid_stringer_dropdowns")
+    ws = wb.Worksheets(DES)
+    vals = {"K2": 66, "M2": 51, "K3": 28}
+    ovr = AB_ROUND + AD_NEST + ";SnapTol=0.25;LoadSizing=Yes"
+    _ab_generate(xl, wb, vals, ovr)
+
+    def dv(a):
+        try:
+            return tuple(x.strip() for x in str(ws.Range(a).Validation.Formula1).split(","))
+        except Exception as e:
+            return (f"no list ({type(e).__name__})",)
+    c.check("J4 default = 2x6 stacked flat x2 (blank Skid option)", ws.Range("J4").Value == "2x6 stacked flat x2", repr(ws.Range("J4").Value))
+    c.check("J5 default = 2x6 flat", ws.Range("J5").Value == "2x6 flat", repr(ws.Range("J5").Value))
+    c.check("J4 label shows the choice", str(ws.Range("J4").Text).startswith("Skids ") and "2x6 stacked" in str(ws.Range("J4").Text), ws.Range("J4").Text)
+    c.check("J4 dropdown = Skid option list", dv("J4") == OPTION_LISTS["opt_Skid"], ", ".join(dv("J4")))
+    c.check("J5 dropdown has 2x6 flat and 4x4", dv("J5")[0] == "2x6 flat" and "4x4" in dv("J5") and "2x8 on edge" in dv("J5"), ", ".join(dv("J5")))
+    c.check("J4:J5 are unlocked inputs", not ws.Range("J4").Locked and not ws.Range("J5").Locked, "")
+
+    ws.Range("J4").Value = "4x4"
+    c.check("J4 = 4x4 writes Skid (AF64)", ws.Range("AF64").Value == "4x4", repr(ws.Range("AF64").Value))
+    c.check("J4 change marks STALE", str(ws.Range("P10").Value or "").startswith("STALE"), str(ws.Range("P10").Value))
+    ws.Range("J5").Value = "4x4"
+    c.check("J5 = 4x4 writes Stringer size (AF66), orientation blank",
+            ws.Range("AF66").Value == "4x4" and ws.Range("AF68").Value in (None, ""), f"{ws.Range('AF66').Value!r} {ws.Range('AF68').Value!r}")
+    c.check("J5 label shows 4x4", str(ws.Range("J5").Text) == "Stringers 4x4", ws.Range("J5").Text)
+    run_macro(xl, "SetTestInputOverrides", ovr)
+    run_macro(xl, "GenerateCrate", True)
+    xl.CalculateFull()
+    lum = [[ws.Cells(r, k).Value for k in range(2, 7)] for r in range(13, 43) if ws.Cells(r, 2).Value]
+    t10 = str(ws.Range("T10").Value or "")
+    sk = [l for l in lum if "skid" in str(l[0]).lower()]
+    st = [l for l in lum if "stringer" in str(l[0]).lower()]
+    c.check("4x4 skids + 4x4 stringers from the panel: generated", not t10.startswith(("INPUT ERROR", "DESIGN FAIL", "GENERATE FAILED")) and bool(t10), t10[:160])
+    c.check("skid and stringer BOM lines are 4x4", sk and st and all(str(l[1]) == "4x4" for l in sk + st), str(sk + st)[:200])
+    c.check("panel still shows the choice after Generate", ws.Range("J4").Value == "4x4" and ws.Range("J5").Value == "4x4",
+            f"{ws.Range('J4').Value!r} {ws.Range('J5').Value!r}")
+
+    ws.Range("AF66").Value = "2x8"
+    ws.Range("AF68").Value = "on edge"
+    c.check("Stringer option cells -> J5 = 2x8 on edge", ws.Range("J5").Value == "2x8 on edge", repr(ws.Range("J5").Value))
+    ws.Range("AF64").Value = ""
+    c.check("Skid option blank -> J4 = default", ws.Range("J4").Value == "2x6 stacked flat x2", repr(ws.Range("J4").Value))
+    ws.Range("J5").Value = "2x6 flat"
+    c.check("J5 = default writes blank option cells (house style, load sizing free)",
+            ws.Range("AF66").Value in (None, "") and ws.Range("AF68").Value in (None, ""), f"{ws.Range('AF66').Value!r} {ws.Range('AF68').Value!r}")
+
+    # Runners (J6) <-> opt_Runners (AF82)
+    c.check("J6 default = No (runners off)", ws.Range("J6").Value == "No", repr(ws.Range("J6").Value))
+    _ab_generate(xl, wb, vals, ovr)
+    ws.Range("J6").Value = "Yes"
+    c.check("J6 = Yes writes Runners (AF82)", ws.Range("AF82").Value == "Yes", repr(ws.Range("AF82").Value))
+    c.check("J6 change marks STALE", str(ws.Range("P10").Value or "").startswith("STALE"), str(ws.Range("P10").Value))
+    ws.Range("J4").Value = "4x4"
+    run_macro(xl, "SetTestInputOverrides", ovr)
+    run_macro(xl, "GenerateCrate", True)
+    xl.CalculateFull()
+    lum = [[ws.Cells(r, k).Value for k in range(2, 7)] for r in range(13, 43) if ws.Cells(r, 2).Value]
+    run = [l for l in lum if "runner" in str(l[0]).lower()]
+    sk = [l for l in lum if "skid" in str(l[0]).lower()]
+    c.check("4x4 skids + runners: runner lines are 1x4, skids 4x4", run and all(str(l[1]) == "1x4" for l in run) and sk and all(str(l[1]) == "4x4" for l in sk),
+            str(run + sk)[:200])
+    spv = wb.Worksheets("Stock Plan").Range("B5").Value
+    c.check("runners (1x4 price text 'TBD'): the cost-optimal Stock Plan is still valid", spv is True, f"B5={spv!r}")
+    note = str(ws.Range("AI135").Value or "")
+    c.check("runners priced (Rev AD ballpark): no unpriced-stock note", not note.startswith("UNPRICED"), note[:220])
+    # safety net: with the 1x4 prices blanked the cost note names the runners as unpriced
+    sl = wb.Worksheets("Stock Lumber")
+    saved = {r: sl.Cells(r, 6).Value for r in range(5, 104) if str(sl.Cells(r, 1).Value or "").strip() == "1x4"}
+    try:
+        for r in saved:
+            sl.Cells(r, 6).Value = "TBD"
+        run_macro(xl, "SetTestInputOverrides", ovr)
+        run_macro(xl, "GenerateCrate", True)
+        xl.CalculateFull()
+        note = str(ws.Range("AI135").Value or "")
+        c.check("safety net: 1x4 price TBD -> cost note says the runners are unpriced", note.startswith("UNPRICED") and "runners" in note, note[:220])
+        spv = wb.Worksheets("Stock Plan").Range("B5").Value
+        c.check("safety net: 'TBD' price text keeps the Stock Plan valid", spv is True, f"B5={spv!r}")
+    finally:
+        for r, v in saved.items():
+            sl.Cells(r, 6).Value = v
+    txt = str(ws.Range("AF137").Value or "")
+    c.check("What changed flags the cost comparison (priced stock only)", "cost" not in txt or "priced stock only" in txt, txt[:220])
+    ws.Range("AF82").Value = ""
+    c.check("Runners option blank -> J6 = No", ws.Range("J6").Value == "No", repr(ws.Range("J6").Value))
+
+    _ab_generate(xl, wb, vals, ovr, {"AF64": "4x4"})
+    txt = str(ws.Range("AF137").Value or "")
+    c.check("Efficiency summary names a cost change (not 'no change')", "no change" not in txt and "cost" in txt, txt[:200])
+    _ab_generate(xl, wb, vals, ovr, {"AF64": "4x4", "AF66": "4x4"})
+    base_c, ad_c = num(ws.Range("AF135").Value), num(ws.Range("AG135").Value)
+    note = str(ws.Range("AI135").Value or "")
+    c.check("4x4 skids + stringers: a Rev AD cost above the baseline is explained by unpriced stock",
+            base_c is None or ad_c is None or ad_c <= base_c + 0.005 or note.startswith("UNPRICED"), f"{base_c} -> {ad_c} | {note[:200]}")
+    for a in ("AF64", "AF66", "AF68", "AF82"):
+        ws.Range(a).MergeArea.ClearContents()
+    return c
+
+
 def revad_orientation_snap_case(xl, wb, tmpdir: Path) -> Case:
     c = Case("revad_sheet_strong_axis_and_deck_snap")
     ws = wb.Worksheets(DES)
@@ -2760,6 +2881,8 @@ def main() -> int:
     if rev_at_least("AB"):
         LEGACY_ROUND_OFF = True
         OPTION_LISTS["opt_Runners"] = ("No", "Yes")
+    if rev_at_least("AD"):
+        OPTION_LISTS["opt_StrProf"] = ("2x6", "2x4", "2x8", "4x4")
         OPTION_CELLS["opt_Runners"] = "AF82"
     started = datetime.now()
     tmpdir = Path(tempfile.mkdtemp(prefix="crate_tests_"))
@@ -2886,7 +3009,7 @@ def main() -> int:
                                     pass
                     if rev_at_least("AD"):
                         for fn in (revad_settings_case, revad_nest_case, revad_load_case, revad_skid4x4_case,
-                                   revad_orientation_snap_case):
+                                   revad_orientation_snap_case, revad_panel_choice_case):
                             print(f"running {fn.__name__}", flush=True)
                             try:
                                 _ad_stock16(wb, True)
