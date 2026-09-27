@@ -26,6 +26,13 @@ got = collections.Counter(); per = collections.defaultdict(collections.Counter);
 for b in doc.GetBodies2(0, True):
     c = None
     try:
+        c = rgb(val(b.MaterialPropertyValues2))
+    except Exception:
+        c = None
+    if c is not None:
+        got[c] += 1; per[b.Name.split(" ")[0].lower()][c] += 1
+        continue
+    try:
         faces = val(b.GetFaces)
         f = faces[0]
         c = rgb(f.MaterialPropertyValues)

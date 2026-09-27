@@ -52,6 +52,7 @@ def exp_folder(n):
     if s.startswith("side"): return "Side walls"
     if s.startswith("end"): return "End walls"
     if s.startswith("lid"): return "Lid"
+    if s.startswith("runner"): return "Runners"  # Rev AB 1x4 runners
     return "Other"
 folders = collections.OrderedDict(); cur = None; stack = []; wf = False; cutfeat = None
 f = val(doc.FirstFeature)
@@ -70,7 +71,7 @@ R["folders"] = {k: len(v) for k, v in folders.items()}
 R["folder_misplaced"] = [(n, k) for k, v in folders.items() for n in v if exp_folder(n) != k]
 # expected grouping from Excel Cut List (RevU: any profile)
 g = json.load(open(genj))[gkey]
-PROF = {"2x4": (1.5, 3.5), "2x6": (1.5, 5.5), "2x8": (1.5, 7.25), "4x4": (3.5, 3.5), "4x6": (3.5, 5.5), "6x6": (5.5, 5.5)}
+PROF = {"1x4": (0.75, 3.5), "2x4": (1.5, 3.5), "2x6": (1.5, 5.5), "2x8": (1.5, 7.25), "4x4": (3.5, 3.5), "4x6": (3.5, 5.5), "6x6": (5.5, 5.5)}
 PT = {0.4375: "OSB 7/16", 0.5: "PLY 1/2", 0.75: "PLY 3/4"}
 def r4(x): return round(float(x), 4)
 def nprof(s):
@@ -84,6 +85,7 @@ for c in g["cl_cuts"]:
 for p in g["cl_panels"]: exp[("panel",) + tuple(sorted((r4(p[2]), r4(p[3]))))] += 1
 def key_of(bb):
     dims = sorted([bb[3]-bb[0], bb[4]-bb[1], bb[5]-bb[2]])
+    if abs(dims[0]-0.75) < 1e-3 and abs(dims[1]-3.5) < 1e-3: return ("1x4", r4(dims[2]))  # Rev AB runner, not a 3/4 ply panel
     for t in PT:
         if abs(dims[0]-t) < 1e-3: return ("panel", r4(dims[1]), r4(dims[2]))
     for k, (a, b) in PROF.items():
@@ -92,6 +94,7 @@ def key_of(bb):
     return ("other%.3fx%.3f" % (dims[0], dims[1]), r4(dims[2]))
 def mat_of(bb):
     dims = sorted([bb[3]-bb[0], bb[4]-bb[1], bb[5]-bb[2]])
+    if abs(dims[0]-0.75) < 1e-3 and abs(dims[1]-3.5) < 1e-3: return "1x4"
     for t, m in PT.items():
         if abs(dims[0]-t) < 1e-3: return m
     return key_of(bb)[0]

@@ -18,8 +18,12 @@ when opt_Runners = Yes); lid on top, walls above skids; no floating bodies; max 
 span (24 in); weldment feature, folders, cut-list items vs Excel; `sw_colors.py` compares body colours with the
 SW Export Color column.
 
-WARNING (Rev AB, 26 Sep 2026 7:17 PM CT): the first Rev AB run (reference crate) crashed SolidWorks
-(sldworks.exe, slduiu.dll 0xc0000005) about 5 s into the build, where the new per-feature ApplyColor call runs.
-Colour application in the macro is now gated off (`APPLY_SW_COLOURS = False` in ExportCrateWeldment.bas). Only
-re-enable and run these cases in a spare SolidWorks session with nothing else open.
+Colours (Rev AB): the first Rev AB run (26 Sep 2026 7:17 PM CT) crashed SolidWorks (slduiu.dll 0xc0000005) about
+5 s into the build: the macro coloured each new imported-body feature inside the build loop, before any rebuild
+(feature appearance set with Empty config names, then per-face colours). The macro now colours every finished
+body once, after the last rebuild (ColourBodies, IBody2.MaterialPropertyValues2, error-guarded). Verified 26 Sep
+7:53-7:57 PM CT on small 24x18x18, reference and Peter's job with runners: all bodies coloured, no crash.
+`e2e_batch.py "<tag> L W H [opt=val]" ...` runs cases one by one, stops if SolidWorks is gone or a user document is
+open, adds verify_revab.py (runners, 1/4 in lengths) and closes only its own part. SW_E2E_WINSHOT=<prefix> also
+captures the SolidWorks window before closing.
 Note: sw_verify_u.py `bbox_matches_od` assumes X=W; RevAA/AB build X=L, so use verify_revaa.py `bbox_ok`.

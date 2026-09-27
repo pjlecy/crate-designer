@@ -2185,7 +2185,9 @@ def revab_colors_case(xl, wb, tmpdir: Path) -> Case:
         d2 = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
         c.check("editing the table recolours the export (not hardcoded)", all(str(r.get("Color")) == "10;20;30" for r in d2["rows"] if r.get("Group") == "Skid"), "")
         mac = (ROOT / "sw_macros" / "ExportCrateWeldment.bas").read_text(encoding="utf-8")
-        c.check("macro reads the colour from the CSV (no RGB constants per group)", "cols(16)" in mac and "ApplyColor" in mac and "110" not in mac.split("Function ApplyColor")[1][:1500], "")
+        c.check("macro reads the colour from the CSV (no RGB constants per group)", "cols(16)" in mac and "Sub ColourBodies" in mac and "110" not in mac.split("Sub ColourBodies")[1][:2000], "")
+        c.check("macro colours bodies once after the build (no per-feature appearance calls)", "ApplyColor" not in mac and "SetMaterialPropertyValues2" not in mac
+                and "If APPLY_SW_COLOURS Then ColourBodies Part, nameIdx" in mac, "")
         c.check("macro has a Runners folder", '"Runners"' in mac, "")
     except Exception as e:
         c.check("colours case ran", False, f"{type(e).__name__}: {e}"[:200])

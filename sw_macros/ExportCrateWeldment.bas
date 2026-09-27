@@ -80,10 +80,12 @@ Dim swApp As Object
 Dim gRootOverride As String   ' Excel direct build: designer folder (skips macro-path / crate_root.txt)
 Dim gQuiet As Boolean         ' True: collect messages in gSummary, no MsgBox
 Dim gColorOk As Long, gColorFail As Long   ' Rev AB: bodies coloured from the CSV Color column
-' Rev AB: applying the colours in SolidWorks is OFF until it is tested in a spare SolidWorks session. The first
-' Rev AB e2e run (26 Sep 2026 7:17 PM) crashed SolidWorks (slduiu.dll) about 5 s into the build, right where the
-' first ApplyColor call runs. The CSV Color column (from the Designer SW MODEL COLORS table) is still read.
-Private Const APPLY_SW_COLOURS As Boolean = False
+' Rev AB: colours from the CSV Color column (Designer SW MODEL COLORS table) are applied ONCE, after the build
+' and the last rebuild, on each finished body (IBody2.MaterialPropertyValues2), with error guards - see ColourBodies.
+' The first Rev AB version coloured each new imported-body feature right after CreateFeatureFromBody3, inside the
+' build loop and before any rebuild (IFeature appearance set with Empty config names, then per-face
+' MaterialPropertyValues); that crashed SolidWorks (slduiu.dll) on 26 Sep 2026.
+Private Const APPLY_SW_COLOURS As Boolean = True
 Dim gSummary As String
 Dim gBuildOk As Boolean
 Dim gProfMap As Object   ' key -> Array(widthIn, heightIn, fileName)
@@ -755,37 +757,60 @@ Function HasPrefix(ByVal s As String, ByVal prefix As String) As Boolean
     HasPrefix = (Left$(s, Len(prefix)) = prefix)
 End Function
 
-' Rev AB: colour a body feature from "R;G;B" (0-255). Feature appearance first, face colours as fallback.
-Function ApplyColor(ByVal feat As Object, ByVal colr As String) As Boolean
-    Dim p As Variant, v(0 To 8) As Double, i As Long, ok As Boolean, faces As Variant, f As Variant, got As Variant
-    p = Split(Replace(colr, ",", ";"), ";")
+' Rev AB: "R;G;B" (0-255) -> SolidWorks MaterialPropertyValues array (R, G, B, ambient, diffuse, specular,
+' shininess, transparency, emission), or Empty when the text is not a colour.
+Function ColourArray(ByVal colr As String) As Variant
+    Dim p As Variant, v(0 To 8) As Double, i As Long
+    ColourArray = Empty
+    p = Split(Replace(Trim$(colr), ",", ";"), ";")
     If UBound(p) <> 2 Then Exit Function
     For i = 0 To 2
-        v(i) = Val(p(i)) / 255#
+        If Not IsNumeric(Trim$(p(i))) Then Exit Function
+        v(i) = CDbl(Trim$(p(i))) / 255#
         If v(i) < 0 Or v(i) > 1 Then Exit Function
     Next i
     v(3) = 1: v(4) = 1: v(5) = 0.3: v(6) = 0.3: v(7) = 0: v(8) = 0
-    On Error Resume Next
-    ok = feat.SetMaterialPropertyValues2(v, 2, Empty)
-    If Not ok Then
-        Err.Clear
-        got = feat.GetMaterialPropertyValues2(1, Empty)
-        If IsArray(got) Then ok = (Abs(got(0) - v(0)) < 0.01 And Abs(got(1) - v(1)) < 0.01 And Abs(got(2) - v(2)) < 0.01)
-    End If
-    If Not ok Then
-        faces = feat.GetFaces
-        If IsArray(faces) Then
-            ok = True
-            For Each f In faces
-                Err.Clear
-                f.MaterialPropertyValues = v
-                If Err.Number <> 0 Then ok = False
-            Next f
-        End If
-    End If
-    On Error GoTo 0
-    ApplyColor = ok
+    ColourArray = v
 End Function
+
+' Rev AB: colour every finished body once, after the build and the last rebuild. Bodies are matched to CSV rows
+' by name (the same nameIdx the cut list uses). Any error only counts as a failed colour; the build carries on.
+Sub ColourBodies(ByVal Part As Object, ByVal nameIdx As Object)
+    Dim bodies As Variant, k As Long, bd As Object, nm As String, idx As Long, v As Variant
+    If Part Is Nothing Or nameIdx Is Nothing Then Exit Sub
+    On Error Resume Next
+    bodies = Part.GetBodies2(0, False)      ' swSolidBody, visible bodies
+    If Err.Number <> 0 Or Not IsArray(bodies) Then Err.Clear: On Error GoTo 0: Exit Sub
+    For k = LBound(bodies) To UBound(bodies)
+        Set bd = Nothing
+        Set bd = bodies(k)
+        If Not bd Is Nothing Then
+            nm = ""
+            nm = bd.Name
+            idx = 0
+            If Len(nm) > 0 Then
+                If nameIdx.Exists(nm) Then idx = nameIdx(nm)
+            End If
+            If idx >= 1 And idx <= gN Then
+                If Len(gMem(idx).colr) > 0 Then
+                    v = ColourArray(gMem(idx).colr)
+                    If IsArray(v) Then
+                        Err.Clear
+                        bd.MaterialPropertyValues2 = v
+                        If Err.Number = 0 Then gColorOk = gColorOk + 1 Else gColorFail = gColorFail + 1
+                        Err.Clear
+                    End If
+                End If
+            Else
+                gColorFail = gColorFail + 1
+            End If
+        End If
+    Next k
+    Err.Clear
+    Part.GraphicsRedraw2
+    Err.Clear
+    On Error GoTo 0
+End Sub
 
 ' Feature tree folder for a CSV group: 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other, 6 Runners (Rev AB).
 Function FolderOf(ByVal grp As String) As Long
@@ -1446,9 +1471,6 @@ Cont:
                     actual = RenameFeat(feat, gMem(i).nm)
                     If Len(actual) > 0 Then nameIdx(actual) = i
                     folderFeats(f).Add feat
-                    If APPLY_SW_COLOURS And Len(gMem(i).colr) > 0 Then
-                        If ApplyColor(feat, gMem(i).colr) Then gColorOk = gColorOk + 1 Else gColorFail = gColorFail + 1
-                    End If
                 End If
             End If
 NextBox:
@@ -1475,6 +1497,7 @@ OrphanOk:
 
     cutTxt = FinishCutList(Part, nameIdx, weldOk)
     Part.ForceRebuild3 True
+    If APPLY_SW_COLOURS Then ColourBodies Part, nameIdx
     outPath = root & "\Exports\Crate_Weldment_" & Format(Now, "yyyymmdd_hhnnss") & ".SLDPRT"
     Part.SaveAs4 outPath, 0, 1, errors, warnings
 
