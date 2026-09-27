@@ -51,7 +51,7 @@ def main() -> int:
     check("revaa_build asserts 67 default-rule pieces", "67" in revaa_build)
 
     harness = (ROOT / "tests" / "run_crate_tests.py").read_text(encoding="utf-8")
-    check("harness default workbook is RevAA", "RevAA.xlsm" in harness and "DEFAULT_WB" in harness)
+    check("harness default workbook is RevAA or later", ("RevAA.xlsm" in harness or "RevAB.xlsm" in harness) and "DEFAULT_WB" in harness)
     check("harness REV regex accepts AA", "Rev([A-Z]{1,2})" in harness)
     check("harness rev_at_least helper", "def rev_at_least" in harness)
     check("harness has revaa polish cases", "revaa_polish" in harness or "revaa_weight_label" in harness)

@@ -1,10 +1,10 @@
-"""RevAA SW e2e: temp copy in its own folder, own DispatchEx Excel, Generate, ExportToSolidWorksEx (silent)
+"""RevAA/RevAB SW e2e: temp copy in its own folder, own DispatchEx Excel, Generate, ExportToSolidWorksEx (silent)
 into <td>\\Exports (NOT the repo Exports). Records OD, pieces, T10, BOM rows, cut list; finds the new SW doc.
 usage: e2e_revaa.py <workbook> <tag> L W H [opt=val ...]"""
 import win32com.client as w, shutil, os, sys, tempfile, time, json, pythoncom
 wbsrc, tag, L, W, H = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:6])
 opts = dict(a.split("=", 1) for a in sys.argv[6:])
-td = os.path.join(tempfile.gettempdir(), "revaa_sw", tag)
+td = os.path.join(tempfile.gettempdir(), os.environ.get("SW_E2E_DIR", "revab_sw"), tag)
 os.makedirs(td, exist_ok=True)
 for sub in ("Exports", "sw_macros"): os.makedirs(os.path.join(td, sub), exist_ok=True)
 wbp = os.path.join(td, "Crate_%s.xlsm" % tag); shutil.copy2(wbsrc, wbp)
@@ -19,9 +19,10 @@ xl = w.DispatchEx("Excel.Application"); xl.Visible = False; xl.DisplayAlerts = F
 r = {"tag": tag, "size": [L, W, H], "opts": opts}
 try:
     wb = xl.Workbooks.Open(wbp); d = wb.Worksheets("Designer Calculator"); cl = wb.Worksheets("Cut List")
-    for k in ["opt_Skid","opt_StrProf","opt_StrOrient","opt_Deck","opt_WallFrame","opt_LidCleat","opt_ForkEntry"]:
-        wb.Names(k).RefersToRange.Value = ""
-    for k, v in opts.items(): wb.Names(k).RefersToRange.Value = v
+    for k in ["opt_Skid","opt_StrProf","opt_StrOrient","opt_Deck","opt_WallFrame","opt_LidCleat","opt_ForkEntry","opt_Runners"]:
+        try: wb.Names(k).RefersToRange.MergeArea.ClearContents()
+        except Exception: pass
+    for k, v in opts.items(): wb.Names(k).RefersToRange.MergeArea.Cells(1, 1).Value = v
     d.Range("K2").Value = L; d.Range("M2").Value = W; d.Range("K3").Value = H; d.Range("M3").Value = 0
     xl.Run("'" + wb.Name + "'!GenerateCrate", True); xl.CalculateFull()
     r["OD"] = [d.Range(a).Value for a in ("Q10", "R10", "S10")]
@@ -62,6 +63,9 @@ try:
     if os.environ.get("NOEXPORT") != "1":
         xl.Run("'" + wb.Name + "'!ExportToSolidWorksEx", True)
     r["export_s"] = round(time.time() - t0, 1); r["P8"] = d.Range("P8").Text
+    swx = wb.Worksheets("SW Export"); last = swx.Cells(swx.Rows.Count, 1).End(-4162).Row
+    r["sw_export"] = [[swx.Cells(i, k).Value for k in range(1, 18)] for i in range(1, last + 1)]
+    open(os.path.join(td, "export_csv_path.txt"), "w").write(os.path.join(td, "gen.json"))
     print("export %.1fs P8=%r" % (r["export_s"], r["P8"]), flush=True)
     wb.Close(False)
 finally:

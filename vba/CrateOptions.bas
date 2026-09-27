@@ -6,9 +6,9 @@ Option Explicit
 ' LUMBER_SIZES / PANEL_SIZES are the one table of actual sizes (lumber thickness x width, sheet thickness).
 
 Public Const OPTION_NAMES As String = "opt_Skid,opt_StrProf,opt_StrOrient,opt_Deck,opt_WallSheath,opt_WallFrame," & _
-    "opt_LidSheath,opt_LidCleat,opt_ForkEntry"
+    "opt_LidSheath,opt_LidCleat,opt_ForkEntry,opt_Runners"
 ' Options with their own cell in the block (the sheathing options live in N4 / N5).
-Public Const OPTION_INPUTS As String = "opt_Skid,opt_StrProf,opt_StrOrient,opt_Deck,opt_WallFrame,opt_LidCleat,opt_ForkEntry"
+Public Const OPTION_INPUTS As String = "opt_Skid,opt_StrProf,opt_StrOrient,opt_Deck,opt_WallFrame,opt_LidCleat,opt_ForkEntry,opt_Runners"
 Public Const SEAM_PROF As String = "2x6"
 Public Const JOIST_PROF As String = "2x4"
 Private Const LUMBER_SIZES As String = "1x4=0.75x3.5;1x6=0.75x5.5;2x3=1.5x2.5;2x4=1.5x3.5;2x6=1.5x5.5;2x8=1.5x7.25;" & _
@@ -83,6 +83,7 @@ Public Function OptionList(ByVal nm As String) As String
         Case "opt_wallframe": OptionList = "2x4 flat,2x4 on edge,2x6 flat"
         Case "opt_lidcleat": OptionList = "2x4,2x6"
         Case "opt_forkentry": OptionList = "2-way,4-way"
+        Case "opt_runners": OptionList = "No,Yes"
     End Select
 End Function
 
@@ -97,6 +98,7 @@ Public Function OptionLabel(ByVal nm As String) As String
         Case "opt_lidsheath": OptionLabel = "Lid sheathing"
         Case "opt_lidcleat": OptionLabel = "Lid cleats"
         Case "opt_forkentry": OptionLabel = "Fork entry"
+        Case "opt_runners": OptionLabel = "Runners"
     End Select
 End Function
 
@@ -112,6 +114,7 @@ Public Function OptionNote(ByVal nm As String) As String
         Case "opt_lidsheath": OptionNote = "Set in N5 (named opt_LidSheath): t_l, lid panel, OD height"
         Case "opt_lidcleat": OptionNote = "Lid cleat face: long cleat count and cross pieces"
         Case "opt_forkentry": OptionNote = "4-way = partial 4-way: end-entry openings W x D; forks from the long faces as before"
+        Case "opt_runners": OptionNote = "Yes = 1x4 runners (0.75 x 3.5) under the skids along the length; OD height +0.75, fork opening unchanged"
     End Select
 End Function
 
@@ -408,6 +411,11 @@ End Function
 ' Rev AA polish (first-page declutter, notes block, purchase grand total).
 Public Function LayoutRevAtLeastAA() As Boolean
     LayoutRevAtLeastAA = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev AA"))
+End Function
+
+' Rev AB: runners option, manufacturing inputs, rule 4 cuts, SW colour table.
+Public Function LayoutRevAtLeastAB() As Boolean
+    LayoutRevAtLeastAB = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev AB"))
 End Function
 
 ' Layout rev W+: cream input / result / retired styles, status line, buttons, labels and shop wording.

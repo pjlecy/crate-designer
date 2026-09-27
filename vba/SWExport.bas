@@ -97,11 +97,11 @@ Private Sub EnsureSWExportSheet(ByRef sh As Worksheet)
     End If
     sh.Cells.Clear
     hdr = Array("MemberID", "Group", "ProfileKey", "QtyInstance", "X1", "Y1", "Z1", "X2", "Y2", "Z2", _
-                "Length", "Description", "FaceIn", "ThickIn", "ThickAxis", "SpliceID")
+                "Length", "Description", "FaceIn", "ThickIn", "ThickAxis", "SpliceID", "Color")
     For i = 0 To UBound(hdr)
         sh.Cells(1, i + 1).Value = hdr(i)
     Next i
-    sh.Range("A1:P1").Font.Bold = True
+    If NameExists("SWColorTable") Then sh.Range("A1:Q1").Font.Bold = True Else sh.Cells(1, 17).ClearContents: sh.Range("A1:P1").Font.Bold = True
     HideSWExportSheet sh
 End Sub
 
@@ -145,7 +145,7 @@ Private Sub AddMember(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Lon
     ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
     ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
     ByVal desc As String, ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String, _
-    Optional ByVal spliceId As String = "")
+    Optional ByVal spliceId As String = "", Optional ByVal colr As String = "")
     Dim length As Double
     length = Sqr((x2 - x1) ^ 2 + (y2 - y1) ^ 2 + (z2 - z1) ^ 2)
     seq = seq + 1
@@ -165,6 +165,7 @@ Private Sub AddMember(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Lon
     sh.Cells(row, 14).Value = Round(thickIn, 6)
     sh.Cells(row, 15).Value = thickAxis
     If Len(spliceId) > 0 Then sh.Cells(row, 16).Value = spliceId
+    If Len(colr) > 0 Then sh.Cells(row, 17).NumberFormat = "@": sh.Cells(row, 17).Value = colr
     row = row + 1
 End Sub
 
@@ -174,24 +175,26 @@ Private Sub AddM(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long, _
     ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
     ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
     ByVal desc As String, ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String)
-    Dim u As Double, id As String, L As Double, t As Double, xm As Double, ym As Double, zm As Double
+    Dim u As Double, id As String, L As Double, t As Double, xm As Double, ym As Double, zm As Double, colr As String
+    colr = SWColorFor(group, key)
     If SpliceJoint(key, idx, u, id) Then
         L = Sqr((x2 - x1) ^ 2 + (y2 - y1) ^ 2 + (z2 - z1) ^ 2)
         If L > 0 And u > 0 And u < L Then
             t = u / L
             xm = x1 + (x2 - x1) * t: ym = y1 + (y2 - y1) * t: zm = z1 + (z2 - z1) * t
-            AddMember sh, row, seq, group, prof, x1, y1, z1, xm, ym, zm, desc & " pc 1/2", faceIn, thickIn, thickAxis, id
-            AddMember sh, row, seq, group, prof, xm, ym, zm, x2, y2, z2, desc & " pc 2/2", faceIn, thickIn, thickAxis, id
+            AddMember sh, row, seq, group, prof, x1, y1, z1, xm, ym, zm, desc & " pc 1/2", faceIn, thickIn, thickAxis, id, colr
+            AddMember sh, row, seq, group, prof, xm, ym, zm, x2, y2, z2, desc & " pc 2/2", faceIn, thickIn, thickAxis, id, colr
             Exit Sub
         End If
     End If
-    AddMember sh, row, seq, group, prof, x1, y1, z1, x2, y2, z2, desc, faceIn, thickIn, thickAxis
+    AddMember sh, row, seq, group, prof, x1, y1, z1, x2, y2, z2, desc, faceIn, thickIn, thickAxis, "", colr
 End Sub
 
 ' Placement rows for the generated crate: HouseStyle members (split at their splice joints) then panels.
 Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
     Dim sh As Worksheet, row As Long, seq As Long, i As Long, k As String, cnt As Object, face As Double
     EnsureSWExportSheet sh
+    LoadSWColors
     row = 2: seq = 0
     Set cnt = CreateObject("Scripting.Dictionary")
     For i = 1 To gMemN
@@ -204,7 +207,7 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
         face = gPnlW(i)
         If gPnlH(i) < face Then face = gPnlH(i)
         AddMember sh, row, seq, gPnlGroup(i), gPnlMat(i), gPnlX1(i), gPnlY1(i), gPnlZ1(i), gPnlX2(i), gPnlY2(i), gPnlZ2(i), _
-            gPnlDesc(i) & " " & gPnlMat(i), face, gPnlT(i), gPnlAxis(i)
+            gPnlDesc(i) & " " & gPnlMat(i), face, gPnlT(i), gPnlAxis(i), "", SWColorFor(gPnlGroup(i), "")
     Next i
     WriteNotchRows sh, row, seq
     WritePlacementCsv sh
@@ -340,6 +343,14 @@ Private Sub WriteNotchRows(ByRef sh As Worksheet, ByRef row As Long, ByRef seq A
         sh.Cells(row - 1, 16).Value = tid
     Next i
 End Sub
+
+Private Function NameExists(ByVal nm As String) As Boolean
+    Dim n As Object
+    On Error Resume Next
+    Set n = ThisWorkbook.Names(nm)
+    NameExists = Not (n Is Nothing)
+    On Error GoTo 0
+End Function
 
 Public Function SWExportMemberCount() As Long
     Dim sh As Worksheet, last As Long, n As Long

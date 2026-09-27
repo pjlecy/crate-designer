@@ -34,7 +34,7 @@ Private Function JobFieldSpec() As Variant
         Array("opt_skid", "AF64", "s"), Array("opt_str_prof", "AF66", "s"), _
         Array("opt_str_orient", "AF68", "s"), Array("opt_deck", "AF70", "s"), _
         Array("opt_wall_frame", "AF74", "s"), Array("opt_lid_cleat", "AF78", "s"), _
-        Array("opt_fork_entry", "AF80", "s"))
+        Array("opt_fork_entry", "AF80", "s"), Array("opt_runners", "AF82", "s"))
 End Function
 
 Private Function PrintEsc(ByVal s As String) As String

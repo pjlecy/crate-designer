@@ -128,6 +128,9 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
     Dim base As Rule1Counts, cap As Rule1Counts
     Dim origSV As Double, origHR As Double, origSL As Double, origSS As Double
     Dim addN As Long, addP As Long, parts As String, maxBayIn As Double, bayW As Double, bayL As Double, dg As Boolean
+    Dim wH0 As Double, wV0 As Double, lL0 As Double, lW0 As Double
+    Dim wH1 As Double, wV1 As Double, lL1 As Double, lW1 As Double
+    Dim bayTxt As String
     gRuleCleatsStat = "off": gRuleCleatsDet = ""
     If ruleOff Then Exit Sub
     ' g already holds the capped limits (ApplyPanelSpanCap); count again with the house limits for the base line
@@ -143,6 +146,27 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
         g.sLid = Application.Min(origSL, panelSpan)
         g.sLidShort = Application.Min(origSS, panelSpan)
     End If
+    If g.hasWalls Then
+        wH0 = Application.Max(LargestBay(g.ODL, origSV, g.mF), LargestBay(g.w, origSV, g.mF))
+        wV0 = Application.Max(LargestBay(g.Hside, origHR, g.mF), LargestBay(g.Hend, origHR, g.mF))
+        wH1 = Application.Max(LargestBay(g.ODL, g.sVert, g.mF), LargestBay(g.w, g.sVert, g.mF))
+        wV1 = Application.Max(LargestBay(g.Hside, g.hRail, g.mF), LargestBay(g.Hend, g.hRail, g.mF))
+    End If
+    If g.hasLid Then
+        lL0 = LargestBay(g.ODL, origSL, g.mL)
+        lW0 = LargestBay(g.ODW, origSS, g.mL)
+        lL1 = LargestBay(g.ODL, g.sLid, g.mL)
+        lW1 = LargestBay(g.ODW, g.sLidShort, g.mL)
+    End If
+    bayTxt = " (largest bays without rule 1: "
+    If g.hasWalls Then bayTxt = bayTxt & "walls " & NumTxt(wH0) & " x " & NumTxt(wV0) & " in"
+    If g.hasWalls And g.hasLid Then bayTxt = bayTxt & ", "
+    If g.hasLid Then bayTxt = bayTxt & "lid " & NumTxt(lL0) & " x " & NumTxt(lW0) & " in"
+    bayTxt = bayTxt & "; with rule 1: "
+    If g.hasWalls Then bayTxt = bayTxt & "walls " & NumTxt(wH1) & " x " & NumTxt(wV1) & " in"
+    If g.hasWalls And g.hasLid Then bayTxt = bayTxt & ", "
+    If g.hasLid Then bayTxt = bayTxt & "lid " & NumTxt(lL1) & " x " & NumTxt(lW1) & " in"
+    bayTxt = bayTxt & "; max " & NumTxt(panelSpan) & " in)"
     addN = 0: addP = 0: dg = (g.diag Or g.diagForced)
     If g.hasWalls Then
         addN = addN + 2 * (cap.nVS - base.nVS) + 2 * (cap.nRS - base.nRS) + 2 * (cap.nVE - base.nVE) + 2 * (cap.nRE - base.nRE)
@@ -185,11 +209,8 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
         End If
         parts = parts & " = " & addN & " more frame / cleat lines, +" & addP & " pieces (verticals run full height; " & _
             "mid rails and lid cross cleats are cut between them)"
-        gRuleCleatsDet = parts & " (bays were up to " & NumTxt(Application.Max(origSV, origHR)) & " x " & _
-            NumTxt(Application.Max(origSL, origSS)) & " in, max " & NumTxt(panelSpan) & " in; largest remaining bay " & _
-            NumTxt(maxBayIn) & " in)"
-        AddNote g, "Rule 1 panel span: " & parts & " (bays were up to " & NumTxt(Application.Max(origSV, origHR)) & _
-            " x " & NumTxt(Application.Max(origSL, origSS)) & " in, max " & NumTxt(panelSpan) & " in)"
+        gRuleCleatsDet = parts & bayTxt
+        AddNote g, "Rule 1 panel span: " & parts & bayTxt
     End If
 End Sub
 
@@ -432,6 +453,7 @@ Public Sub WriteDesignRuleResults()
     If Not c Is Nothing Then c.Value = gRuleForkStat: PutRuleDetail c, gRuleForkDet
     Set c = ShopCell("RuleStack")
     If Not c Is Nothing Then c.Value = gRuleStackStat: PutRuleDetail c, gRuleStackDet
+    WriteCutRuleResult
     On Error GoTo 0
 End Sub
 
@@ -484,6 +506,7 @@ Public Sub ClearDesignRuleResults()
     ShopCell("RuleCleats").Resize(1, 2).ClearContents
     ShopCell("RuleFork").Resize(1, 2).ClearContents
     ShopCell("RuleStack").Resize(1, 2).ClearContents
+    ClearCutRuleResult
     On Error GoTo 0
 End Sub
 
@@ -495,6 +518,7 @@ Public Function DesignRulesStatusShort() As String
     If Len(gRuleCleatsStat) > 0 Then p = CleatsShort(gRuleCleatsStat)
     If Len(gRuleForkStat) > 0 Then p = p & IIf(Len(p) > 0, sep, "") & ForkShort(gRuleForkStat)
     If Len(gRuleStackStat) > 0 Then p = p & IIf(Len(p) > 0, sep, "") & RuleStackShort(gRuleStackStat)
+    If Len(CutsStatusShort()) > 0 Then p = p & IIf(Len(p) > 0, sep, "") & CutsStatusShort()
     w = gWeightLine
     a = InStr(1, w, "("): b = InStrRev(w, ")")
     If a > 0 And b > a Then w = "weight " & Mid$(w, a + 1, b - a - 1)
@@ -555,6 +579,8 @@ Public Function DesignRulesHoverDetail() As String
     s = "Rule 1 cleats: " & gRuleCleatsStat & IIf(Len(gRuleCleatsDet) > 0, " - " & gRuleCleatsDet, "")
     s = s & vbCrLf & "Rule 2 fork: " & gRuleForkStat & IIf(Len(gRuleForkDet) > 0, " - " & gRuleForkDet, "")
     s = s & vbCrLf & "Rule 3 stack/tip: " & gRuleStackStat & IIf(Len(gRuleStackDet) > 0, " - " & gRuleStackDet, "")
+    RestoreCutRuleGlobals
+    If Len(gRuleCutsStat) > 0 Then s = s & vbCrLf & "Rule 4 cuts: " & gRuleCutsStat & IIf(Len(gRuleCutsDet) > 0, " - " & gRuleCutsDet, "")
     s = s & vbCrLf & gWeightLine
     DesignRulesHoverDetail = s
 End Function
@@ -634,7 +660,7 @@ Public Sub ApplyRevZDesignRules()
     On Error GoTo 0
 End Sub
 
-Private Sub RuleBand(ByVal ws As Worksheet, ByVal addr As String, ByVal txt As String)
+Public Sub RuleBand(ByVal ws As Worksheet, ByVal addr As String, ByVal txt As String)
     Dim r As Range
     Set r = ws.Range(addr)
     r.Merge
@@ -647,7 +673,7 @@ Private Sub RuleBand(ByVal ws As Worksheet, ByVal addr As String, ByVal txt As S
     r.VerticalAlignment = xlTop
 End Sub
 
-Private Sub RuleInputRow(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal nm As String, ByVal lbl As String, _
+Public Sub RuleInputRow(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal nm As String, ByVal lbl As String, _
     ByVal defVal As Variant, ByVal basis As String)
     Dim cLbl As Range, cVal As Range, cBas As Range
     Set cLbl = ws.Range("AD" & rowNum)
@@ -684,7 +710,7 @@ Private Sub RuleInputRow(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal nm A
     On Error GoTo 0
 End Sub
 
-Private Sub RuleResultRow(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal nm As String, ByVal lbl As String)
+Public Sub RuleResultRow(ByVal ws As Worksheet, ByVal rowNum As Long, ByVal nm As String, ByVal lbl As String)
     ws.Range("AD" & rowNum).Value = lbl
     ws.Range("AD" & rowNum).Font.Size = 9
     ws.Range("AD" & rowNum).Font.Color = SLATE

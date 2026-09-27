@@ -29,16 +29,28 @@ from pack4_checks import lumber_lines, panel_lines  # noqa: E402
 from pack5_checks import (count_checks, cut_checks, group_checks, house_geometry, house_splice_checks,  # noqa: E402
                           hw_checks, panel_bom_checks, reference_positions, structure_checks, t10_checks)
 from sw_macro_port import csv_to_sw, load_members, member_sw_corners, sw_upright_summary  # noqa: E402
-from xl_safe import excel_app, export_modules, run_macro  # noqa: E402
+from xl_safe import excel_app, export_modules, run_macro as _run_macro_raw  # noqa: E402
+
+# Rev AB: CutRound (1/4 in rounding) is on in the shipped workbook. The legacy cases below were written for the
+# unrounded geometry, so every SetTestInputOverrides call starts with "CutRound=" (off) unless the spec sets
+# CutRound itself (later keys win). The Rev AB cases set CutRound=0.25 explicitly.
+LEGACY_ROUND_OFF = False
+
+
+def run_macro(xl, name, *args, **kw):
+    if name == "SetTestInputOverrides" and LEGACY_ROUND_OFF:
+        spec = str(args[0] if args else "")
+        args = (";".join(p for p in ("CutRound=", spec) if p),) + tuple(args[1:])
+    return _run_macro_raw(xl, name, *args, **kw)
 
 sys.path.insert(0, str(HERE / "build"))
 import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
 OLD_REVS = ROOT / "_archive" / "old_revs"
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevAA.xlsm"
-REV = "AA"
-REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27}
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevAB.xlsm"
+REV = "AB"
+REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27, "AB": 28}
 
 
 def rev_workbook(filename: str) -> Path:
@@ -155,6 +167,11 @@ def compare_csv_to_revt(xl, vals: dict, revu_csv: Path) -> tuple[bool, str]:
     if ub == tb:
         return True, f"{len(tb)} bytes identical"
     u = revu_csv.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    if rev_at_least("AB"):  # Rev AB adds column 17 (Color); compare the RevT columns only
+        u = [ln[:ln.rfind(",")] if ln.count(",") == 16 else ln for ln in u]
+        t = tcsv.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        if u == t:
+            return True, f"{len(t)} lines identical (RevT columns; Rev AB Color column ignored)"
     t = tcsv.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     for i, (a, b) in enumerate(zip(u, t)):
         if a != b:
@@ -1023,6 +1040,8 @@ def revw_fixes_case(xl, wb) -> Case:
         title, rebuild = "RevW workbook fixes on this copy", "tests\\build\\revw_build.py"
     elif REV == "Y":
         title, rebuild = "RevW+RevX workbook fixes on this copy", "tests\\build\\revy_build.py"
+    elif rev_at_least("AB"):
+        title, rebuild = "RevW+RevX+RevZ+RevAA+RevAB workbook fixes on this copy", "tests\\build\\revab_build.py"
     elif rev_at_least("AA"):
         title, rebuild = "RevW+RevX+RevZ+RevAA workbook fixes on this copy", "tests\\build\\revaa_build.py"
     else:
@@ -1034,6 +1053,10 @@ def revw_fixes_case(xl, wb) -> Case:
             run_macro(xl, "ApplyRevXTextFit")
         if rev_at_least("AA"):
             run_macro(xl, "ApplyRevAAPolish")
+        if rev_at_least("AB"):
+            run_macro(xl, "ApplyRevABSetup")
+            errs = str(run_macro(xl, "RevABLastErrors") or "")
+            c.check("ApplyRevABSetup ran without step errors", not errs, errs[:160])
     except Exception as e:
         c.check("ApplyRevWWorkbookFixes is in the workbook", False,
                 f"{type(e).__name__}: {e}"[:160] + f" — rebuild with {rebuild} or sync_vba.py push")
@@ -1577,7 +1600,10 @@ def revaa_apprev_ordinal_case(xl, wb, tmpdir: Path) -> Case:
         aa = num(run_macro(xl, "AppRevOrdinalFromText", "Rev AA"))
         cur = num(run_macro(xl, "AppRevOrdinal"))
         c.check("AppRevOrdinal Rev Z < Rev AA", z is not None and aa is not None and z < aa, f"z={z} aa={aa}")
-        c.check("current AppRev is AA ordinal", cur == aa, f"cur={cur} aa={aa}")
+        want = num(run_macro(xl, "AppRevOrdinalFromText", f"Rev {REV}"))
+        c.check(f"current AppRev is {REV} ordinal", cur == want and cur >= aa, f"cur={cur} want={want} aa={aa}")
+        if rev_at_least("AB"):
+            c.check("LayoutRevAtLeastAB true", bool(run_macro(xl, "LayoutRevAtLeastAB")), "")
         c.check("LayoutRevAtLeastAA true", bool(run_macro(xl, "LayoutRevAtLeastAA")), "")
         c.check("LayoutRevAtLeastZ true for AA", bool(run_macro(xl, "LayoutRevAtLeastZ")), "")
     except Exception as e:
@@ -1987,6 +2013,247 @@ def legacy_skid_case(xl, wb, tmpdir: Path) -> Case:
     return c
 
 
+# ---------------------------------------------------------------- Rev AB cases (runners, rounding, colours, rules)
+
+AB_ROUND = "CutRound=0.25;CutMinLen=6;RunnerMidOver=48"
+
+
+def _ab_generate(xl, wb, vals: dict, ovr: str = AB_ROUND, cells: dict | None = None) -> dict:
+    ws = wb.Worksheets(DES)
+    ws.Unprotect("")
+    for addr in OPTION_CELLS.values():
+        ws.Range(addr).MergeArea.ClearContents()
+    for a, v in (cells or {}).items():
+        ws.Range(a).MergeArea.Cells(1, 1).Value = v
+    set_inputs(xl, ws, {**BASE, **vals})
+    run_macro(xl, "SetTestInputOverrides", ovr)
+    run_macro(xl, "GenerateCrate", True)
+    xl.CalculateFull()
+    lum = [[ws.Cells(r, k).Value for k in range(2, 7)] for r in range(13, 43) if ws.Cells(r, 2).Value]
+    pan = [[ws.Cells(r, k).Value for k in range(15, 21)] for r in range(13, 43) if ws.Cells(r, 15).Value]
+    sw = wb.Worksheets("SW Export")
+    last = sw.Cells(sw.Rows.Count, 1).End(-4162).Row
+    hdr = [str(sw.Cells(1, k).Value or "") for k in range(1, 18)]
+    rows = [dict(zip(hdr, [sw.Cells(r, k).Value for k in range(1, 18)])) for r in range(2, last + 1)]
+    return dict(od=str(ws.Range("P10").Value or ""), pcs=(num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0),
+                price=num(ws.Range("C7").Value), t10=str(ws.Range("T10").Value or ""), j9=str(ws.Range("J9").Value or ""),
+                lum=lum, pan=pan, hdr=hdr, rows=rows,
+                cuts=(str(ws.Range("AH98").Value or ""), str(ws.Range("AI98").Value or "")))
+
+
+def _q(v, q=0.25) -> bool:
+    return v is not None and abs(v / q - round(v / q)) < 1e-6
+
+
+def revab_rounding_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revab_cut_rounding_equal_parts_sheet_widths")
+    try:
+        ref = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        c.check("reference OD unchanged 60 x 35 x 40.9375", ref["od"].startswith("60 x 35 x 40.9375"), ref["od"])
+        c.check("reference 67 pieces", ref["pcs"] == 67, f"{ref['pcs']:g}")
+        bad = [f"{r[0]} {r[2]}" for r in ref["lum"] if not _q(num(r[2]))]
+        c.check("reference lumber cuts on 1/4 in", not bad, "; ".join(bad)[:200])
+        badp = [f"{r[0]} {r[2]}x{r[3]}" for r in ref["pan"] if not (_q(num(r[2])) and _q(num(r[3])))]
+        c.check("reference panel cuts on 1/4 in", not badp, "; ".join(badp)[:200])
+        n_unique = len({(str(r[1]), round(num(r[2]) or 0, 4)) for r in ref["lum"]})
+        c.check("status line shows the unique-cut count", f"{n_unique} unique cuts" in ref["j9"], ref["j9"][:200])
+        c.check("Rule 4 result row filled", ref["cuts"][0] == "OK" and f"{n_unique} unique cut lengths" in ref["cuts"][1], str(ref["cuts"]))
+        pj = _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28, "M3": 0})
+        c.check("Peter 66x51x28 OD rounded to 70 x 55 x 35.9375", pj["od"].startswith("70 x 55 x 35.9375"), pj["od"])
+        c.check("Peter job note names the grown clear inside", "clear inside grown from 66 x 51 x 28" in pj["t10"], pj["t10"][:200])
+        bad = [f"{r[0]} {r[2]}" for r in pj["lum"] if not _q(num(r[2]))]
+        c.check("Peter job lumber cuts on 1/4 in", not bad, "; ".join(bad)[:200])
+        lg = _ab_generate(xl, wb, {"K2": 96, "M2": 48, "K3": 48, "M3": 0})
+        c.check("96x48x48 OD 100 x 52 x 55.9375", lg["od"].startswith("100 x 52 x 55.9375"), lg["od"])
+        ends = [r for r in lg["pan"] if str(r[0]).startswith("End wall")]
+        c.check("96x48x48 end wall pieces are full sheet width (48 in, no vertical seam)",
+                ends and all(abs((num(r[2]) or 0) - 48) < 1e-6 for r in ends), str(ends))
+        sides = [num(r[2]) for r in lg["pan"] if str(r[0]).startswith("Side wall")]
+        c.check("96x48x48 side wall seam on a half-sheet width (24 in piece)", 24.0 in sides, str(sides))
+        mids = {}
+        for r in lg["rows"]:
+            d = str(r.get("Description") or "")
+            if "mid rail piece" in d:
+                key = (str(r.get("Group")), round(abs((num(r.get("Z1")) or 0)), 3), round(abs((num(r.get("Y1")) or 0)), 3) if r.get("Group") == "SideRail" else round(abs((num(r.get("X1")) or 0)), 3))
+                mids.setdefault(key, set()).add(round(num(r.get("Length")) or 0, 4))
+        uneq = {k: v for k, v in mids.items() if len(v) > 1}
+        c.check("braces (mid rail pieces) in each wall row are one length", mids and not uneq, str(uneq)[:200] or f"{len(mids)} rows")
+        allcuts = [num(r.get("Length")) for r in lg["rows"] if r.get("Group") not in ("Notch",) and not str(r.get("Group", "")).startswith("Panel")
+                   and "diagonal" not in str(r.get("Description", ""))]
+        c.check("96x48x48 every lumber piece length on 1/4 in (SW Export)", all(_q(v) for v in allcuts), str([v for v in allcuts if not _q(v)][:6]))
+        off = _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28, "M3": 0}, ovr="CutRound=")
+        c.check("CutRound blank = Rev AA geometry (69.875 x 54.875)", off["od"].startswith("69.875 x 54.875 x 35.9375"), off["od"])
+    except Exception as e:
+        c.check("rounding case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, wb.Worksheets(DES), BASE)
+    return c
+
+
+def revab_runners_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revab_runners_1x4_under_skids")
+    try:
+        off = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        on = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}, cells={"AF82": "Yes"})
+        c.check("runners default off (AF82 blank)", not [r for r in off["rows"] if r.get("Group") == "Runner"], "")
+        run = [r for r in on["rows"] if r.get("Group") == "Runner"]
+        c.check("reference: 2 runners (35 in skids, no middle one)", len(run) == 2, str(len(run)))
+        c.check("runner profile 1x4, 3.5 x 0.75", all(str(r.get("ProfileKey")) == "1x4" and abs(num(r.get("FaceIn")) - 3.5) < 1e-6
+                                                         and abs(num(r.get("ThickIn")) - 0.75) < 1e-6 for r in run), str(run[:1])[:200])
+        c.check("runners along the full length at the skid ends", all(abs(num(r.get("Length")) - 60) < 1e-6 for r in run)
+                and sorted(round(num(r.get("Y1")), 4) for r in run) == [1.75, 33.25], str([(r.get("Y1"), r.get("Length")) for r in run]))
+        c.check("runners sit on the floor (z 0..0.75)", all(abs(num(r.get("Z1")) - 0.375) < 1e-6 for r in run), "")
+        def mkey(r):  # IDs shift when runners are added, so match on group / description / plan position
+            return (r.get("Group"), r.get("Description"), round(num(r.get("X1")) or 0, 4), round(num(r.get("Y1")) or 0, 4),
+                    round(num(r.get("X2")) or 0, 4), round(num(r.get("Y2")) or 0, 4))
+        zoff, zon = {}, {}
+        for rows_, dst, dz in ((off["rows"], zoff, 0.75), (on["rows"], zon, 0.0)):
+            for r in rows_:
+                if r.get("Group") != "Runner":
+                    dst.setdefault(mkey(r), []).append(round((num(r.get("Z1")) or 0) + dz, 4))
+        lift = [k for k in set(zoff) | set(zon) if sorted(zoff.get(k, [])) != sorted(zon.get(k, []))]
+        c.check("everything else lifted exactly 0.75 in", not lift and len(on["rows"]) == len(off["rows"]) + 2, str(lift[:5]))
+        c.check("OD height +0.75 (41.6875)", on["od"].startswith("60 x 35 x 41.6875"), on["od"])
+        sk_on = sorted((num(r.get("FaceIn")), num(r.get("ThickIn")), r.get("ThickAxis")) for r in on["rows"] if r.get("Group") == "Skid")
+        sk_off = sorted((num(r.get("FaceIn")), num(r.get("ThickIn")), r.get("ThickAxis")) for r in off["rows"] if r.get("Group") == "Skid")
+        c.check("fork opening height unchanged (same skids, only lifted; note says so)",
+                sk_on == sk_off and "fork opening height unchanged at" in on["t10"], on["t10"][:0])
+        c.check("pieces +2", on["pcs"] == off["pcs"] + 2, f"{off['pcs']:g} -> {on['pcs']:g}")
+        c.check("BOM line Runner 1x4 60 x 2", any(str(r[0]).startswith("Runner") and str(r[1]) == "1x4" and abs(num(r[2]) - 60) < 1e-6 and num(r[3]) == 2 for r in on["lum"]), str(on["lum"][-2:]))
+        c.check("T10 note: forks enter above the runners, opening height unchanged",
+                "Runners: 2 x 1x4" in on["t10"] and "fork opening height unchanged" in on["t10"], on["t10"][:200])
+        c.check("price TBD for 1x4: total excludes it (named)", "1x4" in on["t10"] + str(wb.Worksheets(DES).Range("D7").Value or ""), str(wb.Worksheets(DES).Range("D7").Value))
+        sl = wb.Worksheets("Stock Lumber")
+        stock = {int(num(sl.Cells(r, 2).Value) or 0): (str(sl.Cells(r, 3).Value), str(sl.Cells(r, 6).Value)) for r in range(5, 105) if str(sl.Cells(r, 1).Value or "").strip() == "1x4"}
+        c.check("Stock Lumber 1x4 at 96 / 120 / 144, active, price TBD", all(stock.get(L, ("", ""))[0] == "Yes" and stock.get(L, ("", ""))[1] == "TBD" for L in (96, 120, 144)), str(stock))
+        pj = _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28, "M3": 0}, cells={"AF82": "Yes"})
+        run = sorted(round(num(r.get("Y1")), 4) for r in pj["rows"] if r.get("Group") == "Runner")
+        c.check("Peter job (55 in skids > 48): 3 runners incl. a middle one", run == [1.75, 27.5, 53.25], str(run))
+        c.check("Peter job OD 70 x 55 x 36.6875", pj["od"].startswith("70 x 55 x 36.6875"), pj["od"])
+        c.check("runner rows carry the Runners colour", all(str(r.get("Color") or "") == "90;90;90" for r in pj["rows"] if r.get("Group") == "Runner"), "")
+    except Exception as e:
+        c.check("runners case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, wb.Worksheets(DES), BASE)
+    return c
+
+
+def revab_runners_fourway_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revab_runners_clear_of_4way_openings")
+    try:
+        d = _ab_generate(xl, wb, {"K2": 48, "M2": 40, "K3": 36, "M3": 0}, cells={"AF64": "4x4", "AF80": "4-way", "AF82": "Yes"})
+        run = [r for r in d["rows"] if r.get("Group") == "Runner"]
+        notches = [r for r in d["rows"] if r.get("Group") == "Notch"]
+        spans = sorted({(round(min(num(n.get("Y1")), num(n.get("Y2"))), 4), round(max(num(n.get("Y1")), num(n.get("Y2"))), 4)) for n in notches})
+        clash = []
+        for r in run:
+            y = num(r.get("Y1"))
+            for a, b in spans:
+                if y + 1.75 > a + 1e-6 and y - 1.75 < b - 1e-6:
+                    clash.append((y, a, b))
+        c.check("4-way: runners present", len(run) >= 2, str(len(run)))
+        c.check("4-way: no runner crosses a fork opening (notch span)", not clash and spans, f"{clash} spans {spans}")
+        c.check("4-way: notches lifted with the skids", all(abs(num(n.get("Z1")) - (0.75 + 0.75)) < 1e-6 for n in notches), str([n.get("Z1") for n in notches][:3]))
+    except Exception as e:
+        c.check("4-way runners case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        ws = wb.Worksheets(DES)
+        for a in ("AF64", "AF80", "AF82"):
+            ws.Range(a).MergeArea.ClearContents()
+        set_inputs(xl, ws, BASE)
+    return c
+
+
+def revab_colors_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revab_sw_colours_from_table")
+    ws = wb.Worksheets(DES)
+    old = ws.Range("AH106").Value
+    try:
+        rng = wb.Names("SWColorTable").RefersToRange
+        labels = [str(rng.Cells(r, 1).Value) for r in range(1, rng.Rows.Count + 1)]
+        c.check("colour table rows (editable, in the rules area)", labels == ["Skids", "Stringers", "Deck", "OSB walls", "Wall frames", "Lid", "Braces", "Runners"], str(labels))
+        c.check("colour table sits in AD106:AH113", rng.Address.replace("$", "") == "AD106:AH113", rng.Address)
+        d = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        c.check("SW Export has a Color column", d["hdr"][16] == "Color", str(d["hdr"]))
+        want = {"Skid": "110;70;40", "Stringer": "160;100;50", "Deck": "222;184;135", "PanelSide": "230;205;150", "PanelEnd": "230;205;150",
+                "SideVert": "190;140,80".replace(",", ";"), "PanelLid": "150;170;110", "LidCleat": "150;170;110"}
+        bad = [(r.get("Group"), r.get("Color")) for r in d["rows"] if r.get("Group") in want and str(r.get("Color")) != want[r.get("Group")]]
+        c.check("each group coloured from the table", not bad, str(bad[:4]))
+        braces = {str(r.get("Color")) for r in d["rows"] if "mid rail piece" in str(r.get("Description"))}
+        c.check("mid rail pieces use the Braces colour", braces == {"200;110;60"}, str(braces))
+        ws.Range("AH106").Value = "10,20,30"
+        d2 = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        c.check("editing the table recolours the export (not hardcoded)", all(str(r.get("Color")) == "10;20;30" for r in d2["rows"] if r.get("Group") == "Skid"), "")
+        mac = (ROOT / "sw_macros" / "ExportCrateWeldment.bas").read_text(encoding="utf-8")
+        c.check("macro reads the colour from the CSV (no RGB constants per group)", "cols(16)" in mac and "ApplyColor" in mac and "110" not in mac.split("Function ApplyColor")[1][:1500], "")
+        c.check("macro has a Runners folder", '"Runners"' in mac, "")
+    except Exception as e:
+        c.check("colours case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        ws.Range("AH106").Value = old
+        set_inputs(xl, ws, BASE)
+    return c
+
+
+def revab_rule1_note_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revab_rule1_note_uses_real_bays")
+    try:
+        ref = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        pj = _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28, "M3": 0})
+        for nm, d in (("reference", ref), ("Peter job", pj)):
+            c.check(f"{nm}: no stale 'bays were up to 53 x 56.125'", "bays were up to" not in d["t10"], d["t10"][:120])
+            c.check(f"{nm}: note gives the crate's own bays", "largest bays without rule 1: walls" in d["t10"], "")
+        m1 = re.search(r"without rule 1: walls ([\d.]+) x ([\d.]+) in", ref["t10"])
+        m2 = re.search(r"without rule 1: walls ([\d.]+) x ([\d.]+) in", pj["t10"])
+        c.check("reference and Peter job bays differ", m1 and m2 and m1.groups() != m2.groups(), f"{m1 and m1.groups()} vs {m2 and m2.groups()}")
+        c.check("reference bays without rule 1 = 53 x 29 (60 in wall between the corner verticals)", m1 and m1.groups() == ("53", "29"), str(m1 and m1.groups()))
+    except Exception as e:
+        c.check("rule 1 note case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, wb.Worksheets(DES), BASE)
+    return c
+
+
+def revab_rule4_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revab_rule4_short_and_overstock_cuts")
+    try:
+        d = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}, ovr=AB_ROUND.replace("CutMinLen=6", "CutMinLen=13"))
+        c.check("cuts under CutMinLen flagged as a WARNING", "Rule 4:" in d["t10"] and "under 13 in" in d["t10"], d["t10"][:200])
+        c.check("Rule 4 needs attention", d["cuts"][0] == "needs attention", str(d["cuts"]))
+        c.check("status line flags the cuts", "cuts need attention" in d["j9"], d["j9"][:200])
+        sp = _ab_generate(xl, wb, {"K2": 150, "M2": 40, "K3": 40, "M3": 0},
+                          ovr=AB_ROUND + ";ScabLenFactor=4;SpliceKeepOut=6;SpliceStagger=24;SpliceFastPerSide=6")
+        c.check("members longer than the longest stock flagged (spliced)", "longer than the longest stock are spliced" in sp["t10"] and "spliced)" in sp["cuts"][1], sp["cuts"][1])
+        badp = [f"{r[0]} {r[2]}" for r in sp["lum"] if not _q(num(r[2]))]
+        c.check("spliced pieces and scabs on 1/4 in", not badp, "; ".join(badp)[:200])
+        lg = _ab_generate(xl, wb, {"K2": 300, "M2": 40, "K3": 40, "M3": 0},
+                          ovr=AB_ROUND + ";ScabLenFactor=4;SpliceKeepOut=6;SpliceStagger=24;SpliceFastPerSide=6")
+        c.check("cuts over 2 x stock flagged by rule 4", "longer than the longest stock:" in lg["t10"] and lg["cuts"][0] == "needs attention", lg["cuts"][1])
+    except Exception as e:
+        c.check("rule 4 case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, wb.Worksheets(DES), BASE)
+    return c
+
+
+def revab_setup_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revab_setup_cells")
+    ws = wb.Worksheets(DES)
+    try:
+        c.check("opt_Runners -> AF82", wb.Names("opt_Runners").RefersTo.replace("$", "").endswith("!AF82"), wb.Names("opt_Runners").RefersTo)
+        c.check("runner option label", "Runners" in str(ws.Range("AD82").Value), str(ws.Range("AD82").Value))
+        c.check("runner option list No,Yes", str(ws.Range("AF82").Validation.Formula1) == "No,Yes", str(ws.Range("AF82").Validation.Formula1))
+        for nm, addr, v in (("CutRound", "AH101", 0.25), ("CutMinLen", "AH102", 6), ("RunnerMidOver", "AH103", 48), ("RuleCuts", "AH98", None)):
+            ref = wb.Names(nm).RefersTo.replace("$", "")
+            c.check(f"{nm} -> {addr}", ref.endswith("!" + addr), ref)
+            if v is not None:
+                c.check(f"{nm} default {v}", num(ws.Range(addr).Value) == v, str(ws.Range(addr).Value))
+        c.check("print area covers the colour table", "113" in str(ws.PageSetup.PrintArea), str(ws.PageSetup.PrintArea))
+    except Exception as e:
+        c.check("setup case ran", False, f"{type(e).__name__}: {e}"[:200])
+    return c
+
+
 def main() -> int:
     args = sys.argv[1:]
     only = None
@@ -1995,8 +2262,12 @@ def main() -> int:
         only = re.compile(args[i + 1], re.I)
         del args[i:i + 2]
     wb_path = Path(args[0]).resolve() if args else DEFAULT_WB
-    global REV
+    global REV, LEGACY_ROUND_OFF
     REV = workbook_rev(wb_path)
+    if rev_at_least("AB"):
+        LEGACY_ROUND_OFF = True
+        OPTION_LISTS["opt_Runners"] = ("No", "Yes")
+        OPTION_CELLS["opt_Runners"] = "AF82"
     started = datetime.now()
     tmpdir = Path(tempfile.mkdtemp(prefix="crate_tests_"))
     tmp = tmpdir / wb_path.name
@@ -2091,6 +2362,21 @@ def main() -> int:
                                 c = Case(fn.__name__)
                                 c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
                                 cases.append(c)
+                    if rev_at_least("AB"):
+                        for fn in (revab_setup_case, revab_rounding_case, revab_runners_case, revab_runners_fourway_case,
+                                   revab_colors_case, revab_rule1_note_case, revab_rule4_case):
+                            print(f"running {fn.__name__}", flush=True)
+                            try:
+                                cases.append(fn(xl, wb, tmpdir))
+                            except Exception as e:
+                                c = Case(fn.__name__)
+                                c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
+                                cases.append(c)
+                            finally:
+                                try:
+                                    run_macro(xl, "SetTestInputOverrides", "")
+                                except Exception:
+                                    pass
                     cases.append(p8_blank_saved_case(xl, wb_path, tmpdir))
         finally:
             try:

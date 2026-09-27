@@ -576,7 +576,7 @@ Private Sub AA_StatusRow(ByVal ws As Worksheet)
 End Sub
 
 Private Sub AA_SetPrintArea(ByVal ws As Worksheet)
-    ws.PageSetup.PrintArea = "$A$1:$AN$103"
+    If LayoutRevAtLeastAB() Then ws.PageSetup.PrintArea = "$A$1:$AN$113" Else ws.PageSetup.PrintArea = "$A$1:$AN$103"  ' Rev AB: colour table rows 105-113
 End Sub
 
 Private Sub AA_FixRow8Buttons(ByVal ws As Worksheet)

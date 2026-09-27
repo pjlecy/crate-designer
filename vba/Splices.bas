@@ -38,6 +38,7 @@ Private gGusT As Double, gGusSet As Boolean, gGusMat As String
 Private gLift As Double, gLiftSet As Boolean
 Private gKo As Double, gKoSet As Boolean
 Private gStag As Double, gStagSet As Boolean
+Private mG As Double                 ' joint / scab grid per inch: 8 (1/8 in) or 1 / CutRound (Rev AB)
 
 ' ---------------------------------------------------------------- INPUT cells
 
@@ -162,6 +163,11 @@ Public Sub SpliceBegin()
     If gStag < 0 Then gStagSet = False
     gGusMat = ""
     If gGusSet Then gGusMat = GussetMaterial(gGusT)
+    Dim cq As Double
+    mG = 8
+    If ShopNum("CutRound", cq) Then
+        If cq >= 0.125 - 0.000001 And cq <= 2 Then mG = 1# / cq
+    End If
 End Sub
 
 ' True when member idx of line key was spliced; u = joint distance from the member start.
@@ -265,7 +271,8 @@ Private Function FindJoint(ByVal lo As Double, ByVal hi As Double, ByVal center 
     ByVal avoid As Double, ByVal minDist As Double, ByRef best As Double) As Boolean
     Dim u As Double, k As Long, ok As Boolean, bestD As Double
     bestD = 1E+99
-    u = -Int(-lo * 8 - 0.000001) / 8
+    If mG <= 0 Then mG = 8
+    u = -Int(-lo * mG - 0.000001) / mG
     Do While u <= hi + 0.000001
         ok = True
         For k = 1 To nK
@@ -273,7 +280,7 @@ Private Function FindJoint(ByVal lo As Double, ByVal hi As Double, ByVal center 
         Next k
         If ok And avoid >= 0 Then ok = (Abs(u - avoid) >= minDist - 0.000001)
         If ok And Abs(u - center) < bestD - 0.000001 Then bestD = Abs(u - center): best = u: FindJoint = True
-        u = u + 0.125
+        u = u + 1# / mG
     Loop
 End Function
 
@@ -332,12 +339,13 @@ Private Sub PlanPly(ByVal key As String, ByVal base As String, ByVal prof As Str
     If gKo > lo Then lo = gKo
     hi = ls
     If cut - gKo < hi Then hi = cut - gKo
-    For stepN = 0 To CLng(cut * 8)
+    If mG <= 0 Then mG = 8
+    For stepN = 0 To CLng(cut * mG)
         For s = -1 To 1 Step 2
-            u0 = Round(cut / 2# * 8, 0) / 8 + s * stepN * 0.125
+            u0 = Round(cut / 2# * mG, 0) / mG + s * stepN / mG
             ok = True
             For p = 1 To nPly
-                u(p) = Round((u0 + (p - (nPly + 1) / 2#) * gStag) * 8, 0) / 8
+                u(p) = Round((u0 + (p - (nPly + 1) / 2#) * gStag) * mG, 0) / mG
                 If u(p) < lo - 0.000001 Or u(p) > hi + 0.000001 Then ok = False
             Next p
             For p = 1 To nPly - 1
@@ -393,7 +401,7 @@ Private Sub PlanOver(ByVal key As String, ByVal base As String, ByVal prof As St
     ' Joints on the 1/8 in cut grid: within 1/16 in of the support centre, still over the support.
     ' A centre exactly between two grid points goes to the lower one, as FindJoint does.
     For k = 1 To nSup
-        sup(k) = Int(sup(k) * 8 + 0.5 - 0.000001) / 8
+        sup(k) = Int(sup(k) * mG + 0.5 - 0.000001) / mG
     Next k
     For k = 1 To nSup
         If sup(k) >= lo - 0.000001 And sup(k) <= hi + 0.000001 Then
@@ -456,7 +464,8 @@ Private Sub PlanScab(ByVal key As String, ByVal base As String, ByVal prof As St
     desc = base & " " & prof
     depth = ProfFace(prof)
     solid = heavy Or Not gGusSet Or Len(gGusMat) = 0
-    scab = Round(gScabF * depth * 8, 0) / 8
+    If mG <= 0 Then mG = 8
+    scab = Round(gScabF * depth * mG, 0) / mG
     lo = cut - ls
     If gKo > lo Then lo = gKo
     If scab / 2# > lo Then lo = scab / 2#

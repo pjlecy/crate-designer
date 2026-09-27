@@ -68,7 +68,8 @@ Private Type CrateMember
     sizeTxt As String      ' panels: sheet size, smaller first ("36x60")
     longSide As Double     ' panels: larger sheet extent
     nm As String           ' feature (and body) name
-    fold As Long           ' 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other
+    fold As Long           ' 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other, 6 Runners
+    colr As String         ' Rev AB: colour "R;G;B" (column Q), from the Designer SW MODEL COLORS table
     cutKey As String       ' profile|length or panel|material|thickness|size
     cutTxt As String       ' "2x6 x 35" / "OSB 36x60"
     matTxt As String       ' cut-list Description: "2x6" / "OSB 7/16"
@@ -80,6 +81,11 @@ End Type
 Private swApp As Object
 Private gRootOverride As String   ' Excel direct build: designer folder (skips macro-path / crate_root.txt)
 Private gQuiet As Boolean         ' True: collect messages in gSummary, no MsgBox
+Private gColorOk As Long, gColorFail As Long   ' Rev AB: bodies coloured from the CSV Color column
+' Rev AB: applying the colours in SolidWorks is OFF until it is tested in a spare SolidWorks session. The first
+' Rev AB e2e run (26 Sep 2026 7:17 PM) crashed SolidWorks (slduiu.dll) about 5 s into the build, right where the
+' first ApplyColor call runs. The CSV Color column (from the Designer SW MODEL COLORS table) is still read.
+Private Const APPLY_SW_COLOURS As Boolean = False
 Private gSummary As String
 Private gBuildOk As Boolean
 Private gProfMap As Object   ' key -> Array(widthIn, heightIn, fileName)
@@ -751,7 +757,39 @@ Private Function HasPrefix(ByVal s As String, ByVal prefix As String) As Boolean
     HasPrefix = (Left$(s, Len(prefix)) = prefix)
 End Function
 
-' Feature tree folder for a CSV group: 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other.
+' Rev AB: colour a body feature from "R;G;B" (0-255). Feature appearance first, face colours as fallback.
+Private Function ApplyColor(ByVal feat As Object, ByVal colr As String) As Boolean
+    Dim p As Variant, v(0 To 8) As Double, i As Long, ok As Boolean, faces As Variant, f As Variant, got As Variant
+    p = Split(Replace(colr, ",", ";"), ";")
+    If UBound(p) <> 2 Then Exit Function
+    For i = 0 To 2
+        v(i) = Val(p(i)) / 255#
+        If v(i) < 0 Or v(i) > 1 Then Exit Function
+    Next i
+    v(3) = 1: v(4) = 1: v(5) = 0.3: v(6) = 0.3: v(7) = 0: v(8) = 0
+    On Error Resume Next
+    ok = feat.SetMaterialPropertyValues2(v, 2, Empty)
+    If Not ok Then
+        Err.Clear
+        got = feat.GetMaterialPropertyValues2(1, Empty)
+        If IsArray(got) Then ok = (Abs(got(0) - v(0)) < 0.01 And Abs(got(1) - v(1)) < 0.01 And Abs(got(2) - v(2)) < 0.01)
+    End If
+    If Not ok Then
+        faces = feat.GetFaces
+        If IsArray(faces) Then
+            ok = True
+            For Each f In faces
+                Err.Clear
+                f.MaterialPropertyValues = v
+                If Err.Number <> 0 Then ok = False
+            Next f
+        End If
+    End If
+    On Error GoTo 0
+    ApplyColor = ok
+End Function
+
+' Feature tree folder for a CSV group: 1 Base, 2 Side walls, 3 End walls, 4 Lid, 5 Other, 6 Runners (Rev AB).
 Private Function FolderOf(ByVal grp As String) As Long
     Dim g As String
     g = LCase$(Trim$(grp))
@@ -763,13 +801,15 @@ Private Function FolderOf(ByVal grp As String) As Long
         FolderOf = 3
     ElseIf HasPrefix(g, "lid") Or HasPrefix(g, "panellid") Then
         FolderOf = 4
+    ElseIf HasPrefix(g, "runner") Then
+        FolderOf = 6
     Else
         FolderOf = 5
     End If
 End Function
 
 Private Function FolderName(ByVal f As Long) As String
-    FolderName = Choose(f, "Base", "Side walls", "End walls", "Lid", "Other")
+    FolderName = Choose(f, "Base", "Side walls", "End walls", "Lid", "Other", "Runners")
 End Function
 
 ' Panel material for names: "OSB", else the ProfileKey upper-cased without its thickness ("PLY 3/4" -> "PLY").
@@ -929,7 +969,7 @@ NextCx:
         bk(i) = g: s1(i) = cx(i): s2(i) = 0#
         Select Case g
             Case "skid", "deck", "panellid"
-            Case "stringer", "lidcleat": s1(i) = cy(i)
+            Case "stringer", "lidcleat", "runner": s1(i) = cy(i)
             Case "lidcross": s2(i) = cy(i)
             Case "siderail": bk(i) = g & sd: s1(i) = cz(i): s2(i) = cx(i)
             Case "sidevert", "panelside": bk(i) = g & sd
@@ -970,6 +1010,7 @@ NextPair:
             n = CountIn(i, bk)
             Select Case g
                 Case "stringer": nm = "Stringer " & r & " " & gMem(i).cutTxt
+                Case "runner": nm = "Runner " & r & " " & gMem(i).cutTxt
                 Case "deck": nm = "Deck " & Format(r, "00") & " " & gMem(i).cutTxt
                 Case "siderail": nm = "Side " & sd & " rail " & r & " " & gMem(i).cutTxt
                 Case "sidevert": nm = "Side " & sd & " vert " & r & " " & gMem(i).cutTxt
@@ -1205,7 +1246,7 @@ Private Sub ExportCrateWeldment()
     Dim p1(0 To 2) As Double, p2(0 To 2) As Double, bbLo(0 To 2) As Double, bbHi(0 To 2) As Double
     Dim lo As Double, hi As Double, half As Double, sx As Double, sy As Double, sz As Double, groups As String
     Dim midX As Double, midY As Double
-    Dim structFeats As Collection, folderFeats(1 To 5) As Collection, folderOk(1 To 5) As Boolean
+    Dim structFeats As Collection, folderFeats(1 To 6) As Collection, folderOk(1 To 6) As Boolean
     Dim structFolderOk As Boolean
     Dim targets As Object, draw As Collection
 
@@ -1221,7 +1262,7 @@ Private Sub ExportCrateWeldment()
         Exit Sub
     End If
 
-    ' CSV: MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis,SpliceID
+    ' CSV: MemberID,Group,ProfileKey,QtyInstance,X1,Y1,Z1,X2,Y2,Z2,Length,Description,FaceIn,ThickIn,ThickAxis,SpliceID[,Color]
     Set dict = CreateObject("Scripting.Dictionary")
     Set grpCount = CreateObject("Scripting.Dictionary")
     gN = 0
@@ -1254,6 +1295,8 @@ Private Sub ExportCrateWeldment()
         gMem(gN).isNotch = (grp = "notch")
         gMem(gN).notchTarget = ""
         If gMem(gN).isNotch And UBound(cols) >= 15 Then gMem(gN).notchTarget = Trim$(cols(15))
+        gMem(gN).colr = ""
+        If UBound(cols) >= 16 Then gMem(gN).colr = Trim$(cols(16))
         If Not gMem(gN).isNotch Then
             ' Bounding box in CSV axes (angled members: end points only, they sit inside the frame)
             ta = InStr("XYZ", Left$(axis & " ", 1)) - 1
@@ -1304,6 +1347,7 @@ Cont:
     gUsed.CompareMode = vbTextCompare
     gDupFixed = 0: gRenameFail = 0: gPropFail = 0
     gNotchCuts = 0: gNotchFail = 0
+    gColorOk = 0: gColorFail = 0
     midX = (bbLo(0) + bbHi(0)) / 2#
     midY = (bbLo(1) + bbHi(1)) / 2#
     NameMembers midX, midY
@@ -1387,7 +1431,7 @@ Cont:
     Next k
 
     ' Solid boxes in folder order (CSV order inside a folder), so each folder's features are consecutive.
-    For f = 1 To 5
+    For f = 1 To 6
         Set folderFeats(f) = New Collection
         For i = 1 To gN
             If gMem(i).isNotch Then GoTo NextBox
@@ -1404,6 +1448,9 @@ Cont:
                     actual = RenameFeat(feat, gMem(i).nm)
                     If Len(actual) > 0 Then nameIdx(actual) = i
                     folderFeats(f).Add feat
+                    If APPLY_SW_COLOURS And Len(gMem(i).colr) > 0 Then
+                        If ApplyColor(feat, gMem(i).colr) Then gColorOk = gColorOk + 1 Else gColorFail = gColorFail + 1
+                    End If
                 End If
             End If
 NextBox:
@@ -1423,7 +1470,7 @@ OrphanOk:
     Next i
 
     If structFeats.Count > 0 Then structFolderOk = MakeFolder(Part, structFeats, "Structural members")
-    For f = 1 To 5
+    For f = 1 To 6
         If folderFeats(f).Count > 0 Then folderOk(f) = MakeFolder(Part, folderFeats(f), FolderName(f))
     Next f
     Part.ForceRebuild3 True
@@ -1440,8 +1487,8 @@ OrphanOk:
     MapPoint sx, sy, sz
 
     foldTxt = "Folders: "
-    For f = 1 To 5
-        If f < 5 Or folderFeats(5).Count > 0 Then
+    For f = 1 To 6
+        If f < 5 Or folderFeats(f).Count > 0 Then
             foldTxt = foldTxt & IIf(f > 1, ", ", "") & FolderName(f) & " " & folderFeats(f).Count
             If folderFeats(f).Count > 0 And Not folderOk(f) Then foldTxt = foldTxt & " (folder FAILED)"
         End If
@@ -1465,6 +1512,7 @@ OrphanOk:
     If gPropFail > 0 Then msg = msg & vbCrLf & "Cut-list properties not written: " & gPropFail
     If gNotchCuts > 0 Then msg = msg & vbCrLf & "4-way notch cuts applied: " & gNotchCuts
     If gNotchFail > 0 Then msg = msg & vbCrLf & "Notch cuts FAILED: " & gNotchFail
+    If gColorOk + gColorFail > 0 Then msg = msg & vbCrLf & "Colours applied: " & gColorOk & IIf(gColorFail > 0, " (FAILED " & gColorFail & ")", "")
     msg = msg & vbCrLf & vbCrLf & cutTxt & vbCrLf & vbCrLf & _
           "Reference crate (inside 56.125 x 31.125 x 33): 44 bodies, 60 x 35 x 40.9375 in" & _
           IIf(MATCH_REFERENCE_AXES, " (35 x 40.9375 x 60 in these axes)", "") & "," & vbCrLf & _

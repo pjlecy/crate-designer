@@ -19,6 +19,10 @@ Private Const MIN_BLOCK As Double = 3.5          ' 4-way: least end / middle ski
 Private Const MIN_ABOVE_NOTCH As Double = 2#     ' 4-way: least solid skid left above a notch
 Private Const TIER_B_SKID As Double = 3.5        ' tier B: skid height, or solid skid width
 Private Const MAX_UNBRACED_STR As Double = 5.5   ' taller on-edge stringers under a plywood deck get a warning
+Public Const RUNNER_PROF As String = "1x4"       ' Rev AB optional runners under the skids (actual 0.75 x 3.5)
+Public Const RUNNER_T As Double = 0.75
+Public Const RUNNER_W As Double = 3.5
+Private mCutQ As Double                          ' Rev AB: member / panel cuts floored to this (0 = off)
 
 Public Type CrateGeom
     palletOnly As Boolean
@@ -159,6 +163,12 @@ Public Type CrateGeom
     warn As String
     note As String
     fail As String
+    runners As Boolean
+    runnerMid As Double
+    nRun As Long
+    runY(1 To 3) As Double
+    cutQ As Double
+    cutMin As Double
 End Type
 
 ' Members (one row per physical piece before splicing) and sheathing panel pieces of the current crate.
@@ -332,6 +342,12 @@ Private Sub LoadHouseInputs(ByRef g As CrateGeom)
     g.joistSpSet = ShopNum("LidJoistMaxSp", g.joistSp)
     If g.joistSp <= 0 Then g.joistSpSet = False
     g.weightSet = WeightInput(ShopText("JobWeight"), g.weight, wtCls)
+    ' Rev AB manufacturability and runners (cells absent on older revs = off)
+    g.runners = (OptionValue(g, "opt_Runners") = "Yes")
+    If Not ShopNum("RunnerMidOver", g.runnerMid) Then g.runnerMid = 0
+    If Not ShopNum("CutRound", g.cutQ) Then g.cutQ = 0
+    If g.cutQ < 0.0625 - EPS Or g.cutQ > 2 + EPS Then g.cutQ = 0
+    If Not ShopNum("CutMinLen", g.cutMin) Then g.cutMin = 0
 End Sub
 
 ' ---------------------------------------------------------------- geometry
@@ -357,6 +373,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     If g.hasWalls Then g.ts = SheathThick(g.wallMat) Else g.ts = 0
     If g.hasLid Then g.tl = SheathThick(g.lidMat) Else g.tl = 0
     If g.palletOnly Then g.bo = 0 Else g.bo = g.tFrame + g.ts
+    If g.cutQ > 0 Then RoundClearToCuts g
     g.ODL = g.l + 2# * g.bo
     g.ODW = g.w + 2# * g.bo
     g.zDeck = g.hSkid + g.tStr + g.tDeck
@@ -373,6 +390,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     End If
     g.Hside = g.zWallTop - g.hSkid
     g.Hend = g.zWallTop - g.hSkid - g.tStr
+    If g.runners Then g.ODH = g.ODH + RUNNER_T
     g.diagForced = (Not g.palletOnly And Not g.hasWalls)
 
     If g.swapped Then AddNote g, "Clear width " & NumTxt(cW) & " is more than clear length " & NumTxt(cL) & _
@@ -467,6 +485,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
         AddNote g, "Stackable lid is on but the lid material is (none): no lid joists"
     End If
     PlanAllSeams g
+    If g.runners Then PlanRunners g
     CheckForkAndTier g
     EvaluateRule1 g, panelSpan, rule1Off
 End Sub
@@ -713,7 +732,7 @@ End Function
 
 Private Sub PlanAllSeams(ByRef g As CrateGeom)
     Dim ca() As Double, cb() As Double, nca As Long, ncb As Long, i As Long, k As Long, ok As Boolean
-    Dim zs As String, j As Long
+    Dim zs As String, j As Long, ew0 As Double, ew1 As Double
     g.sideOver = False: g.endOver = False: g.lidOver = False
     ReDim gSideU(0 To 1): ReDim gSideV(0 To 1): ReDim gEndU(0 To 1): ReDim gEndV(0 To 1): ReDim gLidU(0 To 1): ReDim gLidV(0 To 1)
     gSideNU = 0: gSideNV = 0: gEndNU = 0: gEndNV = 0: gLidNU = 0: gLidNV = 0
@@ -744,7 +763,10 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         nca = 0: ncb = 0
         For i = 2 To g.nVE - 1: nca = nca + 1: ca(nca) = g.veY(i) + g.veF(i) / 2#: Next i
         For i = 2 To g.nRE - 1: ncb = ncb + 1: cb(ncb) = g.reZ(i) + g.reF(i) / 2#: Next i
-        ok = PlanPanel(g.bo, g.bo + g.w, g.hSkid + g.tStr, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gEndU, gEndNU, gEndV, gEndNV)
+        ' Rev AB: the end panel is cut to the CutRound grid (centred), so plan its seams on that width
+        ew0 = g.bo: ew1 = g.bo + g.w
+        If g.cutQ > 0 Then ew0 = g.bo + (g.w - FloorQ(g.w, g.cutQ)) / 2#: ew1 = ew0 + FloorQ(g.w, g.cutQ)
+        ok = PlanPanel(ew0, ew1, g.hSkid + g.tStr, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gEndU, gEndNU, gEndV, gEndNV)
         If Not ok Then
             g.endOver = True
             AddWarn g, "End wall panel " & NumTxt(g.w) & " x " & NumTxt(g.Hend) & " is larger than the " & NumTxt(g.wallSS) & " x " & _
@@ -760,6 +782,10 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
                 If Abs(g.reZ(i) + g.reF(i) / 2# - gEndV(k)) < 0.000001 Then g.reF(i) = g.seamF: g.reZ(i) = gEndV(k) - g.seamF / 2#: g.reS(i) = True
             Next i
         Next k
+        If g.cutQ > 0 Then
+            MfgWall g, g.vsX, g.vsF, g.nVS, 0, g.ODL, 0, g.rsZ, g.rsF, g.nRS, g.hSkid, g.zWallTop, gSideU, gSideNU, gSideV, gSideNV, g.wallSL, g.wallSS, g.sideOver, "side wall"
+            MfgWall g, g.veY, g.veF, g.nVE, g.bo, g.bo + g.w, ew0, g.reZ, g.reF, g.nRE, g.hSkid + g.tStr, g.zWallTop, gEndU, gEndNU, gEndV, gEndNV, g.wallSL, g.wallSS, g.endOver, "end wall"
+        End If
         For k = 1 To gSideNV - 1
             For j = 1 To gEndNV - 1
                 If Abs(gSideV(k) - gEndV(j)) < g.mF - EPS Then zs = zs & IIf(Len(zs) > 0, ", ", "") & NumTxt(gSideV(k)) & "/" & NumTxt(gEndV(j))
@@ -790,6 +816,7 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
                 If Abs(g.llY(i) + g.llF(i) / 2# - gLidV(k)) < 0.000001 Then g.llF(i) = g.lidSeamF: g.llY(i) = gLidV(k) - g.lidSeamF / 2#: g.llS(i) = True
             Next i
         Next k
+        If g.cutQ > 0 Then MfgWall g, g.lxX, g.lxF, g.nLX, 0, g.ODL, 0, g.llY, g.llF, g.nLL, 0, g.ODW, gLidU, gLidNU, gLidV, gLidNV, g.lidSL, g.lidSS, g.lidOver, "lid"
     End If
 End Sub
 
@@ -805,6 +832,7 @@ Private Sub AddMem(ByVal key As String, ByVal group As String, ByVal desc As Str
     gMemX1(gMemN) = x1: gMemY1(gMemN) = y1: gMemZ1(gMemN) = z1
     gMemX2(gMemN) = x2: gMemY2(gMemN) = y2: gMemZ2(gMemN) = z2
     gMemCut(gMemN) = Sqr((x2 - x1) ^ 2 + (y2 - y1) ^ 2 + (z2 - z1) ^ 2)
+    If mCutQ > 0 And gMemCut(gMemN) > EPS Then FloorMemCut gMemN
     gMemFace(gMemN) = face: gMemThick(gMemN) = thick: gMemAxis(gMemN) = axis
     gMemMode(gMemN) = mode: gMemScabs(gMemN) = scabs: gMemLift(gMemN) = liftLen: gMemSup(gMemN) = sup
 End Sub
@@ -818,6 +846,7 @@ Private Sub AddPnl(ByVal group As String, ByVal desc As String, ByVal mat As Str
     gPnlX1(gPnlN) = x1: gPnlY1(gPnlN) = y1: gPnlZ1(gPnlN) = z1
     gPnlX2(gPnlN) = x2: gPnlY2(gPnlN) = y2: gPnlZ2(gPnlN) = z2
     gPnlT(gPnlN) = t: gPnlAxis(gPnlN) = axis: gPnlNote(gPnlN) = note
+    If mCutQ > 0 Then FloorPanel gPnlN
 End Sub
 
 Private Sub AddNotch(ByVal x As Double, ByVal y1 As Double, ByVal y2 As Double, ByVal z As Double, ByVal face As Double, _
@@ -858,6 +887,7 @@ Public Sub BuildHouseMembers(ByRef g As CrateGeom)
     Dim sc As Long, yWall As Double, xc As Double, prof As String, nc As Long, c(1 To 2) As Double, f As Double
     Dim nFull As Long, yA As Double, yB As Double, yC As Double, yD As Double
     gMemN = 0: gPnlN = 0: gNotchN = 0
+    mCutQ = g.cutQ
 
     ' Skids across W (along Y): plies stacked on Z, or one solid member
     If g.fourWay Then
@@ -921,7 +951,7 @@ Public Sub BuildHouseMembers(ByRef g As CrateGeom)
                 g.deckY0 + g.deckLen, z, g.fillerW, g.tDeck, "Z", "OVER", 0, 0, "STR"
         End If
     End If
-    If g.palletOnly Then BuildPanels g: Exit Sub
+    If g.palletOnly Then BuildPanels g: FinishBase g: Exit Sub
 
     If g.hasWalls Then sc = 1 Else sc = 2
     ' Side walls (Y = 0 and Y = OD_W): frame in Y 0..t_frame outside the sheathing
@@ -1024,6 +1054,7 @@ Public Sub BuildHouseMembers(ByRef g As CrateGeom)
         Next i
     End If
     BuildPanels g
+    FinishBase g
 End Sub
 
 Private Function PieceNote(ByVal over As Boolean, ByVal nu As Long, ByVal nv As Long, ByVal seamOn As String) As String
@@ -1083,6 +1114,201 @@ Private Sub BuildPanels(ByRef g As CrateGeom)
     End If
 End Sub
 
+' ---------------------------------------------------------------- Rev AB manufacturability and runners
+
+Private Function CeilQ(ByVal x As Double, ByVal q As Double) As Double
+    CeilQ = q * (-Int(-(x / q - 0.000001)))
+End Function
+
+Private Function FloorQ(ByVal x As Double, ByVal q As Double) As Double
+    FloorQ = q * Int(x / q + 0.000001)
+End Function
+
+' Grow the clear inside so the outside length / width and the wall height land on the CutRound grid:
+' side rails, stringers, skids, lid cleats and verticals are then whole quarters.
+Private Sub RoundClearToCuts(ByRef g As CrateGeom)
+    Dim q As Double, l0 As Double, w0 As Double, h0 As Double, jd As Double, hs As Double
+    q = g.cutQ
+    l0 = g.l: w0 = g.w: h0 = g.h
+    g.l = CeilQ(g.l + 2# * g.bo, q) - 2# * g.bo
+    g.w = CeilQ(g.w + 2# * g.bo, q) - 2# * g.bo
+    If Not g.palletOnly Then
+        If g.stack And g.hasLid Then jd = LumW(JOIST_PROF)
+        hs = g.tStr + g.tDeck + g.h + jd
+        g.h = g.h + CeilQ(hs, q) - hs
+    End If
+    If Abs(g.l - l0) > EPS Or Abs(g.w - w0) > EPS Or Abs(g.h - h0) > EPS Then
+        AddNote g, "Cut rounding (" & ShopCellAddr("CutRound") & " = " & NumTxt(q) & " in): clear inside grown from " & _
+            NumTxt(l0) & " x " & NumTxt(w0) & " x " & NumTxt(h0) & " to " & NumTxt(g.l) & " x " & NumTxt(g.w) & " x " & NumTxt(g.h) & _
+            " in so the outside size and wall heights land on " & NumTxt(q) & " in"
+    End If
+End Sub
+
+' Equal clear bays between n members of faces f() from a0 to a1 (first member at a0, last ends at a1).
+Private Sub EvenOut(ByRef p() As Double, ByRef f() As Double, ByVal n As Long, ByVal a0 As Double, ByVal a1 As Double)
+    Dim i As Long, sumF As Double, bay As Double
+    If n < 2 Then Exit Sub
+    For i = 1 To n: sumF = sumF + f(i): Next i
+    bay = (a1 - a0 - sumF) / (n - 1)
+    p(1) = a0
+    For i = 2 To n
+        p(i) = p(i - 1) + f(i - 1) + bay
+    Next i
+End Sub
+
+' Seam line on a member centred at c with tol of play either side (the sheet keeps 3/4 in bearing):
+' prefer a0 + k x 24 (half / full sheet widths), else the nearest q step, else the centre.
+Private Function SnapSeam(ByVal c As Double, ByVal a0 As Double, ByVal tol As Double, ByVal q As Double) As Double
+    Dim k As Long, t As Double, best As Double, bestD As Double
+    SnapSeam = c
+    If tol < 0 Then Exit Function
+    bestD = 1E+99
+    For k = Int((c - a0) / 24#) - 1 To Int((c - a0) / 24#) + 2
+        t = a0 + k * 24#
+        If k > 0 And Abs(t - c) <= tol + EPS And Abs(t - c) < bestD Then best = t: bestD = Abs(t - c)
+    Next k
+    If bestD < 1E+98 Then SnapSeam = best: Exit Function
+    t = a0 + q * Round((c - a0) / q, 0)
+    If Abs(t - c) <= tol + EPS Then SnapSeam = t
+End Function
+
+' One wall (or the lid): members along U (positions pA / faces fA) and V (pB / fB) re-spaced to equal bays so
+' every mid-rail / cross-cleat piece is one length, seams moved with their members and snapped to sheet
+' widths. Kept as planned when a sheathing piece would then outgrow the sheet.
+Private Sub MfgWall(ByRef g As CrateGeom, ByRef pA() As Double, ByRef fA() As Double, ByVal nA As Long, ByVal a0 As Double, ByVal a1 As Double, ByVal s0 As Double, _
+    ByRef pB() As Double, ByRef fB() As Double, ByVal nB As Long, ByVal b0 As Double, ByVal b1 As Double, _
+    ByRef U() As Double, ByVal nU As Long, ByRef V() As Double, ByVal nV As Long, ByVal sl As Double, ByVal ss As Double, _
+    ByVal over As Boolean, ByVal nm As String)
+    Dim oA() As Double, oB() As Double, oU() As Double, oV() As Double, i As Long, k As Long, a As Long, b As Long
+    Dim du As Double, dv As Double, ok As Boolean, q As Double
+    If nA < 2 Or nB < 2 Then Exit Sub
+    q = g.cutQ
+    ReDim oA(1 To nA): ReDim oB(1 To nB): ReDim oU(0 To nU): ReDim oV(0 To nV)
+    For i = 1 To nA: oA(i) = pA(i): Next i
+    For i = 1 To nB: oB(i) = pB(i): Next i
+    For k = 0 To nU: oU(k) = U(k): Next k
+    For k = 0 To nV: oV(k) = V(k): Next k
+    EvenOut pA, fA, nA, a0, a1
+    EvenOut pB, fB, nB, b0, b1
+    For k = 1 To nU - 1
+        For i = 2 To nA - 1
+            If Abs(oA(i) + fA(i) / 2# - oU(k)) < 0.000001 Then U(k) = SnapSeam(pA(i) + fA(i) / 2#, s0, fA(i) / 2# - 0.75, q)
+        Next i
+    Next k
+    For k = 1 To nV - 1
+        For i = 2 To nB - 1
+            If Abs(oB(i) + fB(i) / 2# - oV(k)) < 0.000001 Then V(k) = SnapSeam(pB(i) + fB(i) / 2#, b0, fB(i) / 2# - 0.75, q)
+        Next i
+    Next k
+    ok = True
+    If Not over Then
+        For a = 1 To nU
+            For b = 1 To nV
+                du = U(a) - U(a - 1): dv = V(b) - V(b - 1)
+                If Not ((du <= sl + 0.0001 And dv <= ss + 0.0001) Or (du <= ss + 0.0001 And dv <= sl + 0.0001)) Then ok = False
+                If du <= 0 Or dv <= 0 Then ok = False
+            Next b
+        Next a
+    End If
+    If Not ok Then
+        For i = 1 To nA: pA(i) = oA(i): Next i
+        For i = 1 To nB: pB(i) = oB(i): Next i
+        For k = 0 To nU: U(k) = oU(k): Next k
+        For k = 0 To nV: V(k) = oV(k): Next k
+        AddNote g, "Equal-length framing: the " & nm & " keeps its planned spacing (even spacing would push a sheathing piece past the sheet)"
+    End If
+End Sub
+
+' Floor a member's cut to the CutRound grid, shortened equally at both ends (never longer: no overlaps).
+Private Sub FloorMemCut(ByVal i As Long)
+    Dim L As Double, nL As Double, d As Double, dx As Double, dy As Double, dz As Double
+    L = gMemCut(i)
+    nL = FloorQ(L, mCutQ)
+    If nL <= 0 Or L - nL < 0.000001 Then Exit Sub
+    d = (L - nL) / 2# / L
+    dx = (gMemX2(i) - gMemX1(i)) * d: dy = (gMemY2(i) - gMemY1(i)) * d: dz = (gMemZ2(i) - gMemZ1(i)) * d
+    gMemX1(i) = gMemX1(i) + dx: gMemX2(i) = gMemX2(i) - dx
+    gMemY1(i) = gMemY1(i) + dy: gMemY2(i) = gMemY2(i) - dy
+    gMemZ1(i) = gMemZ1(i) + dz: gMemZ2(i) = gMemZ2(i) - dz
+    gMemCut(i) = nL
+End Sub
+
+Private Sub FloorSpan(ByRef a As Double, ByRef b As Double)
+    Dim L As Double, nL As Double, c As Double, sg As Double
+    L = Abs(b - a)
+    nL = FloorQ(L, mCutQ)
+    If nL <= 0 Or L - nL < 0.000001 Then Exit Sub
+    c = (a + b) / 2#: sg = IIf(b >= a, 1#, -1#)
+    a = c - sg * nL / 2#: b = c + sg * nL / 2#
+End Sub
+
+' Sheathing pieces stay rectangular (square cuts) with both sides on the CutRound grid, centred.
+Private Sub FloorPanel(ByVal i As Long)
+    Select Case gPnlAxis(i)
+        Case "Y": FloorSpan gPnlX1(i), gPnlX2(i): FloorSpan gPnlZ1(i), gPnlZ2(i)
+        Case "X": FloorSpan gPnlY1(i), gPnlY2(i): FloorSpan gPnlZ1(i), gPnlZ2(i)
+        Case Else: FloorSpan gPnlX1(i), gPnlX2(i): FloorSpan gPnlY1(i), gPnlY2(i)
+    End Select
+    gPnlW(i) = FloorQ(gPnlW(i), mCutQ)
+    gPnlH(i) = FloorQ(gPnlH(i), mCutQ)
+End Sub
+
+' Runner lines (Y centres) under the skids: one at each end of the skids, a middle one when the skids are
+' long (outside width over RunnerMidOver). On 4-way crates every runner stays out of the end openings.
+Private Sub PlanRunners(ByRef g As CrateGeom)
+    Dim cand(1 To 3) As Double, isMid(1 To 3) As Boolean, nc As Long, k As Long, y As Double
+    Dim lo(1 To 3) As Double, hi(1 To 3) As Double, nb As Long, j As Long, clash As Boolean, ys As String, blk As Long
+    g.nRun = 0
+    nc = 1: cand(1) = RUNNER_W / 2#
+    If g.runnerMid > 0 And g.ODW > g.runnerMid + EPS Then nc = nc + 1: cand(nc) = g.ODW / 2#: isMid(nc) = True
+    nc = nc + 1: cand(nc) = g.ODW - RUNNER_W / 2#
+    If g.fourWay Then
+        ' solid blocks between the openings: [0, yA], [yB, yC], [yD, ODW]
+        nb = 3
+        lo(1) = 0: hi(1) = g.openC(1) - g.notchW / 2#
+        lo(2) = g.openC(1) + g.notchW / 2#: hi(2) = g.openC(2) - g.notchW / 2#
+        lo(3) = g.openC(2) + g.notchW / 2#: hi(3) = g.ODW
+    End If
+    For k = 1 To nc
+        y = cand(k)
+        If g.fourWay Then
+            clash = True
+            For j = 1 To nb
+                If y - RUNNER_W / 2# >= lo(j) - EPS And y + RUNNER_W / 2# <= hi(j) + EPS Then clash = False
+            Next j
+            If clash Then
+                If isMid(k) Then blk = 2 Else blk = IIf(k = 1, 1, 3)
+                If hi(blk) - lo(blk) >= RUNNER_W - EPS Then
+                    y = (lo(blk) + hi(blk)) / 2#
+                Else
+                    AddWarn g, "Runner at y " & NumTxt(cand(k)) & " in would cross a 4-way fork opening and the solid block there is only " & _
+                        NumTxt(hi(blk) - lo(blk)) & " in: runner left out - check NotchWidth (" & ShopCellAddr("NotchWidth") & ")"
+                    GoTo NextCand
+                End If
+            End If
+        End If
+        g.nRun = g.nRun + 1: g.runY(g.nRun) = y
+        ys = ys & IIf(Len(ys) > 0, ", ", "") & NumTxt(y)
+NextCand:
+    Next k
+    AddNote g, "Runners: " & g.nRun & " x " & RUNNER_PROF & " (" & NumTxt(RUNNER_T) & " x " & NumTxt(RUNNER_W) & ") under the skids along the length at y " & ys & _
+        " in; forks enter above them - fork opening height unchanged at " & NumTxt(g.hSkid) & " in, outside height +" & NumTxt(RUNNER_T) & " in" & _
+        IIf(nc < 3, " (no middle runner: skids " & NumTxt(g.ODW) & " in long, " & IIf(g.runnerMid > 0, "middle runner over " & NumTxt(g.runnerMid) & " in", "RunnerMidOver blank") & ")", "")
+End Sub
+
+' Runners go under everything: the whole crate is lifted by the runner thickness.
+Private Sub FinishBase(ByRef g As CrateGeom)
+    Dim i As Long, z As Double
+    If Not g.runners Or g.nRun = 0 Then Exit Sub
+    For i = 1 To gMemN: gMemZ1(i) = gMemZ1(i) + RUNNER_T: gMemZ2(i) = gMemZ2(i) + RUNNER_T: Next i
+    For i = 1 To gPnlN: gPnlZ1(i) = gPnlZ1(i) + RUNNER_T: gPnlZ2(i) = gPnlZ2(i) + RUNNER_T: Next i
+    For i = 1 To gNotchN: gNotchZ(i) = gNotchZ(i) + RUNNER_T: Next i
+    z = RUNNER_T / 2#
+    For i = 1 To g.nRun
+        AddMem "Runner", "Runner", "Runner", RUNNER_PROF, 0, g.runY(i), z, g.ODL, g.runY(i), z, RUNNER_W, RUNNER_T, "Z", "OVER", 0, 0, "SKID"
+    Next i
+End Sub
+
 ' ---------------------------------------------------------------- BOM
 
 ' Groups identical members into BOM lines (first-appearance order), runs the splice planner on each,
@@ -1119,6 +1345,7 @@ Public Sub PlanHouseBom(ByRef g As CrateGeom)
             (gMemGroup(i) <> "DeckFiller" And gMemKey(i) <> "SkidNotched")
     Next j
     MergeOutLines
+    EvaluateCutRules g
 End Sub
 
 ' Sheathing-to-frame nail count: one row per frame member (rails, verticals, mid-rail pieces, lid cleats),

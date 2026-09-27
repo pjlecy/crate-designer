@@ -4,7 +4,7 @@ usage: verify_revaa.py <doc title> <gen.json> <tag> <span_max> <out json>"""
 import sys, types, re, json, collections, pythoncom, win32com.client as w
 from win32com.client import VARIANT
 title, genj, tag, span, outj = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
-if "134126" in title or "120204" in title: sys.exit("refusing Peter's part")
+if any(k in title for k in ("134126", "120204", "184618", "184916")): sys.exit("refusing Peter's part")
 sw = w.dynamic.Dispatch(pythoncom.GetActiveObject("SldWorks.Application").QueryInterface(pythoncom.IID_IDispatch))
 def val(x): return x() if isinstance(x, types.MethodType) else x
 doc = None; d = sw.GetFirstDocument
@@ -27,7 +27,7 @@ R["bbox_XYZ"] = XYZ; R["OD_LWH"] = od; R["bbox_min"] = [round(v, 4) for v in lo]
 R["bbox_ok"] = abs(XYZ[1] - od[2]) < 1e-3 and sorted([round(XYZ[0], 3), round(XYZ[2], 3)]) == sorted([round(od[0], 3), round(od[1], 3)])
 def fam(n):
     s = n.lower()
-    for k in ("skid", "stringer", "deck", "lid cleat", "lid cross", "lid osb", "lid ply", "lid"):
+    for k in ("runner", "skid", "stringer", "deck", "lid cleat", "lid cross", "lid osb", "lid ply", "lid"):
         if s.startswith(k): return k
     m = re.match(r"(side [lr]|end front|end back) (vert|rail|wall)", s)
     if m: return m.group(2)
@@ -45,7 +45,13 @@ wall_bot = min(bb[1] for _, bb in walls) if walls else None
 lid_top = max(bb[4] for _, bb in lid) if lid else None
 lid_bot = min(bb[1] for _, bb in lid) if lid else None
 R.update({"skid_bottom_Y": skid_bot, "base_top_Y": base_top, "wall_bottom_Y": wall_bot, "lid_bottom_Y": lid_bot, "lid_top_Y": lid_top})
-R["upright_ok"] = (skid_bot is not None and abs(skid_bot - lo[1]) < 1e-3 and lid_top is not None and abs(lid_top - hi[1]) < 1e-3
+run = [(n, bb) for n, bb in B if fam(n) == "runner"]
+R["runners"] = len(run)
+R["runner_top_Y"] = max((bb[4] for _, bb in run), default=None)
+R["runners_ok"] = (not run) or (abs(min(bb[1] for _, bb in run) - lo[1]) < 1e-3 and abs(R["runner_top_Y"] - lo[1] - 0.75) < 1e-3
+                                and skid_bot is not None and abs(skid_bot - R["runner_top_Y"]) < 1e-3)
+floor = R["runner_top_Y"] if run else lo[1]
+R["upright_ok"] = (skid_bot is not None and abs(skid_bot - floor) < 1e-3 and lid_top is not None and abs(lid_top - hi[1]) < 1e-3
                    and wall_bot is not None and wall_bot >= skid_bot + 1.0 and base_top <= lid_bot + 1e-3)
 # floating: bbox must touch (gap <= 0.002 in) at least one other body
 def touch(a, b, tol=2e-3):
