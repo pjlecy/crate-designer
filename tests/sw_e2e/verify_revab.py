@@ -1,5 +1,6 @@
-"""Rev AB read-only checks on one of MY new SW parts: runners (count, on the floor, skids on top, clear of 4-way
-fork openings, positions match the SW Export), 1/4 in lengths of every square-cut body.
+"""Rev AB / AC read-only checks on one of MY new SW parts: runners (count, on the floor, skids on top, clear of 4-way
+fork openings, positions match the SW Export), 1/4 in lengths of every square-cut body, Rev AC wall joinery
+(rails full length, verticals between the rails).
 usage: verify_revab.py <doc title> <gen.json> <tag> <out json>"""
 import sys, types, json, pythoncom, win32com.client as w
 title, genj, tag, outj = sys.argv[1:5]
@@ -49,6 +50,33 @@ for n, bb in B:
     chk = dims[1:] if min(dims) < 0.8 else dims[2:]   # panels: both sheet sizes; lumber: length
     if not all(q(v) for v in chk): bad.append((n, [round(v, 4) for v in dims]))
 R["quarter_inch_bad"] = bad[:12]; R["quarter_inch_ok"] = not bad
+# Rev AC joinery (Peter's reference crate): in every wall the rails (top, bottom and mid) run the full frame length and
+# every vertical fills exactly one gap between rail bands (verticals butt between the rails, never cross one).
+lax = 2 if wax == 0 else 0
+def bands(rs):
+    out = []
+    for a, b in sorted(rs):
+        if out and a <= out[-1][1] + 1e-3: out[-1][1] = max(out[-1][1], b)
+        else: out.append([a, b])
+    return out
+jp = []; walls = {}
+for n, bb in B:
+    t = n.split()
+    if len(t) >= 3 and t[0] in ("Side", "End") and t[2] in ("rail", "vert"):
+        walls.setdefault((t[0], t[1]), {"rail": [], "vert": []})[t[2]].append((n, bb))
+for (kind, side), d in sorted(walls.items()):
+    run = lax if kind == "Side" else wax
+    if not d["rail"] or not d["vert"]: jp.append(f"{kind} {side}: rails {len(d['rail'])} verts {len(d['vert'])}"); continue
+    ext_r = [round(bb[run + 3] - bb[run], 3) for _, bb in d["rail"]]
+    if len(set(ext_r)) != 1: jp.append(f"{kind} {side} rails not all full length {sorted(set(ext_r))}")
+    lo_r = min(bb[run] for _, bb in d["rail"]); hi_r = max(bb[run + 3] for _, bb in d["rail"])
+    bd = bands([(bb[1], bb[4]) for _, bb in d["rail"]])
+    gaps = {(round(bd[i][1], 3), round(bd[i + 1][0], 3)) for i in range(len(bd) - 1)}
+    for n, bb in d["vert"]:
+        if (round(bb[1], 3), round(bb[4], 3)) not in gaps: jp.append(f"{n} y {bb[1]:.3f}-{bb[4]:.3f} not between rails")
+        if bb[run] < lo_r - 1e-3 or bb[run + 3] > hi_r + 1e-3: jp.append(f"{n} outside the rail length")
+    R.setdefault("joinery_walls", {})[f"{kind} {side}"] = {"rails": len(d["rail"]), "verts": len(d["vert"]), "rail_len": ext_r[0], "rail_bands": len(bd)}
+R["joinery_problems"] = jp[:12]; R["joinery_ok"] = not jp and len(walls) == 4
 R["n_bodies"] = len(B)
 json.dump(R, open(outj, "w"), indent=1)
 print(json.dumps(R))

@@ -48,9 +48,9 @@ import rev_scan  # noqa: E402
 import sync_vba  # noqa: E402
 
 OLD_REVS = ROOT / "_archive" / "old_revs"
-DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevAB.xlsm"
-REV = "AB"
-REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27, "AB": 28}
+DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevAC.xlsm"
+REV = "AC"
+REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27, "AB": 28, "AC": 29}
 
 
 def rev_workbook(filename: str) -> Path:
@@ -135,10 +135,24 @@ def load_cases(rev: str = REV) -> list[dict]:
     out = []
     for r in rows:
         want = (r.get("revs") or "").strip().upper()
-        if want and rev not in {x.strip() for x in want.split(",")}:
+        if want and not _rev_matches(rev, want):
             continue
         out.append(r)
     return out
+
+
+def _rev_matches(rev: str, want: str) -> bool:
+    """revs column: comma list of letters, or '<AC' / '>=AC' (by REV_ORDER; letters before W count as older)."""
+    for tok in (x.strip() for x in want.split(",")):
+        if tok.startswith(">="):
+            if REV_ORDER.get(rev, 0) >= REV_ORDER.get(tok[2:], 99):
+                return True
+        elif tok.startswith("<"):
+            if REV_ORDER.get(rev, 0) < REV_ORDER.get(tok[1:], 99):
+                return True
+        elif tok == rev:
+            return True
+    return False
 
 
 def export_bodies(rows: list[dict]) -> list[dict]:
@@ -1040,6 +1054,8 @@ def revw_fixes_case(xl, wb) -> Case:
         title, rebuild = "RevW workbook fixes on this copy", "tests\\build\\revw_build.py"
     elif REV == "Y":
         title, rebuild = "RevW+RevX workbook fixes on this copy", "tests\\build\\revy_build.py"
+    elif rev_at_least("AC"):
+        title, rebuild = "RevW+RevX+RevZ+RevAA+RevAB+RevAC workbook fixes on this copy", "tests\\build\\revac_build.py"
     elif rev_at_least("AB"):
         title, rebuild = "RevW+RevX+RevZ+RevAA+RevAB workbook fixes on this copy", "tests\\build\\revab_build.py"
     elif rev_at_least("AA"):
@@ -1057,6 +1073,10 @@ def revw_fixes_case(xl, wb) -> Case:
             run_macro(xl, "ApplyRevABSetup")
             errs = str(run_macro(xl, "RevABLastErrors") or "")
             c.check("ApplyRevABSetup ran without step errors", not errs, errs[:160])
+        if rev_at_least("AC"):
+            run_macro(xl, "ApplyRevACSetup")
+            errs = str(run_macro(xl, "RevACLastErrors") or "")
+            c.check("ApplyRevACSetup ran without step errors", not errs, errs[:160])
     except Exception as e:
         c.check("ApplyRevWWorkbookFixes is in the workbook", False,
                 f"{type(e).__name__}: {e}"[:160] + f" — rebuild with {rebuild} or sync_vba.py push")
@@ -1344,15 +1364,18 @@ def revz_reference_case(xl, wb, tmpdir: Path) -> Case:
         price = num(ws.Range("C7").Value)
         od = str(ws.Range("P10").Value or "")
         status = _status_line_text(wb)
-        c.check("default rules: 67 pieces", pcs == 67, f"got {pcs:g}")
-        c.check("default rules: price C7", price is not None and abs(price - 326.40) < 0.05, f"C7={price}")
+        # Rev AC: rule 1 adds verticals OR rails per wall only where a bay's short side is over the limit (side walls +2
+        # verticals, end walls +1 vertical, lid unchanged +7) instead of capping both directions
+        ref_pcs, ref_add, ref_price = (57, 13, 313.50) if rev_at_least("AC") else (67, 23, 326.40)
+        c.check(f"default rules: {ref_pcs} pieces", pcs == ref_pcs, f"got {pcs:g}")
+        c.check("default rules: price C7", price is not None and abs(price - ref_price) < 0.05, f"C7={price}")
         c.check("default rules: OD 60 x 35 x 40.9375", "60" in od and "35" in od and "40.9375" in od, od)
         c.check("status has weight unknown phrase", "weight unknown" in status.lower(), status[:160])
         c.check("all three rules OK on status", "Cleats" in status and "Fork OK" in status, status[:160])
         ah95 = str(ws.Range("AH95").Value or "")
-        want95 = "OK, +23 pcs" if rev_at_least("AA") else "OK +23 pcs"
-        c.check("rule 1 status counts the added pieces (+23)", ah95 == want95, ah95)
-        c.check("status short text shows Cleats +23", "Cleats +23" in status, status[:160])
+        want95 = f"OK, +{ref_add} pcs" if rev_at_least("AA") else f"OK +{ref_add} pcs"
+        c.check(f"rule 1 status counts the added pieces (+{ref_add})", ah95 == want95, ah95)
+        c.check(f"status short text shows Cleats +{ref_add}", f"Cleats +{ref_add}" in status, status[:160])
         note = str(ws.Range("A100").Value or "")
         c.check("fork spread range 17.5-42 in (tines at the inner / outer opening edges)", "set tines 17.5-42 in" in note, note[:400])
         run_macro(xl, "SetTestInputOverrides", "PanelSpanMax=")
@@ -1398,13 +1421,17 @@ def revz_small_long_case(xl, wb, tmpdir: Path) -> Case:
         run_macro(xl, "GenerateCrate", True)
         xl.Calculate()
         pcs_off = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+        lum_off = num(ws.Range("C6").Value) or 0
         bodies_off = export_bodies(read_placement(csv_path)) if csv_path.exists() else []
         run_macro(xl, "SetTestInputOverrides", "")
         run_macro(xl, "GenerateCrate", True)
         xl.Calculate()
         pcs_on = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
+        lum_on = num(ws.Range("C6").Value) or 0
         bodies_on = export_bodies(read_placement(csv_path)) if csv_path.exists() else []
         c.check("long crate: rule on adds members", pcs_on > pcs_off, f"on {pcs_on:g} off {pcs_off:g}")
+        if rev_at_least("AC"):  # Rev AC: rule 1 counts frame / cleat pieces; turning the sheets can change the panel pieces
+            pcs_on, pcs_off = lum_on, lum_off
         want_delta = f"OK, +{int(pcs_on - pcs_off)} pcs" if rev_at_least("AA") else f"OK +{int(pcs_on - pcs_off)} pcs"
         c.check("long crate: rule 1 status = actual BOM delta", str(ws.Range("AH95").Value or "") == want_delta,
                 f"{ws.Range('AH95').Value} vs delta {pcs_on - pcs_off:g}")
@@ -1604,6 +1631,8 @@ def revaa_apprev_ordinal_case(xl, wb, tmpdir: Path) -> Case:
         c.check(f"current AppRev is {REV} ordinal", cur == want and cur >= aa, f"cur={cur} want={want} aa={aa}")
         if rev_at_least("AB"):
             c.check("LayoutRevAtLeastAB true", bool(run_macro(xl, "LayoutRevAtLeastAB")), "")
+        if rev_at_least("AC"):
+            c.check("LayoutRevAtLeastAC true", bool(run_macro(xl, "LayoutRevAtLeastAC")), "")
         c.check("LayoutRevAtLeastAA true", bool(run_macro(xl, "LayoutRevAtLeastAA")), "")
         c.check("LayoutRevAtLeastZ true for AA", bool(run_macro(xl, "LayoutRevAtLeastZ")), "")
     except Exception as e:
@@ -1624,8 +1653,9 @@ def revaa_peter_job_case(xl, wb, tmpdir: Path) -> Case:
         xl.CalculateFull()
         pcs = (num(ws.Range("C6").Value) or 0) + (num(ws.Range("P6").Value) or 0)
         price = num(ws.Range("C7").Value)
+        pj_price = 492.90 if rev_at_least("AC") else 541.80  # Rev AC: side walls need no extra verticals (sheets vertical)
         c.check("Peter job 63 pieces", pcs == 63, f"got {pcs:g}")
-        c.check("Peter job price", price is not None and abs(price - 541.80) < 0.05, f"C7={price}")
+        c.check("Peter job price", price is not None and abs(price - pj_price) < 0.05, f"C7={price}")
     except Exception as e:
         c.check("peter job case ran", False, f"{type(e).__name__}: {e}"[:200])
     finally:
@@ -1639,12 +1669,15 @@ def revaa_sw_placement_unchanged_case(xl, wb, tmpdir: Path) -> Case:
     z_path = rev_workbook("Lumber_Efficiency_Designer_Calculator_RevZ.xlsm")
     csv_aa = tmpdir / "Exports" / "sw_aa.csv"
     csv_z = tmpdir / "Exports" / "sw_z.csv"
+    # Rev AC changes the rule-1 wall joinery and member counts, so it compares the rule-1-off reference
+    # (Peter's 44-body weldment), which must still match Rev Z member for member.
+    ovr = "PanelSpanMax=" if rev_at_least("AC") else ""
     try:
         if not z_path.exists():
             c.check("Rev Z workbook present for compare", False, str(z_path))
             return c
         set_inputs(xl, ws, {**BASE, "K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
-        run_macro(xl, "SetTestInputOverrides", "")
+        run_macro(xl, "SetTestInputOverrides", ovr)
         run_macro(xl, "GenerateCrate", True)
         xl.Calculate()
         shutil.copy2(tmpdir / "Exports" / "sw_placement.csv", csv_aa)
@@ -1654,7 +1687,7 @@ def revaa_sw_placement_unchanged_case(xl, wb, tmpdir: Path) -> Case:
         try:
             z_ws = z_wb.Worksheets(DES)
             set_inputs(xl, z_ws, {**BASE, "K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
-            run_macro(xl, "SetTestInputOverrides", "")
+            run_macro(xl, "SetTestInputOverrides", ovr)
             run_macro(xl, "GenerateCrate", True)
             xl.Calculate()
             z_csv_dir = tmpdir / "Exports_z"
@@ -2050,7 +2083,8 @@ def revab_rounding_case(xl, wb, tmpdir: Path) -> Case:
     try:
         ref = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
         c.check("reference OD unchanged 60 x 35 x 40.9375", ref["od"].startswith("60 x 35 x 40.9375"), ref["od"])
-        c.check("reference 67 pieces", ref["pcs"] == 67, f"{ref['pcs']:g}")
+        want_pcs = 57 if rev_at_least("AC") else 67
+        c.check(f"reference {want_pcs} pieces", ref["pcs"] == want_pcs, f"{ref['pcs']:g}")
         bad = [f"{r[0]} {r[2]}" for r in ref["lum"] if not _q(num(r[2]))]
         c.check("reference lumber cuts on 1/4 in", not bad, "; ".join(bad)[:200])
         badp = [f"{r[0]} {r[2]}x{r[3]}" for r in ref["pan"] if not (_q(num(r[2])) and _q(num(r[3])))]
@@ -2069,15 +2103,23 @@ def revab_rounding_case(xl, wb, tmpdir: Path) -> Case:
         c.check("96x48x48 end wall pieces are full sheet width (48 in, no vertical seam)",
                 ends and all(abs((num(r[2]) or 0) - 48) < 1e-6 for r in ends), str(ends))
         sides = [num(r[2]) for r in lg["pan"] if str(r[0]).startswith("Side wall")]
-        c.check("96x48x48 side wall seam on a half-sheet width (24 in piece)", 24.0 in sides, str(sides))
+        if rev_at_least("AC"):  # Rev AC rule 1: side sheets stand vertical (strong axis across the rails), seams on verticals
+            along = [num(r[3]) for r in lg["pan"] if str(r[0]).startswith("Side wall")]
+            c.check("96x48x48 side wall pieces at most one sheet width (48 in) along the wall", along and max(along) <= 48 + 1e-6, str(along))
+        else:
+            c.check("96x48x48 side wall seam on a half-sheet width (24 in piece)", 24.0 in sides, str(sides))
         mids = {}
         for r in lg["rows"]:
             d = str(r.get("Description") or "")
-            if "mid rail piece" in d:
+            if rev_at_least("AC") and r.get("Group") in ("SideVert", "EndVert"):  # Rev AC: verticals are the cut-between members
+                key = (str(r.get("Group")), round(num(r.get("Y1")) or 0, 3) if r.get("Group") == "SideVert" else round(num(r.get("X1")) or 0, 3),
+                       round(min(num(r.get("Z1")) or 0, num(r.get("Z2")) or 0), 3))
+                mids.setdefault(key, set()).add(round(num(r.get("Length")) or 0, 4))
+            elif not rev_at_least("AC") and "mid rail piece" in d:
                 key = (str(r.get("Group")), round(abs((num(r.get("Z1")) or 0)), 3), round(abs((num(r.get("Y1")) or 0)), 3) if r.get("Group") == "SideRail" else round(abs((num(r.get("X1")) or 0)), 3))
                 mids.setdefault(key, set()).add(round(num(r.get("Length")) or 0, 4))
         uneq = {k: v for k, v in mids.items() if len(v) > 1}
-        c.check("braces (mid rail pieces) in each wall row are one length", mids and not uneq, str(uneq)[:200] or f"{len(mids)} rows")
+        c.check("vertical pieces in each wall bay row are one length" if rev_at_least("AC") else "braces (mid rail pieces) in each wall row are one length", mids and not uneq, str(uneq)[:200] or f"{len(mids)} rows")
         allcuts = [num(r.get("Length")) for r in lg["rows"] if r.get("Group") not in ("Notch",) and not str(r.get("Group", "")).startswith("Panel")
                    and "diagonal" not in str(r.get("Description", ""))]
         c.check("96x48x48 every lumber piece length on 1/4 in (SW Export)", all(_q(v) for v in allcuts), str([v for v in allcuts if not _q(v)][:6]))
@@ -2130,7 +2172,7 @@ def revab_runners_case(xl, wb, tmpdir: Path) -> Case:
         run = sorted(round(num(r.get("Y1")), 4) for r in pj["rows"] if r.get("Group") == "Runner")
         c.check("Peter job (55 in skids > 48): 3 runners incl. a middle one", run == [1.75, 27.5, 53.25], str(run))
         c.check("Peter job OD 70 x 55 x 36.6875", pj["od"].startswith("70 x 55 x 36.6875"), pj["od"])
-        c.check("runner rows carry the Runners colour", all(str(r.get("Color") or "") == "90;90;90" for r in pj["rows"] if r.get("Group") == "Runner"), "")
+        c.check("runner rows carry the Runners colour", all(str(r.get("Color") or "") == ("200;166;116" if rev_at_least("AC") else "90;90;90") for r in pj["rows"] if r.get("Group") == "Runner"), "")
     except Exception as e:
         c.check("runners case ran", False, f"{type(e).__name__}: {e}"[:200])
     finally:
@@ -2175,12 +2217,19 @@ def revab_colors_case(xl, wb, tmpdir: Path) -> Case:
         c.check("colour table sits in AD106:AH113", rng.Address.replace("$", "") == "AD106:AH113", rng.Address)
         d = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
         c.check("SW Export has a Color column", d["hdr"][16] == "Color", str(d["hdr"]))
-        want = {"Skid": "110;70;40", "Stringer": "160;100;50", "Deck": "222;184;135", "PanelSide": "230;205;150", "PanelEnd": "230;205;150",
-                "SideVert": "190;140,80".replace(",", ";"), "PanelLid": "150;170;110", "LidCleat": "150;170;110"}
+        if rev_at_least("AC"):  # Rev AC: realistic defaults - OSB tan walls and lid, pine / SPF blond lumber
+            want = {"Skid": "205;172;122", "Stringer": "214;181;131", "Deck": "226;196;146", "PanelSide": "196;158;104", "PanelEnd": "196;158;104",
+                    "SideVert": "222;190;140", "PanelLid": "196;158;104", "LidCleat": "222;190;140"}
+            want_brace = "210;176;124"
+        else:
+            want = {"Skid": "110;70;40", "Stringer": "160;100;50", "Deck": "222;184;135", "PanelSide": "230;205;150", "PanelEnd": "230;205;150",
+                    "SideVert": "190;140,80".replace(",", ";"), "PanelLid": "150;170;110", "LidCleat": "150;170;110"}
+            want_brace = "200;110;60"
         bad = [(r.get("Group"), r.get("Color")) for r in d["rows"] if r.get("Group") in want and str(r.get("Color")) != want[r.get("Group")]]
         c.check("each group coloured from the table", not bad, str(bad[:4]))
-        braces = {str(r.get("Color")) for r in d["rows"] if "mid rail piece" in str(r.get("Description"))}
-        c.check("mid rail pieces use the Braces colour", braces == {"200;110;60"}, str(braces))
+        db = _ab_generate(xl, wb, {"K2": 96, "M2": 48, "K3": 48, "M3": 0}) if rev_at_least("AC") else d  # Rev AC reference has no mid rails
+        braces = {str(r.get("Color")) for r in db["rows"] if ("mid rail" if rev_at_least("AC") else "mid rail piece") in str(r.get("Description"))}
+        c.check("mid rail pieces use the Braces colour", braces == {want_brace}, str(braces))
         ws.Range("AH106").Value = "10,20,30"
         d2 = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
         c.check("editing the table recolours the export (not hardcoded)", all(str(r.get("Color")) == "10;20;30" for r in d2["rows"] if r.get("Group") == "Skid"), "")
@@ -2253,6 +2302,178 @@ def revab_setup_case(xl, wb, tmpdir: Path) -> Case:
         c.check("print area covers the colour table", "113" in str(ws.PageSetup.PrintArea), str(ws.PageSetup.PrintArea))
     except Exception as e:
         c.check("setup case ran", False, f"{type(e).__name__}: {e}"[:200])
+    return c
+
+
+# ---------------------------------------------------------------- Rev AC cases (reference joinery, realistic colours)
+
+PETER_BOM = sorted([("2x4", 60.0, 6), ("2x4", 29.0, 4), ("2x4", 31.125, 4), ("2x4", 27.5, 4), ("2x4", 28.0, 2)])
+
+
+def _bands(ranges, tol=1e-3):
+    out = []
+    for lo, hi in sorted(ranges):
+        if out and lo <= out[-1][1] + tol:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    return out
+
+
+def _joinery_problems(rows) -> list:
+    """Rails (top, bottom and mid) run the full wall length; every vertical spans exactly one gap between rail bands."""
+    probs = []
+    for rg, vg, wall_ax, run_ax in (("SideRail", "SideVert", "Y1", "X"), ("EndRail", "EndVert", "X1", "Y")):
+        rails = [r for r in rows if r.get("Group") == rg]
+        verts = [r for r in rows if r.get("Group") == vg]
+        if not rails or not verts:
+            probs.append(f"{rg}/{vg} missing")
+            continue
+        full = max(abs((num(r.get(run_ax + "2")) or 0) - (num(r.get(run_ax + "1")) or 0)) for r in rails)
+        short = [r.get("MemberID") for r in rails if abs(abs((num(r.get(run_ax + "2")) or 0) - (num(r.get(run_ax + "1")) or 0)) - full) > 1e-3]
+        if short:
+            probs.append(f"{rg} not full length: {short[:4]}")
+        for wall in sorted({round(num(r.get(wall_ax)) or 0, 3) for r in rails}):
+            bands = _bands([((num(r.get("Z1")) or 0) - (num(r.get("FaceIn")) or 0) / 2, (num(r.get("Z1")) or 0) + (num(r.get("FaceIn")) or 0) / 2)
+                            for r in rails if round(num(r.get(wall_ax)) or 0, 3) == wall])
+            gaps = {(round(bands[i][1], 3), round(bands[i + 1][0], 3)) for i in range(len(bands) - 1)}
+            wr = [r for r in rails if round(num(r.get(wall_ax)) or 0, 3) == wall]
+            r_lo = min(min(num(r.get(run_ax + "1")) or 0, num(r.get(run_ax + "2")) or 0) for r in wr)
+            r_hi = max(max(num(r.get(run_ax + "1")) or 0, num(r.get(run_ax + "2")) or 0) for r in wr)
+            for v in verts:
+                if round(num(v.get(wall_ax)) or 0, 3) != wall:
+                    continue
+                vc = num(v.get(run_ax + "1")) or 0; hf = (num(v.get("FaceIn")) or 0) / 2
+                if vc - hf < r_lo - 1e-3 or vc + hf > r_hi + 1e-3:
+                    probs.append(f"{v.get('MemberID')} {v.get('Description')} {vc - hf:g}-{vc + hf:g} overhangs the rails {r_lo:g}-{r_hi:g}")
+                z = sorted((num(v.get("Z1")) or 0, num(v.get("Z2")) or 0))
+                if (round(z[0], 3), round(z[1], 3)) not in gaps:
+                    probs.append(f"{v.get('MemberID')} {v.get('Description')} z {z[0]:g}-{z[1]:g} not between rails {sorted(gaps)}")
+    return probs
+
+
+def revac_joinery_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revac_wall_joinery_rails_through_verticals_between")
+    try:
+        off = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}, ovr="PanelSpanMax=;CutRound=")
+        agg = {}
+        for r in off["lum"]:
+            if any(k in str(r[0]).lower() for k in ("skid", "stringer", "deck", "runner")):
+                continue
+            k = (str(r[1]), round(num(r[2]) or 0, 4))
+            agg[k] = agg.get(k, 0) + int(num(r[3]) or 0)
+        bom = sorted((a, b, q) for (a, b), q in agg.items())
+        c.check("rule 1 off + rounding off reference = Peter's weldment BOM (walls + lid)", bom == PETER_BOM, str(bom))
+        c.check("rule 1 off reference: 44 pieces", off["pcs"] == 44, f"{off['pcs']:g}")
+        p = _joinery_problems(off["rows"])
+        c.check("rule 1 off reference: rails full length, verticals between the rails", not p, "; ".join(p)[:300])
+        ref = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0})
+        c.check("default reference: 57 pieces (Rev AB 67)", ref["pcs"] == 57, f"{ref['pcs']:g}")
+        lg = _ab_generate(xl, wb, {"K2": 96, "M2": 48, "K3": 48, "M3": 0})
+        mids = [r for r in lg["rows"] if r.get("Group") == "SideRail" and "mid rail" in str(r.get("Description"))]
+        c.check("96x48x48: side mid rails run the full 100 in", mids and all(abs((num(r.get("Length")) or 0) - 100) < 1e-6 for r in mids),
+                str([(r.get("Description"), r.get("Length")) for r in mids][:4]))
+        emids = [r for r in lg["rows"] if r.get("Group") == "EndRail" and "mid rail" in str(r.get("Description"))]
+        erail = {round(num(r.get("Length")) or 0, 4) for r in lg["rows"] if r.get("Group") == "EndRail"}
+        c.check("96x48x48: end mid rails as long as the end rails", emids and len(erail) == 1, str(erail))
+        c.check("no 'mid rail piece' left", not [r for r in ref["rows"] + lg["rows"] if "mid rail piece" in str(r.get("Description"))], "")
+        for nm, d in (("default reference", ref),
+                      ("Peter 66x51x28", _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28, "M3": 0})),
+                      ("Peter job + runners", _ab_generate(xl, wb, {"K2": 66, "M2": 51, "K3": 28, "M3": 0}, cells={"AF82": "Yes"})),
+                      ("96x48x48", lg)):
+            p = _joinery_problems(d["rows"])
+            c.check(f"{nm}: rails full length, verticals between the rails", not p, "; ".join(p)[:300])
+            n_sw = sum(1 for r in d["rows"] if not str(r.get("Group", "")).startswith("Panel") and r.get("Group") not in ("Notch",))
+            n_xl = sum(int(num(r[3]) or 0) for r in d["lum"])
+            c.check(f"{nm}: SW export lumber bodies = Excel cut-list pieces", n_sw == n_xl, f"SW {n_sw} vs Excel {n_xl}")
+        mac = (ROOT / "vba" / "HouseStyle.bas").read_text(encoding="utf-8")
+        c.check("HouseStyle builds full-length mid rails (no mid rail pieces)", '"Side mid rail"' in mac and '"Side mid rail piece"' not in mac, "")
+    except Exception as e:
+        c.check("joinery case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, wb.Worksheets(DES), BASE)
+    return c
+
+
+def _wall_bays(rows) -> list:
+    """(wall, bay width, bay height) of every framed wall bay, from the SW Export member boxes."""
+    out = []
+    for rg, vg, wall_ax, run_ax in (("SideRail", "SideVert", "Y1", "X1"), ("EndRail", "EndVert", "X1", "Y1")):
+        rails = [r for r in rows if r.get("Group") == rg]
+        verts = [r for r in rows if r.get("Group") == vg]
+        for wall in sorted({round(num(r.get(wall_ax)) or 0, 3) for r in rails}):
+            zb = _bands([((num(r.get("Z1")) or 0) - (num(r.get("FaceIn")) or 0) / 2, (num(r.get("Z1")) or 0) + (num(r.get("FaceIn")) or 0) / 2)
+                         for r in rails if round(num(r.get(wall_ax)) or 0, 3) == wall])
+            xb = _bands([((num(r.get(run_ax)) or 0) - (num(r.get("FaceIn")) or 0) / 2, (num(r.get(run_ax)) or 0) + (num(r.get("FaceIn")) or 0) / 2)
+                         for r in verts if round(num(r.get(wall_ax)) or 0, 3) == wall])
+            for i in range(len(xb) - 1):
+                for j in range(len(zb) - 1):
+                    out.append((f"{rg} {wall:g}", round(xb[i + 1][0] - xb[i][1], 3), round(zb[j + 1][0] - zb[j][1], 3)))
+    return out
+
+
+def revac_rule1_minimal_case(xl, wb, tmpdir: Path) -> Case:
+    """Rule 1 (Rev AC): a wall gets extra verticals OR rails only where a bay's short side is over PanelSpanMax."""
+    c = Case("revac_rule1_walls_only_where_needed")
+    ws = wb.Worksheets(DES)
+    try:
+        lim = num(ws.Range("AH84").Value) or 24
+        c.check("PanelSpanMax default 24 flagged shop default - confirm", lim == 24 and "shop default - confirm" in str(ws.Range("AI84").Value), str(ws.Range("AI84").Value))
+        lbl = " ".join(str(ws.Range(f"{col}84").Value or "") for col in ("AD", "AE", "AF", "AG"))
+        c.check("PanelSpanMax label explains the per-wall rule", "short side" in lbl, lbl[:160])
+        for nm, vals, want_pcs, want_side, want_end in (
+                ("reference", {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}, 57, "+2 verticals", "+1 vertical"),
+                ("Peter 66x51x28", {"K2": 66, "M2": 51, "K3": 28, "M3": 0}, 63, "no extra members", "+1 vertical"),
+                ("96x48x48", {"K2": 96, "M2": 48, "K3": 48, "M3": 0}, 91, "+1 vertical", "no extra members")):
+            d = _ab_generate(xl, wb, vals)
+            det = str(ws.Range("AI95").Value or "")
+            c.check(f"{nm}: {want_pcs} pieces", d["pcs"] == want_pcs, f"{d['pcs']:g}")
+            c.check(f"{nm}: side walls {want_side}, end walls {want_end}", f"side walls {want_side}" in det and f"end walls {want_end}" in det, det[:260])
+            c.check(f"{nm}: the note names the OSB strong-axis direction", "strong axis" in det or "no extra members, end walls no extra members" in det, det[:200])
+            bays = _wall_bays(d["rows"])
+            bad = [b for b in bays if min(b[1], b[2]) > lim + 1e-6]
+            c.check(f"{nm}: every wall bay's short side <= {lim:g} in", bays and not bad, str(bad[:4]) or f"{len(bays)} bays")
+            warn = [p for p in d["t10"].split(" | ") if "Rule 1:" in p and "sheets cannot" in p]
+            c.check(f"{nm}: sheets laid the way the span check assumed", not warn, str(warn)[:200])
+        d = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}, ovr=AB_ROUND + ";PanelSpanMax=16")
+        bays = _wall_bays(d["rows"])
+        c.check("PanelSpanMax 16 (editable): every wall bay's short side <= 16 in", bays and all(min(b[1], b[2]) <= 16 + 1e-6 for b in bays), str(bays[:4]))
+    except Exception as e:
+        c.check("rule 1 case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
+    return c
+
+
+def _rgb(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).replace(";", ",").split(","))
+    except ValueError:
+        return ()
+
+
+def revac_colors_case(xl, wb, tmpdir: Path) -> Case:
+    c = Case("revac_realistic_default_colours")
+    ws = wb.Worksheets(DES)
+    try:
+        tab = {str(ws.Range(f"AD{r}").Value).strip(): _rgb(ws.Range(f"AH{r}").Value) for r in range(106, 114)}
+        c.check("8 colour rows", len(tab) == 8 and all(len(v) == 3 for v in tab.values()), str(tab))
+        lid, osb = tab.get("Lid", ()), tab.get("OSB walls", ())
+        c.check("lid is OSB tan like the walls (not green)", lid == osb and len(lid) == 3 and lid[0] > lid[1] > lid[2], f"lid {lid} walls {osb}")
+        pine = [v for k, v in tab.items() if k not in ("Lid", "OSB walls")]
+        c.check("lumber rows are blond pine tones (R > G > B, light)", pine and all(len(v) == 3 and v[0] > v[1] > v[2] and v[0] >= 195 for v in pine), str(pine))
+        c.check("lumber groups stay distinguishable", len(set(pine)) == len(pine), str(pine))
+        d = _ab_generate(xl, wb, {"K2": 56.125, "M2": 31.125, "K3": 33, "M3": 0}, cells={"AF82": "Yes"})
+        green = [(r.get("Group"), r.get("Color")) for r in d["rows"] if (lambda t: len(t) == 3 and t[1] > t[0])(_rgb(r.get("Color")))]
+        c.check("no green body in the export", not green, str(green[:4]))
+        runner = {str(r.get("Color")) for r in d["rows"] if r.get("Group") == "Runner"}
+        c.check("runners in the pine family", runner == {"200;166;116"}, str(runner))
+        mac = (ROOT / "sw_macros" / "ExportCrateWeldment.bas").read_text(encoding="utf-8")
+        c.check("macro default colours (no CSV Color) are pine / OSB", "Function DefaultColour" in mac and '"196;158;104"' in mac and '"222;190;140"' in mac, "")
+    except Exception as e:
+        c.check("colours case ran", False, f"{type(e).__name__}: {e}"[:200])
+    finally:
+        set_inputs(xl, ws, BASE)
     return c
 
 
@@ -2367,6 +2588,20 @@ def main() -> int:
                     if rev_at_least("AB"):
                         for fn in (revab_setup_case, revab_rounding_case, revab_runners_case, revab_runners_fourway_case,
                                    revab_colors_case, revab_rule1_note_case, revab_rule4_case):
+                            print(f"running {fn.__name__}", flush=True)
+                            try:
+                                cases.append(fn(xl, wb, tmpdir))
+                            except Exception as e:
+                                c = Case(fn.__name__)
+                                c.check("Case ran", False, f"{type(e).__name__}: {e}"[:200])
+                                cases.append(c)
+                            finally:
+                                try:
+                                    run_macro(xl, "SetTestInputOverrides", "")
+                                except Exception:
+                                    pass
+                    if rev_at_least("AC"):
+                        for fn in (revac_joinery_case, revac_rule1_minimal_case, revac_colors_case):
                             print(f"running {fn.__name__}", flush=True)
                             try:
                                 cases.append(fn(xl, wb, tmpdir))

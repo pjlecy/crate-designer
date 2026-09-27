@@ -223,6 +223,7 @@ Public gNotchProf(1 To 120) As String
 ' panel's long axis (X for side, lid and deck, Y for end), V = the other in-plane axis (Z for walls, Y for
 ' the lid and deck).
 Private gSideU() As Double, gSideV() As Double, gSideNU As Long, gSideNV As Long
+Private mPanelOrientOk As Boolean   ' Rev AC: last PlanPanel honoured the requested sheet direction
 Private gEndU() As Double, gEndV() As Double, gEndNU As Long, gEndNV As Long
 Private gLidU() As Double, gLidV() As Double, gLidNU As Long, gLidNV As Long
 Private gDeckU() As Double, gDeckV() As Double, gDeckNU As Long, gDeckNV As Long
@@ -421,6 +422,7 @@ Public Sub ComputeHouseGeom(ByRef g As CrateGeom)
     If Not g.palletOnly Then
         g.nVS = NEven(g.ODL, g.sVert, g.mF): g.nRS = NEven(g.Hside, g.hRail, g.mF)
         g.nVE = NEven(g.w, g.sVert, g.mF): g.nRE = NEven(g.Hend, g.hRail, g.mF)
+        ApplyWallSpanRule g, panelSpan, rule1Off  ' Rev AC: rule 1 adds verticals OR rails per wall, only where needed
     End If
     If g.hasLid Then g.nLL = NEven(g.ODW, g.sLidShort, g.mL): g.nLX = NEven(g.ODL, g.sLid, g.mL)
     If g.nSkid > 60 Or g.nStr > 60 Or g.nDeck > 199 Or g.nVS > 60 Or g.nRS > 60 Or g.nVE > 60 Or g.nRE > 60 Or _
@@ -705,11 +707,12 @@ End Function
 ' sheet orientations and keeping the one with fewer pieces. False = no seam layout lands on members.
 Private Function PlanPanel(ByVal a0 As Double, ByVal a1 As Double, ByVal b0 As Double, ByVal b1 As Double, _
     ByVal sl As Double, ByVal ss As Double, ByRef ca() As Double, ByVal nca As Long, ByRef cb() As Double, ByVal ncb As Long, _
-    ByRef ua() As Double, ByRef na As Long, ByRef vb() As Double, ByRef nb As Long) As Boolean
+    ByRef ua() As Double, ByRef na As Long, ByRef vb() As Double, ByRef nb As Long, Optional ByVal orient As String = "") As Boolean
     Dim s1() As Double, t1() As Double, s2() As Double, t2() As Double
     Dim n1 As Long, m1 As Long, n2 As Long, m2 As Long, ok1 As Boolean, ok2 As Boolean, k As Long, useFirst As Boolean
     ReDim s1(1 To 20): ReDim t1(1 To 20): ReDim s2(1 To 20): ReDim t2(1 To 20)
     ReDim ua(0 To 21): ReDim vb(0 To 21)
+    mPanelOrientOk = True
     ok1 = PlanSeams(a0, a1, sl, ca, nca, s1, n1)
     If ok1 Then ok1 = PlanSeams(b0, b1, ss, cb, ncb, t1, m1)
     ok2 = PlanSeams(a0, a1, ss, ca, nca, s2, n2)
@@ -719,6 +722,10 @@ Private Function PlanPanel(ByVal a0 As Double, ByVal a1 As Double, ByVal b0 As D
         Exit Function
     End If
     If ok1 And ok2 Then useFirst = ((n1 + 1) * (m1 + 1) <= (n2 + 1) * (m2 + 1)) Else useFirst = ok1
+    ' Rev AC: rule 1 relies on the sheet strong axis (long side) running "H" along a / "V" along b
+    If orient = "H" And ok1 Then useFirst = True
+    If orient = "V" And ok2 Then useFirst = False
+    mPanelOrientOk = (orient = "" Or (orient = "H") = useFirst)
     If Not useFirst Then
         n1 = n2: m1 = m2
         For k = 1 To 20: s1(k) = s2(k): t1(k) = t2(k): Next k
@@ -743,7 +750,9 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         ReDim ca(1 To 60): ReDim cb(1 To 60): nca = 0: ncb = 0
         For i = 2 To g.nVS - 1: nca = nca + 1: ca(nca) = g.vsX(i) + g.vsF(i) / 2#: Next i
         For i = 2 To g.nRS - 1: ncb = ncb + 1: cb(ncb) = g.rsZ(i) + g.rsF(i) / 2#: Next i
-        ok = PlanPanel(0, g.ODL, g.hSkid, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gSideU, gSideNU, gSideV, gSideNV)
+        ok = PlanPanel(0, g.ODL, g.hSkid, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gSideU, gSideNU, gSideV, gSideNV, gWallOrientSide)
+        If ok And Not mPanelOrientOk Then AddWarn g, "Rule 1: side wall sheets cannot be laid with the " & _
+            IIf(gWallOrientSide = "H", "strong axis horizontal", "strong axis vertical") & " the span check assumed - check the wall bays"
         If Not ok Then
             g.sideOver = True
             AddWarn g, "Side wall panel " & NumTxt(g.Hside) & " x " & NumTxt(g.ODL) & " is larger than the " & NumTxt(g.wallSS) & " x " & _
@@ -766,7 +775,9 @@ Private Sub PlanAllSeams(ByRef g As CrateGeom)
         ' Rev AB: the end panel is cut to the CutRound grid (centred), so plan its seams on that width
         ew0 = g.bo: ew1 = g.bo + g.w
         If g.cutQ > 0 Then ew0 = g.bo + (g.w - FloorQ(g.w, g.cutQ)) / 2#: ew1 = ew0 + FloorQ(g.w, g.cutQ)
-        ok = PlanPanel(ew0, ew1, g.hSkid + g.tStr, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gEndU, gEndNU, gEndV, gEndNV)
+        ok = PlanPanel(ew0, ew1, g.hSkid + g.tStr, g.zWallTop, g.wallSL, g.wallSS, ca, nca, cb, ncb, gEndU, gEndNU, gEndV, gEndNV, gWallOrientEnd)
+        If ok And Not mPanelOrientOk Then AddWarn g, "Rule 1: end wall sheets cannot be laid with the " & _
+            IIf(gWallOrientEnd = "H", "strong axis horizontal", "strong axis vertical") & " the span check assumed - check the wall bays"
         If Not ok Then
             g.endOver = True
             AddWarn g, "End wall panel " & NumTxt(g.w) & " x " & NumTxt(g.Hend) & " is larger than the " & NumTxt(g.wallSS) & " x " & _
@@ -885,6 +896,7 @@ End Sub
 Public Sub BuildHouseMembers(ByRef g As CrateGeom)
     Dim i As Long, j As Long, p As Long, s As Long, k As Long, x As Double, y As Double, z As Double
     Dim sc As Long, yWall As Double, xc As Double, prof As String, nc As Long, c(1 To 2) As Double, f As Double
+    Dim eyA As Double, eyB As Double, cc As Double
     Dim nFull As Long, yA As Double, yB As Double, yC As Double, yD As Double
     gMemN = 0: gPnlN = 0: gNotchN = 0
     mCutQ = g.cutQ
@@ -962,22 +974,24 @@ Public Sub BuildHouseMembers(ByRef g As CrateGeom)
                 z = g.rsZ(j) + g.rsF(j) / 2#
                 AddMem "SideRail", "SideRail", "Side rail", g.frameProf, 0, yWall, z, g.ODL, yWall, z, g.mF, g.tFrame, "Y", "SCAB", sc, g.ODL
             Else
+                ' Rev AC (Peter's reference joinery): mid rails run THROUGH the full frame length like the top and
+                ' bottom rails; the verticals are cut between the rails.
                 prof = FrameProfOf(g, g.rsS(j))
                 FrameLines g, g.rsS(j), g.rsZ(j), g.rsF(j), nc, c, f
-                For i = 1 To g.nVS - 1
-                    For k = 1 To nc
-                        AddMem "SideMidRail", "SideRail", "Side mid rail piece" & SeamTag(g, g.rsS(j)), prof, g.vsX(i) + g.vsF(i), yWall, c(k), _
-                            g.vsX(i + 1), yWall, c(k), f, g.tFrame, "Y", "SCAB", sc
-                    Next k
-                Next i
+                For k = 1 To nc
+                    AddMem "SideMidRail", "SideRail", "Side mid rail" & SeamTag(g, g.rsS(j)), prof, 0, yWall, c(k), _
+                        g.ODL, yWall, c(k), f, g.tFrame, "Y", "SCAB", sc, g.ODL
+                Next k
             End If
         Next j
         For i = 1 To g.nVS
             FrameLines g, g.vsS(i), g.vsX(i), g.vsF(i), nc, c, f
-            For k = 1 To nc
-                AddMem "SideVert", "SideVert", "Side vertical" & SeamTag(g, g.vsS(i)), FrameProfOf(g, g.vsS(i)), c(k), yWall, g.rsZ(1) + g.rsF(1), _
-                    c(k), yWall, g.rsZ(g.nRS), f, g.tFrame, "Y", "SCAB", sc
-            Next k
+            For j = 1 To g.nRS - 1
+                For k = 1 To nc
+                    AddMem "SideVert", "SideVert", "Side vertical" & SeamTag(g, g.vsS(i)), FrameProfOf(g, g.vsS(i)), _
+                        c(k), yWall, g.rsZ(j) + g.rsF(j), c(k), yWall, g.rsZ(j + 1), f, g.tFrame, "Y", "SCAB", sc
+                Next k
+            Next j
         Next i
         If g.diag Or g.diagForced Then
             For i = 1 To g.nVS - 1
@@ -1001,22 +1015,29 @@ Public Sub BuildHouseMembers(ByRef g As CrateGeom)
                 z = g.reZ(j) + g.reF(j) / 2#
                 AddMem "EndRail", "EndRail", "End rail", g.frameProf, xc, g.bo, z, xc, g.bo + g.w, z, g.mF, g.tFrame, "X", "SCAB", sc
             Else
+                ' Rev AC: end mid rails run through between the side walls like the end rails; verticals cut between.
                 prof = FrameProfOf(g, g.reS(j))
                 FrameLines g, g.reS(j), g.reZ(j), g.reF(j), nc, c, f
-                For i = 1 To g.nVE - 1
-                    For k = 1 To nc
-                        AddMem "EndMidRail", "EndRail", "End mid rail piece" & SeamTag(g, g.reS(j)), prof, xc, g.veY(i) + g.veF(i), c(k), _
-                            xc, g.veY(i + 1), c(k), f, g.tFrame, "X", "SCAB", sc
-                    Next k
-                Next i
+                For k = 1 To nc
+                    AddMem "EndMidRail", "EndRail", "End mid rail" & SeamTag(g, g.reS(j)), prof, xc, g.bo, c(k), _
+                        xc, g.bo + g.w, c(k), f, g.tFrame, "X", "SCAB", sc
+                Next k
             End If
         Next j
         For i = 1 To g.nVE
             FrameLines g, g.veS(i), g.veY(i), g.veF(i), nc, c, f
-            For k = 1 To nc
-                AddMem "EndVert", "EndVert", "End vertical" & SeamTag(g, g.veS(i)), FrameProfOf(g, g.veS(i)), xc, c(k), g.reZ(1) + g.reF(1), _
-                    xc, c(k), g.reZ(g.nRE), f, g.tFrame, "X", "SCAB", sc
-            Next k
+            ' Rev AC: the through end rails are floored to CutRound (centred); keep the end verticals inside them
+            eyA = g.bo: eyB = g.bo + g.w
+            If mCutQ > 0 Then FloorSpan eyA, eyB
+            For j = 1 To g.nRE - 1
+                For k = 1 To nc
+                    cc = c(k)
+                    If cc - f / 2# < eyA Then cc = eyA + f / 2#
+                    If cc + f / 2# > eyB Then cc = eyB - f / 2#
+                    AddMem "EndVert", "EndVert", "End vertical" & SeamTag(g, g.veS(i)), FrameProfOf(g, g.veS(i)), _
+                        xc, cc, g.reZ(j) + g.reF(j), xc, cc, g.reZ(j + 1), f, g.tFrame, "X", "SCAB", sc
+                Next k
+            Next j
         Next i
         If g.diag Or g.diagForced Then
             For i = 1 To g.nVE - 1
@@ -1342,13 +1363,35 @@ Public Sub PlanHouseBom(ByRef g As CrateGeom)
             nSup = g.nStr: supName = "stringer"
         End If
         PlanLine order(j), gMemDesc(i), gMemProf(i), gMemCut(i), cnt(j), gMemMode(i), gMemScabs(i), sup, nSup, supName, gMemLift(i), plies, _
-            (gMemGroup(i) <> "DeckFiller" And gMemKey(i) <> "SkidNotched")
+            (gMemGroup(i) <> "DeckFiller" And gMemKey(i) <> "SkidNotched"), RailParity(order(j))
     Next j
     MergeOutLines
     EvaluateCutRules g
 End Sub
 
-' Sheathing-to-frame nail count: one row per frame member (rails, verticals, mid-rail pieces, lid cleats),
+' Rev AC: wall rails (top, bottom and the full-length mid rails) of one wall are spliced alternately by height:
+' rail rank 1, 3, 5 ... from the bottom takes the first joint spot, ranks 2, 4 ... the staggered one, so vertically
+' adjacent rails never share a joint position. Returns one letter per member of BOM line key (line order), or "".
+Private Function RailParity(ByVal key As String) As String
+    Dim i As Long, k As Long, rank As Long, wi As Double, wk As Double, s As String
+    For i = 1 To gMemN
+        If MemLineKey(i) = key Then
+            If gMemGroup(i) <> "SideRail" And gMemGroup(i) <> "EndRail" Then Exit Function
+            If gMemGroup(i) = "SideRail" Then wi = gMemY1(i) Else wi = gMemX1(i)
+            rank = 1
+            For k = 1 To gMemN
+                If k <> i And gMemGroup(k) = gMemGroup(i) Then
+                    If gMemGroup(k) = "SideRail" Then wk = gMemY1(k) Else wk = gMemX1(k)
+                    If Abs(wk - wi) < 0.01 And gMemZ1(k) < gMemZ1(i) - 0.01 Then rank = rank + 1
+                End If
+            Next k
+            s = s & IIf(rank Mod 2 = 1, "a", "b")
+        End If
+    Next i
+    RailParity = s
+End Function
+
+' Sheathing-to-frame nail count: one row per frame member (rails, mid rails, verticals, lid cleats),
 ' ceil(length / spacing) + 1 each. 0 when the schedule is blank.
 Public Function SheathingNailCount(ByRef g As CrateGeom, ByVal sp As Double) As Long
     Dim i As Long, n As Long

@@ -775,6 +775,28 @@ Private Function ColourArray(ByVal colr As String) As Variant
     ColourArray = v
 End Function
 
+' Rev AC: default colour for a row without a Color value (older CSVs): SPF / pine lumber in light blond tones,
+' OSB / plywood sheets tan - the same defaults as the Designer SW MODEL COLORS table (Manufacture.SWColorDefault).
+Private Function DefaultColour(ByRef m As CrateMember) As String
+    Dim g As String
+    g = LCase$(Trim$(m.grp))
+    If m.isPanel Or HasPrefix(g, "panel") Then
+        DefaultColour = "196;158;104"
+    ElseIf HasPrefix(g, "skid") Then
+        DefaultColour = "205;172;122"
+    ElseIf HasPrefix(g, "stringer") Then
+        DefaultColour = "214;181;131"
+    ElseIf HasPrefix(g, "deck") Then
+        DefaultColour = "226;196;146"
+    ElseIf HasPrefix(g, "runner") Then
+        DefaultColour = "200;166;116"
+    ElseIf HasPrefix(g, "diag") Or InStr(LCase$(m.desc), "mid rail") > 0 Then
+        DefaultColour = "210;176;124"
+    Else
+        DefaultColour = "222;190;140"
+    End If
+End Function
+
 ' Rev AB: colour every finished body once, after the build and the last rebuild. Bodies are matched to CSV rows
 ' by name (the same nameIdx the cut list uses). Any error only counts as a failed colour; the build carries on.
 Private Sub ColourBodies(ByVal Part As Object, ByVal nameIdx As Object)
@@ -794,6 +816,7 @@ Private Sub ColourBodies(ByVal Part As Object, ByVal nameIdx As Object)
                 If nameIdx.Exists(nm) Then idx = nameIdx(nm)
             End If
             If idx >= 1 And idx <= gN Then
+                If Len(gMem(idx).colr) = 0 Then gMem(idx).colr = DefaultColour(gMem(idx))
                 If Len(gMem(idx).colr) > 0 Then
                     v = ColourArray(gMem(idx).colr)
                     If IsArray(v) Then

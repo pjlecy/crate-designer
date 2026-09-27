@@ -262,7 +262,11 @@ Private Sub AA_DesignRulesLabels(ByVal ws As Worksheet)
     ws.Range("AD83").VerticalAlignment = xlTop
     ws.Range("AD83").ShrinkToFit = False
     If ws.Rows(83).RowHeight < 30 Then ws.Rows(83).RowHeight = 30
-    ws.Range("AD84").Value = "Rule 1: max unsupported panel span (in); blank = off"
+    If LayoutRevAtLeastAC() Then  ' Rev AC per-wall rule 1 (RevACSetup.AC_Rule1Label uses the same text)
+        ws.Range("AD84").Value = "Rule 1: max panel span (in) across the sheet strong axis; walls add verticals OR rails only where a bay's short side is over; blank = off"
+    Else
+        ws.Range("AD84").Value = "Rule 1: max unsupported panel span (in); blank = off"
+    End If
     ws.Range("AD88").Value = "Rule 2: suggest 4-way entry when L or W over (in)"
     ws.Range("AD95").Value = "Rule 1 - wall/lid cleats"
     ws.Range("AD96").Value = "Rule 2 - fork & handling"

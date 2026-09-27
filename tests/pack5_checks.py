@@ -228,7 +228,7 @@ def count_checks(c, ws, spec: str, rev: str = "") -> None:
             continue
         a, w = (x.strip() for x in p.split("=", 1))
         v = ws.Range(a).Value
-        if rev in ("Z", "AA", "AB") and a == "K7" and w == "A (not checked)" and str(v) in ("A", "\u2013", "-"):
+        if rev in ("Z", "AA", "AB", "AC") and a == "K7" and w == "A (not checked)" and str(v) in ("A", "\u2013", "-"):
             ok, w = True, str(v)
         elif rev == "Z" and a == "K7" and w == "A (not checked)" and str(v) == "A":
             ok, w = True, "A"

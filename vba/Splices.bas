@@ -287,10 +287,11 @@ End Function
 ' One BOM line (qty identical members). mode: "PLY" (skid plies, nPly per skid, members in skid order),
 ' "SCAB2" (4x6 skid), "OVER" (joint over a support; sup() = support centres from the member start),
 ' "SCAB" (frame member; scabs = 1 or 2 faces). liftLen > 0: the member runs the long axis over that
-' length from its start, so the LiftPoints keep-outs apply.
+' length from its start, so the LiftPoints keep-outs apply. parity (Rev AC, "SCAB" lines): one letter per member
+' in line order, "a" = first joint spot, "b" = the staggered one; blank = alternate a / b by member order.
 Public Sub PlanLine(ByVal key As String, ByVal base As String, ByVal prof As String, ByVal cut As Double, ByVal qty As Long, _
     ByVal mode As String, ByVal scabs As Long, ByRef sup() As Double, ByVal nSup As Long, ByVal supName As String, _
-    ByVal liftLen As Double, ByVal nPly As Long, Optional ByVal mergeable As Boolean = True)
+    ByVal liftLen As Double, ByVal nPly As Long, Optional ByVal mergeable As Boolean = True, Optional ByVal parity As String = "")
     Dim ls As Double, desc As String, missing As String, n As Long
     If qty <= 0 Or Len(prof) = 0 Then Exit Sub
     desc = base & " " & prof
@@ -317,7 +318,7 @@ Public Sub PlanLine(ByVal key As String, ByVal base As String, ByVal prof As Str
     Select Case mode
         Case "PLY": PlanPly key, base, prof, cut, qty, ls, nPly
         Case "OVER": PlanOver key, base, prof, cut, qty, ls, sup, nSup, supName
-        Case Else: PlanScab key, base, prof, cut, qty, ls, IIf(mode = "SCAB2", 2, scabs), (mode = "SCAB2"), liftLen
+        Case Else: PlanScab key, base, prof, cut, qty, ls, IIf(mode = "SCAB2", 2, scabs), (mode = "SCAB2"), liftLen, parity
     End Select
 End Sub
 
@@ -457,7 +458,9 @@ End Sub
 
 ' Frame member (or 4x6 skid): one butt joint with scabs; lift points on long-axis members are kept clear.
 Private Sub PlanScab(ByVal key As String, ByVal base As String, ByVal prof As String, ByVal cut As Double, _
-    ByVal qty As Long, ByVal ls As Double, ByVal scabs As Long, ByVal heavy As Boolean, ByVal liftLen As Double)
+    ByVal qty As Long, ByVal ls As Double, ByVal scabs As Long, ByVal heavy As Boolean, ByVal liftLen As Double, _
+    Optional ByVal parity As String = "")
+    Dim useB As Boolean
     Dim depth As Double, scab As Double, solid As Boolean, lo As Double, hi As Double
     Dim klo() As Double, khi() As Double, nK As Long, a As Double, b As Double, haveA As Boolean, haveB As Boolean
     Dim i As Long, nA As Long, nB As Long, nF As Long, idsA As String, idsB As String, desc As String, faces As String, ids As String
@@ -481,12 +484,13 @@ Private Sub PlanScab(ByVal key As String, ByVal base As String, ByVal prof As St
         ReDim klo(1 To 1): ReDim khi(1 To 1)
     End If
     haveA = FindJoint(lo, hi, cut / 2#, klo, khi, nK, -1, 0, a)
-    If haveA And qty > 1 Then haveB = FindJoint(lo, hi, cut / 2#, klo, khi, nK, a, gStag, b)
+    If haveA And (qty > 1 Or InStr(parity, "b") > 0) Then haveB = FindJoint(lo, hi, cut / 2#, klo, khi, nK, a, gStag, b)
     For i = 1 To qty
-        If i Mod 2 = 1 And haveA Then
+        If Len(parity) >= i Then useB = (Mid$(parity, i, 1) = "b") Else useB = (i Mod 2 = 0)
+        If Not useB And haveA Then
             gJoint(key & "#" & i) = Array(a, NewId())
             idsA = idsA & IIf(Len(idsA) > 0, ",", "") & "SP" & gSpNo: nA = nA + 1
-        ElseIf i Mod 2 = 0 And haveB Then
+        ElseIf useB And haveB Then
             gJoint(key & "#" & i) = Array(b, NewId())
             idsB = idsB & IIf(Len(idsB) > 0, ",", "") & "SP" & gSpNo: nB = nB + 1
         Else

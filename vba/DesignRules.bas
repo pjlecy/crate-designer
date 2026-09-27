@@ -26,6 +26,10 @@ Public gRuleStackDet As String
 Public gWeightLine As String
 ' House span limits before the rule 1 cap (EvaluateRule1 compares against them).
 Private gHouseSV As Double, gHouseHR As Double, gHouseSL As Double, gHouseSS As Double
+' Rev AC rule 1 per wall: sheathing strong-axis direction the span check relies on ("H" = horizontal, the verticals carry
+' the span; "V" = vertical, the rails carry it; "" = either works). PlanAllSeams lays the sheets that way.
+Public gWallOrientSide As String, gWallOrientEnd As String
+Private gWallHowSide As String, gWallHowEnd As String
 
 Private Type Rule1Counts
     nVS As Long
@@ -76,10 +80,8 @@ Public Sub ApplyPanelSpanCap(ByRef g As CrateGeom, ByRef panelSpan As Double, By
     gHouseSV = g.sVert: gHouseHR = g.hRail: gHouseSL = g.sLid: gHouseSS = g.sLidShort
     If ShopNum("PanelSpanMax", p) And p > 0 Then
         panelSpan = p: ruleOff = False
-        If g.hasWalls Then
-            g.sVert = Application.Min(g.sVert, p)
-            g.hRail = Application.Min(g.hRail, p)
-        End If
+        ' Rev AC: walls are no longer capped in both directions here - ApplyWallSpanRule adds verticals OR rails per wall,
+        ' only where a bay's short side is over the limit. The lid keeps the both-direction cap.
         If g.hasLid Then
             g.sLid = Application.Min(g.sLid, p)
             g.sLidShort = Application.Min(g.sLidShort, p)
@@ -100,12 +102,12 @@ Private Sub CountMembers(ByRef g As CrateGeom, ByRef c As Rule1Counts)
     End If
 End Sub
 
-' Pieces of one wall frame as BuildHouseMembers cuts them: full-height verticals, top and bottom rails,
-' mid rails cut between verticals, optional diagonals (seam doubling is not counted).
+' Pieces of one wall frame as BuildHouseMembers cuts them (Rev AC, Peter's reference joinery): top, bottom and
+' mid rails run through the full frame length, verticals are cut between the rails (nR - 1 pieces each),
+' optional diagonals (seam doubling is not counted).
 Private Function WallPieces(ByVal nV As Long, ByVal nR As Long, ByVal diag As Boolean) As Long
     Dim p As Long
-    p = nV + IIf(nR >= 2, 2, nR)
-    If nR > 2 Then p = p + (nR - 2) * (nV - 1)
+    If nR >= 2 Then p = nR + nV * (nR - 1) Else p = nV + nR
     If diag And nV > 1 And nR > 1 Then p = p + (nV - 1) * (nR - 1)
     WallPieces = p
 End Function
@@ -113,6 +115,116 @@ End Function
 ' Lid: long cleats run full length, cross cleats are cut between the long cleats.
 Private Function LidPieces(ByVal nLL As Long, ByVal nLX As Long) As Long
     If nLL > 1 Then LidPieces = nLL + nLX * (nLL - 1) Else LidPieces = nLL + nLX
+End Function
+
+' ---------------------------------------------------------------- Rev AC rule 1 for walls
+' A sheathing bay supported on all four edges spans its SHORT side, so a wall bay passes when its short side is within
+' PanelSpanMax with the sheet's strong axis (long sheet direction) across that short span. Per wall, when the house
+' layout fails, two fixes are compared: more verticals (sheets horizontal) or more rails (sheets vertical); the one
+' with fewer pieces, then fewer lineal inches, wins. A fix only counts when its sheet direction can be laid out with
+' seams on members (sheet long x short from Stock Sheets). If neither can, both directions are capped (Rev AB rule).
+
+Private Function BayOf(ByVal span As Double, ByVal n As Long, ByVal m As Double) As Double
+    If n < 2 Then BayOf = span: Exit Function
+    BayOf = (span - n * m) / (n - 1)
+    If BayOf < 0 Then BayOf = 0
+End Function
+
+Private Function CtrOf(ByVal span As Double, ByVal n As Long, ByVal m As Double) As Double
+    If n < 2 Then CtrOf = span Else CtrOf = (span - m) / (n - 1)
+End Function
+
+Private Function WallLineal(ByVal L As Double, ByVal H As Double, ByVal m As Double, ByVal nV As Long, ByVal nR As Long) As Double
+    WallLineal = nR * L + nV * (H - nR * m)
+End Function
+
+' Sheets laid long side horizontal ("H") / vertical ("V"): every piece fits the sheet with seams on members.
+Private Function WallFits(ByVal orient As String, ByVal L As Double, ByVal H As Double, ByVal m As Double, _
+    ByVal nV As Long, ByVal nR As Long, ByVal sl As Double, ByVal ss As Double) As Boolean
+    Dim a As Double, b As Double
+    If orient = "H" Then a = sl: b = ss Else a = ss: b = sl
+    ' seams land on interior members only: the end pieces run from the panel edge to the first interior member centre
+    WallFits = (L <= a + 0.0001 Or (nV >= 3 And CtrOf(L, nV, m) + m / 2# <= a + 0.0001)) And _
+               (H <= b + 0.0001 Or (nR >= 3 And CtrOf(H, nR, m) + m / 2# <= b + 0.0001))
+End Function
+
+' Sheathing pieces of one wall with the sheets laid long side horizontal ("H") / vertical ("V") (estimate: whole sheets).
+Private Function SheetPcs(ByVal orient As String, ByVal L As Double, ByVal H As Double, ByVal sl As Double, ByVal ss As Double) As Long
+    Dim a As Double, b As Double
+    If orient = "H" Then a = sl: b = ss Else a = ss: b = sl
+    SheetPcs = -Int(-(L / a - 0.000001)) * -Int(-(H / b - 0.000001))
+End Function
+
+Private Sub ChooseWall(ByVal L As Double, ByVal H As Double, ByVal m As Double, ByVal nV0 As Long, ByVal nR0 As Long, _
+    ByVal p As Double, ByVal sl As Double, ByVal ss As Double, ByVal dg As Boolean, _
+    ByRef nV As Long, ByRef nR As Long, ByRef orient As String, ByRef how As String, Optional ByVal Lp As Double = 0)
+    Dim bw As Double, bh As Double, aV As Long, aR As Long, bV As Long, bR As Long, okA As Boolean, okB As Boolean, useA As Boolean
+    Dim pA As Long, pB As Long
+    nV = nV0: nR = nR0: orient = "": how = ""
+    If Lp <= 0 Then Lp = L  ' sheathed width (the end panel is cut to the CutRound grid)
+    bw = BayOf(L, nV0, m): bh = BayOf(H, nR0, m)
+    If bw <= p + 0.000001 And bh <= p + 0.000001 Then Exit Sub
+    If bw <= p + 0.000001 And WallFits("H", Lp, H, m, nV0, nR0, sl, ss) Then orient = "H": Exit Sub
+    If bh <= p + 0.000001 And WallFits("V", Lp, H, m, nV0, nR0, sl, ss) Then orient = "V": Exit Sub
+    aV = Application.Max(nV0, NEven(L, p, m)): aR = nR0
+    Do While Not WallFits("H", Lp, H, m, aV, aR, sl, ss) And aR < 60: aR = aR + 1: Loop
+    okA = WallFits("H", Lp, H, m, aV, aR, sl, ss)
+    bR = Application.Max(nR0, NEven(H, p, m)): bV = nV0
+    Do While Not WallFits("V", Lp, H, m, bV, bR, sl, ss) And bV < 60: bV = bV + 1: Loop
+    okB = WallFits("V", Lp, H, m, bV, bR, sl, ss)
+    If okA And okB Then  ' frame pieces + sheathing pieces, then lineal inches
+        pA = WallPieces(aV, aR, dg) + SheetPcs("H", Lp, H, sl, ss): pB = WallPieces(bV, bR, dg) + SheetPcs("V", Lp, H, sl, ss)
+        If pA <> pB Then
+            useA = (pA < pB)
+        Else
+            useA = (WallLineal(L, H, m, aV, aR) <= WallLineal(L, H, m, bV, bR) + 0.0001)
+        End If
+    ElseIf okA Or okB Then
+        useA = okA
+    Else
+        nV = aV: nR = bR: how = "both directions capped (no sheet layout fits either fix)"
+        Exit Sub
+    End If
+    If useA Then
+        nV = aV: nR = aR: orient = "H"
+    Else
+        nV = bV: nR = bR: orient = "V"
+    End If
+    If nV > nV0 Then how = "+" & (nV - nV0) & " vertical" & IIf(nV - nV0 = 1, "", "s")
+    If nR > nR0 Then how = how & IIf(Len(how) > 0, " ", "") & "+" & (nR - nR0) & " rail" & IIf(nR - nR0 = 1, "", "s")
+End Sub
+
+' Called after the house layout counts (BuildHouseGeom): adjusts the side / end wall member counts in place.
+Public Sub ApplyWallSpanRule(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal ruleOff As Boolean)
+    Dim sl As Double, ss As Double, nV As Long, nR As Long, o As String, h As String, dg As Boolean, ew As Double
+    gWallOrientSide = "": gWallOrientEnd = "": gWallHowSide = "": gWallHowEnd = ""
+    If ruleOff Or g.palletOnly Or Not g.hasWalls Or panelSpan <= 0 Then Exit Sub
+    SheetSize g.wallMat, sl, ss
+    dg = (g.diag Or g.diagForced)
+    ChooseWall g.ODL, g.Hside, g.mF, g.nVS, g.nRS, panelSpan, sl, ss, dg, nV, nR, o, h
+    g.nVS = nV: g.nRS = nR: gWallOrientSide = o: gWallHowSide = h
+    ew = g.w  ' sheathed end width: the end panel is cut to the CutRound grid (no IIf - it evaluates both branches)
+    If g.cutQ > 0 Then ew = g.cutQ * Int(g.w / g.cutQ + 0.000001)
+    ChooseWall g.w, g.Hend, g.mF, g.nVE, g.nRE, panelSpan, sl, ss, dg, nV, nR, o, h, ew
+    g.nVE = nV: g.nRE = nR: gWallOrientEnd = o: gWallHowEnd = h
+End Sub
+
+Private Function WallHowTxt(ByVal how As String, ByVal o As String) As String
+    If Len(how) > 0 Then
+        WallHowTxt = how & " each (" & OrientTxt(o) & ")"
+    ElseIf Len(o) > 0 Then
+        WallHowTxt = "no extra members (" & OrientTxt(o) & ")"
+    Else
+        WallHowTxt = "no extra members"
+    End If
+End Function
+
+Private Function OrientTxt(ByVal o As String) As String
+    Select Case o
+        Case "H": OrientTxt = "OSB strong axis (long sheet direction) horizontal, across the verticals"
+        Case "V": OrientTxt = "OSB strong axis (long sheet direction) vertical, across the rails"
+        Case Else: OrientTxt = "either sheet direction"
+    End Select
 End Function
 
 Private Function LargestBay(ByVal span As Double, ByVal s As Double, ByVal m As Double) As Double
@@ -136,12 +248,11 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
     ' g already holds the capped limits (ApplyPanelSpanCap); count again with the house limits for the base line
     origSV = gHouseSV: origHR = gHouseHR: origSL = gHouseSL: origSS = gHouseSS
     CountMembers g, cap
+    If g.hasWalls And Not g.palletOnly Then  ' Rev AC: the walls carry the counts ApplyWallSpanRule chose
+        cap.nVS = g.nVS: cap.nRS = g.nRS: cap.nVE = g.nVE: cap.nRE = g.nRE
+    End If
     g.sVert = origSV: g.hRail = origHR: g.sLid = origSL: g.sLidShort = origSS
     CountMembers g, base
-    If g.hasWalls Then
-        g.sVert = Application.Min(origSV, panelSpan)
-        g.hRail = Application.Min(origHR, panelSpan)
-    End If
     If g.hasLid Then
         g.sLid = Application.Min(origSL, panelSpan)
         g.sLidShort = Application.Min(origSS, panelSpan)
@@ -149,8 +260,8 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
     If g.hasWalls Then
         wH0 = Application.Max(LargestBay(g.ODL, origSV, g.mF), LargestBay(g.w, origSV, g.mF))
         wV0 = Application.Max(LargestBay(g.Hside, origHR, g.mF), LargestBay(g.Hend, origHR, g.mF))
-        wH1 = Application.Max(LargestBay(g.ODL, g.sVert, g.mF), LargestBay(g.w, g.sVert, g.mF))
-        wV1 = Application.Max(LargestBay(g.Hside, g.hRail, g.mF), LargestBay(g.Hend, g.hRail, g.mF))
+        wH1 = Application.Max(BayOf(g.ODL, cap.nVS, g.mF), BayOf(g.w, cap.nVE, g.mF))
+        wV1 = Application.Max(BayOf(g.Hside, cap.nRS, g.mF), BayOf(g.Hend, cap.nRE, g.mF))
     End If
     If g.hasLid Then
         lL0 = LargestBay(g.ODL, origSL, g.mL)
@@ -172,8 +283,7 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
         addN = addN + 2 * (cap.nVS - base.nVS) + 2 * (cap.nRS - base.nRS) + 2 * (cap.nVE - base.nVE) + 2 * (cap.nRE - base.nRE)
         addP = addP + 2 * (WallPieces(cap.nVS, cap.nRS, dg) - WallPieces(base.nVS, base.nRS, dg)) + _
                       2 * (WallPieces(cap.nVE, cap.nRE, dg) - WallPieces(base.nVE, base.nRE, dg))
-        parts = "side walls +" & (cap.nVS - base.nVS) & " verticals +" & (cap.nRS - base.nRS) & " rail each, " & _
-                "end walls +" & (cap.nVE - base.nVE) & " vertical +" & (cap.nRE - base.nRE) & " rail each"
+        parts = "side walls " & WallHowTxt(gWallHowSide, gWallOrientSide) & ", end walls " & WallHowTxt(gWallHowEnd, gWallOrientEnd)
     End If
     If g.hasLid Then
         addN = addN + (cap.nLL - base.nLL) + (cap.nLX - base.nLX)
@@ -182,15 +292,11 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
         parts = parts & "lid +" & (cap.nLL - base.nLL) & " long +" & (cap.nLX - base.nLX) & " cross cleats"
     End If
     maxBayIn = 0
-    If g.hasWalls Then
-        bayW = LargestBay(g.ODL, g.sVert, g.mF)
-        bayL = LargestBay(g.Hside, g.hRail, g.mF)
+    If g.hasWalls Then  ' a wall bay spans its short side (Rev AC)
+        bayW = Application.Min(BayOf(g.ODL, cap.nVS, g.mF), BayOf(g.Hside, cap.nRS, g.mF))
         If bayW > maxBayIn Then maxBayIn = bayW
-        If bayL > maxBayIn Then maxBayIn = bayL
-        bayW = LargestBay(g.w, g.sVert, g.mF)
-        bayL = LargestBay(g.Hend, g.hRail, g.mF)
+        bayW = Application.Min(BayOf(g.w, cap.nVE, g.mF), BayOf(g.Hend, cap.nRE, g.mF))
         If bayW > maxBayIn Then maxBayIn = bayW
-        If bayL > maxBayIn Then maxBayIn = bayL
     End If
     If g.hasLid Then
         bayW = LargestBay(g.ODW, g.sLidShort, g.mL)
@@ -207,8 +313,9 @@ Public Sub EvaluateRule1(ByRef g As CrateGeom, ByVal panelSpan As Double, ByVal 
         Else
             gRuleCleatsStat = "OK +" & addP & " pcs"
         End If
-        parts = parts & " = " & addN & " more frame / cleat lines, +" & addP & " pieces (verticals run full height; " & _
-            "mid rails and lid cross cleats are cut between them)"
+        parts = parts & " = " & addN & " more frame / cleat lines, +" & addP & " pieces (a wall gets extra verticals OR rails only " & _
+            "where a bay's short side is over the limit, whichever needs fewer pieces / lineal feet; rails run through the full frame " & _
+            "length, verticals are cut between the rails; lid cross cleats are cut between the long cleats)"
         gRuleCleatsDet = parts & bayTxt
         AddNote g, "Rule 1 panel span: " & parts & bayTxt
     End If
@@ -611,7 +718,7 @@ Public Sub ApplyRevZDesignRules()
 
     RuleBand ws, "AD83:AI83", "DESIGN RULES (Rev Z) - editable thresholds; ""shop default - confirm"" = not from a published source"
     specs = Array( _
-        Array("PanelSpanMax", "Rule 1: max unsupported OSB/plywood span between frame members or cleats (in); blank = rule off", 24, _
+        Array("PanelSpanMax", "Rule 1: max OSB/plywood span (in) across the sheet's strong axis; walls add verticals OR rails only where a bay's short side is over it; blank = rule off", 24, _
             "shop default - confirm (Peter's start value; 7/16 OSB sheathing is commonly stamped 24/16 for roof/floor supports - check the stamp)"), _
         Array("ForkTineW", "Rule 2: typical fork tine width (in)", 6, "shop default - confirm (measure your forklift)"), _
         Array("ForkTineClear", "Rule 2: total side clearance a tine needs in an opening (in)", 1, "shop default - confirm"), _

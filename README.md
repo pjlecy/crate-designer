@@ -391,3 +391,16 @@ the saved workbook (with its SHA-256). The workbook itself is never saved by the
   T.3 (4-way notch subtracts) but has **not been run in SolidWorks yet**; follow
   `sw_macros\SW_REBUILD_STEPS.md` once.
 - Windows desktop Excel only (see Requirements).
+
+## Rev AC: reference wall joinery, rule 1 only where needed, realistic colours
+
+- Wall frames follow Peter's reference crate (crate example.STEP / weldment BOM): top, bottom and mid rails run the full
+  frame length; every vertical is cut between the rails. Rule 1 off + CutRound blank reproduces the reference BOM
+  (2x4 60 x4 side rails, 29 x4 side verticals, 31.125 x4 end rails, 27.5 x4 end verticals, lid 60 x2 + 28 x2).
+- Rule 1 (PanelSpanMax, 24 in, shop default - confirm): a sheathing bay supported on four edges spans its short side.
+  A wall gets extra verticals OR extra rails only when a bay's short side is over the limit, whichever needs fewer
+  pieces (then fewer lineal feet) and whose sheet direction fits the stock sheet with seams on members. The Rule 1 note
+  says which way to lay the OSB strong axis (long sheet direction). The lid keeps the both-direction cap.
+- SolidWorks colours: OSB walls and lid tan 196,158,104; pine / SPF lumber light blond tones per group (Designer AD106:AH113;
+  the macro uses the same defaults when a CSV has no Color column).
+- Build: python tests/build/revac_build.py (from a temp copy of Rev AB). Tests: python tests/run_crate_tests.py.

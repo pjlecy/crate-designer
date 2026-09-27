@@ -418,6 +418,10 @@ Public Function LayoutRevAtLeastAB() As Boolean
     LayoutRevAtLeastAB = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev AB"))
 End Function
 
+Public Function LayoutRevAtLeastAC() As Boolean
+    LayoutRevAtLeastAC = (AppRevOrdinal() >= AppRevOrdinalFromText("Rev AC"))
+End Function
+
 ' Layout rev W+: cream input / result / retired styles, status line, buttons, labels and shop wording.
 Public Sub EnsureRevWStyles(Optional ByVal ws As Worksheet)
     Dim wb As Workbook

@@ -114,7 +114,22 @@ End Function
 
 ' ---------------------------------------------------------------- SolidWorks colours
 
-' Colour-table row for a SW Export group (memKey = the member's line key, mid rails are braces).
+' Rev AC: realistic defaults - SPF / pine lumber in light blond tones (slightly different per group), OSB sheets tan.
+Public Function SWColorDefault(ByVal rowLabel As String) As String
+    Select Case rowLabel
+        Case "Skids": SWColorDefault = "205,172,122"
+        Case "Stringers": SWColorDefault = "214,181,131"
+        Case "Deck": SWColorDefault = "226,196,146"
+        Case "OSB walls": SWColorDefault = "196,158,104"
+        Case "Wall frames": SWColorDefault = "222,190,140"
+        Case "Lid": SWColorDefault = "196,158,104"
+        Case "Braces": SWColorDefault = "210,176,124"
+        Case "Runners": SWColorDefault = "200,166,116"
+        Case Else: SWColorDefault = ""
+    End Select
+End Function
+
+' Colour-table row for a SW Export group (memKey = the member's line key, mid rails are braces). Rev AC: the Lid row is the lid OSB sheet; lid cleats are pine like the wall frames.
 Public Function SWColorRow(ByVal group As String, ByVal memKey As String) As String
     Dim k As String
     k = Split(memKey & "|", "|")(0)
@@ -127,7 +142,8 @@ Public Function SWColorRow(ByVal group As String, ByVal memKey As String) As Str
             If k = "SideMidRail" Or k = "EndMidRail" Then SWColorRow = "Braces" Else SWColorRow = "Wall frames"
         Case "SideVert", "EndVert": SWColorRow = "Wall frames"
         Case "Diag", "DeckBlock": SWColorRow = "Braces"
-        Case "PanelLid", "LidCleat", "LidCross", "LidJoist": SWColorRow = "Lid"
+        Case "PanelLid": SWColorRow = "Lid"
+        Case "LidCleat", "LidCross", "LidJoist": SWColorRow = "Wall frames"
         Case "Runner": SWColorRow = "Runners"
     End Select
 End Function
@@ -166,4 +182,5 @@ Public Function SWColorFor(ByVal group As String, ByVal memKey As String) As Str
     rowNm = SWColorRow(group, memKey)
     If Len(rowNm) = 0 Then Exit Function
     If mColors.Exists(rowNm) Then SWColorFor = mColors(rowNm)
+    If Len(SWColorFor) = 0 Then SWColorFor = Replace(SWColorDefault(rowNm), ",", ";")
 End Function
