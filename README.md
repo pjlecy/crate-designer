@@ -184,10 +184,12 @@ corner posts or 2x3 lid headers.
    (generated, hand-edited or imported); **Load job** restores all of it. Pressing Generate after
    a load rebuilds the BOM from the inputs and replaces any hand edits.
 11. Optional: **Export to SolidWorks** writes `Exports\sw_placement.csv` and **builds the crate
-    directly in SolidWorks** over COM (no `.swp` import required). Excel calls the generated
-    `SWDirectBuild` module (`tests\build\make_sw_excel_module.py` copies
-    `sw_macros\ExportCrateWeldment.bas`). If the direct build fails, the message shows manual
-    fallback steps (`sw_macros\SW_REBUILD_STEPS.md`). A hand edit to the lumber / panel BOM or the
+    directly in SolidWorks** over COM. **Start SolidWorks first** and wait until it is fully open
+    (Rev AF no longer launches SolidWorks). Excel calls the generated `SWDirectBuild` module
+    (`tests\build\make_sw_excel_module.py` copies `sw_macros\ExportCrateWeldment.bas`). P8 shows
+    green / amber (built with problems) / red. See `READ ME FIRST.txt` and `FIRST_RUN_NEW_PC.md`.
+    If direct export fails, the message shows manual fallback using `sw_macros\ExportCrateWeldment.bas`.
+    A hand edit to the lumber / panel BOM or the
     kerf after Generate marks the Layout and the export **STALE** (Layout B3, Designer P8); export
     is refused until Generate is pressed again.
 
@@ -268,7 +270,9 @@ Then run `tests\run_tests.bat` on a PC with Excel. Checks that do not need Excel
 
 `python tests\test_revv_checks.py`
 
-SolidWorks: **Export to SolidWorks** in Rev V builds the part directly; the manual `.swp` route in `sw_macros\SW_REBUILD_STEPS.md` is fallback only. `%TEMP%\swcheck\sw_build_u.py` is not in this repo. `tests\sw_macro_port.py` is the pure-Python stand-in for the T.4 cut-list, notch-skip, volume and oversize rules.
+SolidWorks: **Export to SolidWorks** builds the part directly over COM (start SolidWorks first in Rev AF+).
+Manual fallback uses `sw_macros\ExportCrateWeldment.bas` only if direct export fails.
+`tests\sw_macro_port.py` is the pure-Python stand-in for the T.4 cut-list, notch-skip, volume and oversize rules.
 
 ## Rebuild Rev X
 
@@ -433,3 +437,18 @@ strength margin, what changed).
   defaults need confirming; 16 ft prices are ballpark.
 - Build: python tests/build/revad_build.py (from a temp copy of Rev AC). Tests: python tests/test_revad_checks.py and
   python tests/run_crate_tests.py.
+
+## Rev AE: SolidWorks export diagnosability
+
+`Lumber_Efficiency_Designer_Calculator_RevAE.xlsm` adds logging and stricter success checks for the SolidWorks export
+path (same crate design as Rev AD).
+
+- **Log file:** `Exports\crate_designer_log.txt` next to the workbook (append mode, timestamped lines). Each export run
+  starts with `=== Export run start ===`. The log records workbook/Excel/OS info, every path used, CSV row counts,
+  how SolidWorks was found, `RevisionNumber`, build step counts, `SaveAs4` result, output file size, and trapped errors.
+- **P8 (status under Export):** cleared to `Building crate in SolidWorks...` during the build. Green `Built in SolidWorks: ...`
+  only when the build reports success, at least one body was created, `SaveAs4` succeeded, and a new non-empty
+  `Crate_Weldment_*.SLDPRT` exists. Otherwise P8 is red with a short cause and `see Exports\crate_designer_log.txt`.
+- **Preflight:** checks run before SolidWorks starts (folder, CSV, macro `.bas`, writable `Exports\`). Use the
+  `RunCrateChecks` macro to test preflight without SolidWorks. `OpenCrateLog` opens the log in Notepad.
+- Build: `python tests/build/revae_build.py` (from a temp copy of Rev AD). Tests: `python tests/test_revae_checks.py`.

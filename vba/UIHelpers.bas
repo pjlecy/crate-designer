@@ -358,12 +358,27 @@ Public Function DesignerFolderOk() As String
         DesignerFolderOk = "This workbook is opened from a web/OneDrive URL. Save or extract the whole crate designer folder to a local drive, then open the workbook from there."
         Exit Function
     End If
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    If Not fso.FolderExists(root & "\sw_macros") Then
-        DesignerFolderOk = "The sw_macros folder is missing next to this workbook (" & root & "). Copy or extract the whole crate designer folder, not just the .xlsm file."
-        Exit Function
-    End If
     DesignerFolderOk = ""
+End Function
+
+' Returns OK, PARTIAL or FAIL from a BuildCrateFromCsv summary prefix.
+Public Function SwBuildClass(ByVal summary As String, ByVal root As String, ByVal buildStart As Date) As String
+    Dim s As String, fso As Object, p As String
+    s = Trim$(summary)
+    If Left$(s, 2) = "OK" Then
+        Set fso = CreateObject("Scripting.FileSystemObject")
+        p = SwNewestSldprtPath(root, buildStart)
+        SwBuildClass = "FAIL"
+        If Len(p) > 0 Then
+            If fso.FileExists(p) Then
+                If fso.GetFile(p).Size > 0 Then SwBuildClass = "OK"
+            End If
+        End If
+    ElseIf Left$(s, 8) = "PARTIAL:" Then
+        SwBuildClass = "PARTIAL"
+    Else
+        SwBuildClass = "FAIL"
+    End If
 End Function
 
 ' "" when Excel supports LET; otherwise a warning string.
@@ -422,13 +437,12 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
     Dim ws As Worksheet
     Dim swApp As Object
     Dim n As Long
-    Dim root As String, csvPath As String, macroPath As String, exePath As String
+    Dim root As String, csvPath As String, basPath As String
     Dim fso As Object
-    Dim i As Long, elapsed As Long, totalWait As Long, t0 As Double, ans As VbMsgBoxResult
     Dim statusCell As Range
-    Dim runErr As Long
-    Dim summary As String, failDetail As String, statusLine As String
-    Dim folderMsg As String
+    Dim summary As String, failDetail As String, statusLine As String, pfMsg As String
+    Dim folderMsg As String, buildStart As Date, buildClass As String
+    Dim profPath As String, builtOf As String
 
     Set ws = ThisWorkbook.Worksheets("Designer Calculator")
     Set statusCell = ws.Range("P8")
@@ -465,16 +479,32 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
         GoTo Finish
     End If
 
+    LogInit root
     ExportPlacementCsvNow
 
     Set fso = CreateObject("Scripting.FileSystemObject")
     csvPath = root & "\Exports\sw_placement.csv"
-    macroPath = root & "\sw_macros\ExportCrateWeldment.swp"
+    basPath = root & "\sw_macros\ExportCrateWeldment.bas"
+    profPath = root & "\sw_profiles\profile_map.csv"
+    LogLine "INFO", "csv=" & csvPath & " exists=" & CStr(fso.FileExists(csvPath))
+    LogLine "INFO", "macro bas=" & basPath & " exists=" & CStr(fso.FileExists(basPath))
+    LogLine "INFO", "profiles=" & profPath & " exists=" & CStr(fso.FileExists(profPath))
+
     If Not fso.FileExists(csvPath) Then
         statusCell.Value = "Export: could not write CSV"
         statusCell.Font.Color = RGB(185, 28, 28)
         statusCell.Font.Size = 8
-        If Not silent Then MsgBox "Could not write:" & vbCrLf & csvPath, vbExclamation, "Export to SolidWorks"
+        LogLine "ERROR", "CSV missing after export"
+        ShowExportFailure "Could not write placement CSV.", silent, n, csvPath
+        GoTo Finish
+    End If
+
+    pfMsg = PreflightChecks(root)
+    If Len(pfMsg) > 0 Then
+        statusCell.Value = "SolidWorks preflight FAILED - see log"
+        statusCell.Font.Color = RGB(185, 28, 28)
+        statusCell.Font.Size = 8
+        ShowExportFailure pfMsg, silent, n, csvPath
         GoTo Finish
     End If
 
@@ -484,149 +514,174 @@ Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
 
     On Error Resume Next
     Set swApp = GetObject(, "SldWorks.Application")
+    If Err.Number <> 0 Then LogErr "ExportToSolidWorksEx.GetObject", "attach": Err.Clear
     On Error GoTo 0
 
     If swApp Is Nothing Then
-        statusCell.Value = "Starting SolidWorks (can take a minute)..."
-        Application.StatusBar = "Starting SolidWorks (can take a minute)..."
-        ' 3DEXPERIENCE SOLIDWORKS refuses to start from SLDWORKS.exe or CreateObject;
-        ' it must be started from its "SOLIDWORKS Design" shortcut (3DEXPERIENCE launcher).
-        exePath = FindSolidWorksLauncher()
-        If Len(exePath) = 0 Then exePath = FindSolidWorksExe()
-        If Len(exePath) = 0 Then
-            failDetail = "SolidWorks is not running and its shortcut was not found." & vbCrLf & _
-                "Start SolidWorks (desktop icon 'SOLIDWORKS Design'), wait until it is open, then press Export to SolidWorks again."
-            GoTo SwFail
-        End If
-        On Error Resume Next
-        CreateObject("WScript.Shell").Run """" & exePath & """", 1, False
-        On Error GoTo 0
-        totalWait = 0
-        Do
-            t0 = Timer
-            elapsed = 0
-            Do While Timer - t0 < 90
-                DoEvents
-                If Int(Timer - t0) > elapsed Then
-                    elapsed = Int(Timer - t0)
-                    Application.StatusBar = "Starting SolidWorks... " & (totalWait + elapsed) & " s"
-                End If
-                On Error Resume Next
-                Set swApp = GetObject(, "SldWorks.Application")
-                On Error GoTo 0
-                If Not swApp Is Nothing Then Exit Do
-            Loop
-            totalWait = totalWait + 90
-            If Not swApp Is Nothing Then Exit Do
-            If silent Then
-                If totalWait >= 180 Then Exit Do
-            Else
-                ans = MsgBox("SolidWorks is still starting." & vbCrLf & vbCrLf & _
-                    "Retry = wait 90 s more." & vbCrLf & "Cancel = stop; the CSV is saved - press Export again when SolidWorks is open.", _
-                    vbRetryCancel + vbExclamation, "Export to SolidWorks")
-                If ans = vbCancel Then Exit Do
-            End If
-        Loop
-        If Not swApp Is Nothing Then
-            On Error Resume Next
-            swApp.Visible = True
-            swApp.UserControl = True
-            totalWait = 0
-            Do
-                t0 = Timer
-                elapsed = 0
-                Do While Timer - t0 < 90
-                    DoEvents
-                    If CBool(swApp.StartupProcessCompleted) Then Exit Do
-                    If Int(Timer - t0) > elapsed Then
-                        elapsed = Int(Timer - t0)
-                        Application.StatusBar = "SolidWorks loading... " & (totalWait + elapsed) & " s"
-                    End If
-                Loop
-                totalWait = totalWait + 90
-                If CBool(swApp.StartupProcessCompleted) Then Exit Do
-                If silent Then
-                    If totalWait >= 180 Then Exit Do
-                Else
-                    ans = MsgBox("SolidWorks is still loading." & vbCrLf & vbCrLf & _
-                        "Retry = wait 90 s more." & vbCrLf & "Cancel = stop; press Export again when SolidWorks is ready.", _
-                        vbRetryCancel + vbExclamation, "Export to SolidWorks")
-                    If ans = vbCancel Then Exit Do
-                End If
-            Loop
-            On Error GoTo 0
-        End If
+        statusCell.Value = "SolidWorks is not running - start it first"
+        statusCell.Font.Color = RGB(185, 28, 28)
+        statusCell.Font.Size = 8
+        failDetail = "SolidWorks is not running. Start SolidWorks first, wait until it is fully open, then press Export to SolidWorks again."
+        If Not silent Then MsgBox failDetail, vbExclamation, "Export to SolidWorks"
+        GoTo Finish
     End If
 
-    If swApp Is Nothing Then
-        failDetail = "SolidWorks did not open within " & IIf(silent, "3 minutes", "the wait time") & " (3DEXPERIENCE sign-in or a dialog may be waiting)." & vbCrLf & "Finish opening SolidWorks, then press Export to SolidWorks again."
-        GoTo SwFail
+    On Error Resume Next
+    If Not CBool(swApp.StartupProcessCompleted) Then
+        statusCell.Value = "SolidWorks is still loading - wait and try again"
+        statusCell.Font.Color = RGB(185, 28, 28)
+        statusCell.Font.Size = 8
+        failDetail = "SolidWorks is still loading. Wait until it is fully open, then press Export to SolidWorks again."
+        If Not silent Then MsgBox failDetail, vbExclamation, "Export to SolidWorks"
+        On Error GoTo 0
+        GoTo Finish
     End If
+    On Error GoTo 0
+
+    On Error Resume Next
+    LogLine "INFO", "SolidWorks RevisionNumber: " & swApp.RevisionNumber & " (year ~" & SwRevYearFromNum(CStr(swApp.RevisionNumber)) & ")"
+    LogLine "INFO", "SolidWorks Visible=" & CStr(swApp.Visible) & " StartupProcessCompleted=" & CStr(swApp.StartupProcessCompleted)
+    On Error GoTo 0
 
     swApp.Visible = True
     statusCell.Value = "Building crate in SolidWorks..."
+    statusCell.Font.Color = RGB(80, 80, 80)
+    statusCell.Font.Size = 8
     Application.StatusBar = "Building crate in SolidWorks..."
-    ' Wait up to 5 minutes for SolidWorks COM instead of the default OLE-server-busy prompt.
     On Error Resume Next
     Application.OLERequestPendingTimeout = 300000
     On Error GoTo 0
 
+    buildStart = Now
     summary = ""
     On Error GoTo BuildErr
     summary = SWDirectBuild.BuildCrateFromCsv(root, True)
     On Error GoTo 0
     Application.StatusBar = False
+    LogLine "INFO", "BuildCrateFromCsv returned " & Len(summary) & " chars, prefix=" & Left$(summary, 40)
 
-    If Left$(summary, 2) = "OK" Then
-        statusLine = SwBuildStatusLine(summary)
+    buildClass = SwBuildClass(summary, root, buildStart)
+    statusLine = SwBuildStatusLine(summary)
+    If buildClass = "OK" Then
         statusCell.Value = "Built in SolidWorks: " & statusLine
         statusCell.Font.Color = RGB(22, 101, 52)
         statusCell.Font.Size = 8
         If Not silent Then
-            MsgBox summary & vbCrLf & vbCrLf & "Switch to SolidWorks to see the part.", vbInformation, "Export to SolidWorks"
+            MsgBox summary & vbCrLf & vbCrLf & "Switch to SolidWorks to see the part." & vbCrLf & vbCrLf & _
+                   "Log: " & LogPath(), vbInformation, "Export to SolidWorks"
+        End If
+        GoTo Finish
+    ElseIf buildClass = "PARTIAL" Then
+        builtOf = SwPartialCounts(summary)
+        statusCell.Value = "Built in SolidWorks WITH PROBLEMS: " & builtOf & " - see log"
+        statusCell.Font.Color = RGB(180, 83, 9)
+        statusCell.Font.Size = 8
+        If Not silent Then
+            MsgBox summary & vbCrLf & vbCrLf & "The part was saved but some members failed or notch cuts failed." & vbCrLf & _
+                   "Log: " & LogPath(), vbExclamation, "Export to SolidWorks"
         End If
         GoTo Finish
     End If
 
-    failDetail = summary
-    If fso.FileExists(macroPath) Then
-        On Error Resume Next
-        Err.Clear
-        swApp.RunMacro2 macroPath, "ExportCrateWeldment", "main", 1, runErr
-        If Err.Number = 0 And runErr = 0 Then
-            statusCell.Value = "Built via ExportCrateWeldment.swp (direct build failed)"
-            statusCell.Font.Color = RGB(22, 101, 52)
-            If Not silent Then
-                MsgBox "Direct build failed; the .swp macro ran instead." & vbCrLf & vbCrLf & _
-                       "Check SolidWorks for the new part.", vbInformation, "Export to SolidWorks"
-            End If
-            GoTo Finish
-        End If
-        Err.Clear
-        On Error GoTo 0
-    End If
+    failDetail = SwBuildFailCause(summary)
     GoTo SwFail
 
 BuildErr:
     Application.StatusBar = False
+    LogErr "ExportToSolidWorksEx.BuildCrateFromCsv"
     failDetail = "ERROR: " & Err.Description
     GoTo SwFail
 
 SwFail:
     Application.StatusBar = False
-    statusCell.Value = "CSV written — SolidWorks build failed"
+    statusCell.Value = "SolidWorks build FAILED: " & SwShortFail(failDetail) & " - see Exports\crate_designer_log.txt"
     statusCell.Font.Color = RGB(185, 28, 28)
     statusCell.Font.Size = 8
-    If Not silent Then
-        MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & csvPath & vbCrLf & vbCrLf & _
-               failDetail & vbCrLf & vbCrLf & SwFallbackSteps(), vbExclamation, "Export to SolidWorks"
-    End If
+    ShowExportFailure failDetail, silent, n, csvPath
 
 Finish:
     On Error Resume Next
     HideSWExportSheet
     ProtectDesignerSheet ws
     On Error GoTo 0
+End Sub
+
+Private Function SwRevYearFromNum(ByVal revNum As String) As String
+    Dim p As Long
+    p = InStr(revNum, ".")
+    If p > 1 Then SwRevYearFromNum = CStr(1992 + CLng(Val(Left$(revNum, p - 1))))
+End Function
+
+Private Function SwShortFail(ByVal detail As String) As String
+    Dim s As String
+    s = Trim$(detail)
+    If Left$(LCase$(s), 6) = "error:" Then s = Trim$(Mid$(s, 7))
+    If Len(s) > 72 Then s = Left$(s, 69) & "..."
+    SwShortFail = s
+End Function
+
+Private Function SwBuildFailCause(ByVal summary As String) As String
+    Dim s As String
+    s = Trim$(summary)
+    If Len(s) = 0 Then
+        SwBuildFailCause = "SolidWorks build returned no summary"
+    ElseIf Left$(LCase$(s), 6) = "error:" Then
+        SwBuildFailCause = s
+    Else
+        SwBuildFailCause = "ERROR: " & s
+    End If
+End Function
+
+Private Function SwBuildSucceeded(ByVal summary As String, ByVal root As String, ByVal buildStart As Date) As Boolean
+    SwBuildSucceeded = (SwBuildClass(summary, root, buildStart) = "OK")
+End Function
+
+Private Function SwPartialCounts(ByVal summary As String) As String
+    Dim s As String, p As Long
+    s = summary
+    p = InStr(1, s, "Built ", vbTextCompare)
+    If p > 0 Then
+        SwPartialCounts = Trim$(Mid$(s, p + 6, 80))
+        If InStr(SwPartialCounts, vbCrLf) > 0 Then SwPartialCounts = Left$(SwPartialCounts, InStr(SwPartialCounts, vbCrLf) - 1)
+        Exit Function
+    End If
+    SwPartialCounts = SwBuildStatusLine(summary)
+End Function
+
+Private Function SwNewestSldprtPath(ByVal root As String, ByVal notBefore As Date) As String
+    Dim fso As Object, folder As Object, f As Object, best As String, bestT As Date
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    SwNewestSldprtPath = ""
+    If Not fso.FolderExists(root & "\Exports") Then Exit Function
+    Set folder = fso.GetFolder(root & "\Exports")
+    bestT = #1/1/1900#
+    For Each f In folder.Files
+        If LCase$(Right$(f.Name, 7)) = ".sldprt" Then
+            If InStr(1, f.Name, "Crate_Weldment_", vbTextCompare) > 0 Then
+                If f.DateLastModified >= notBefore And f.Size > 0 Then
+                    If f.DateLastModified > bestT Then
+                        bestT = f.DateLastModified
+                        best = f.path
+                    End If
+                End If
+            End If
+        End If
+    Next f
+    SwNewestSldprtPath = best
+End Function
+
+Private Function SwNewestSldprtAfter(ByVal root As String, ByVal notBefore As Date) As Boolean
+    SwNewestSldprtAfter = (Len(SwNewestSldprtPath(root, notBefore)) > 0)
+End Function
+
+Private Sub ShowExportFailure(ByVal failDetail As String, ByVal silent As Boolean, ByVal n As Long, ByVal csvPath As String)
+    Dim body As String
+    body = "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & csvPath & vbCrLf & vbCrLf & _
+           failDetail & vbCrLf & vbCrLf & "Log: " & LogPath() & vbCrLf & vbCrLf & _
+           "Last log lines:" & vbCrLf & LogTail(8) & vbCrLf & vbCrLf & _
+           SwFallbackSteps() & vbCrLf & vbCrLf & _
+           "Open the log file at: " & LogPath()
+    MsgBox body, vbExclamation, "Export to SolidWorks"
 End Sub
 
 Private Function SwBuildStatusLine(ByVal summary As String) As String
@@ -649,68 +704,13 @@ Private Function SwBuildStatusLine(ByVal summary As String) As String
 End Function
 
 Private Function SwFallbackSteps() As String
-    Dim fb As String
-    fb = Environ$("LOCALAPPDATA") & "\CrateDesigner"
-    SwFallbackSteps = "Manual fallback in SolidWorks:" & vbCrLf & _
-        "1. Tools > Macro > New... > save as " & fb & "\ExportCrateWeldment.swp" & vbCrLf & _
-        "2. In the VBA editor: File > Import File... > " & fb & "\ExportCrateWeldment.bas > Open" & vbCrLf & _
+    Dim root As String
+    root = ThisWorkbook.path
+    SwFallbackSteps = "Manual fallback in SolidWorks (only if direct export fails):" & vbCrLf & _
+        "1. Tools > Macro > New... > save as a .swp in sw_macros\" & vbCrLf & _
+        "2. In the VBA editor: File > Import File... > " & root & "\sw_macros\ExportCrateWeldment.bas > Open" & vbCrLf & _
         "3. Delete the empty Module1, File > Save, close the editor" & vbCrLf & _
-        "4. Tools > Macro > Run... > pick the .swp > main" & vbCrLf & vbCrLf & _
-        "Export copies the .bas to " & fb & " and writes crate_root.txt there and under Exports\ on each export."
-End Function
-
-Private Function FindSolidWorksLauncher() As String
-    ' "SOLIDWORKS Design.lnk" created by the 3DEXPERIENCE platform (public/user desktop or Start Menu).
-    Dim fso As Object, sh As Object, cands As Variant, i As Long, p As String, d As String
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    Set sh = CreateObject("WScript.Shell")
-    On Error Resume Next
-    cands = Array(Environ$("PUBLIC") & "\Desktop\SOLIDWORKS Design.lnk", _
-        sh.SpecialFolders("Desktop") & "\SOLIDWORKS Design.lnk", _
-        sh.SpecialFolders("AllUsersDesktop") & "\SOLIDWORKS Design.lnk", _
-        Environ$("USERPROFILE") & "\Desktop\SOLIDWORKS Design.lnk")
-    For i = LBound(cands) To UBound(cands)
-        p = CStr(cands(i))
-        If fso.FileExists(p) Then FindSolidWorksLauncher = p: Exit Function
-    Next i
-    d = Environ$("ProgramData") & "\Microsoft\Windows\Start Menu\Programs\"
-    p = Dir(d & "Dassault Systemes SOLIDWORKS*", vbDirectory)
-    Do While Len(p) > 0
-        If fso.FileExists(d & p & "\SOLIDWORKS Design.lnk") Then FindSolidWorksLauncher = d & p & "\SOLIDWORKS Design.lnk": Exit Function
-        p = Dir()
-    Loop
-    FindSolidWorksLauncher = ""
-End Function
-
-Private Function FindSolidWorksExe() As String
-    Dim fso As Object, p As String
-    Dim cands As Variant, i As Long
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    On Error Resume Next
-    Dim sh As Object, clsid As String
-    Set sh = CreateObject("WScript.Shell")
-    clsid = sh.RegRead("HKCR\SldWorks.Application\CLSID\")
-    If Len(clsid) > 0 Then p = sh.RegRead("HKCR\CLSID\" & clsid & "\LocalServer32\")
-    On Error GoTo 0
-    p = Trim$(Replace(p, """", ""))
-    If InStr(1, p, ".exe", vbTextCompare) > 0 Then p = Left$(p, InStr(1, p, ".exe", vbTextCompare) + 3)
-    If Len(p) > 0 Then
-        If fso.FileExists(p) Then
-            FindSolidWorksExe = p
-            Exit Function
-        End If
-    End If
-    p = Dir("C:\Program Files\SOLIDWORKS Corp\*", vbDirectory)
-    Do While Len(p) > 0
-        If p <> "." And p <> ".." Then
-            If fso.FileExists("C:\Program Files\SOLIDWORKS Corp\" & p & "\SLDWORKS.exe") Then
-                FindSolidWorksExe = "C:\Program Files\SOLIDWORKS Corp\" & p & "\SLDWORKS.exe"
-                Exit Function
-            End If
-        End If
-        p = Dir()
-    Loop
-    FindSolidWorksExe = ""
+        "4. Tools > Macro > Run... > pick the .swp > main"
 End Function
 
 

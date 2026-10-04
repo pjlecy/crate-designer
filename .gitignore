@@ -7,4 +7,6 @@ _archive/backups/
 Exports/crate_root.txt
 sw_macros/crate_root.txt
 Exports/*.SLDPRT
+sw_macros/*.swp
+*.swp
 sw_macros/*.swp.bak

@@ -113,7 +113,7 @@ Public Sub HideSWExportSheet(Optional ByVal sh As Worksheet)
 End Sub
 
 Private Sub WriteRootPointers(ByVal fso As Object)
-    Dim root As String, folder As String, ts As Object, basSrc As String, basDst As String
+    Dim root As String, folder As String, ts As Object
     root = ThisWorkbook.path
     If Len(root) = 0 Then Exit Sub
     On Error GoTo PtrFail
@@ -132,9 +132,6 @@ Private Sub WriteRootPointers(ByVal fso As Object)
     Set ts = fso.CreateTextFile(folder & "\crate_root.txt", True, False)
     ts.WriteLine root
     ts.Close
-    basSrc = root & "\sw_macros\ExportCrateWeldment.bas"
-    basDst = folder & "\ExportCrateWeldment.bas"
-    If fso.FileExists(basSrc) Then fso.CopyFile basSrc, basDst, True
     Exit Sub
 PtrFail:
     UpdateStatusLine , "Export pointer write failed: " & Err.Description & " (" & folder & ")"

@@ -271,26 +271,117 @@ Private Function RestoreBom(ByVal ws As Worksheet, ByVal d As Object) As Long
     RestoreBom = n
 End Function
 
+Private Function Utf8Encode(ByVal s As String) As Byte()
+    Dim i As Long, n As Long, c As Long, u As Long, o As Long
+    Dim out() As Byte
+    n = Len(s)
+    ReDim out(0 To n * 4 - 1)
+    o = 0
+    For i = 1 To n
+        c = AscW(Mid$(s, i, 1))
+        If c < 0 Then c = c + 65536
+        If (c And &HFC00&) = &HD800& Then
+            If i < n Then
+                u = AscW(Mid$(s, i + 1, 1))
+                If u < 0 Then u = u + 65536
+                If (u And &HFC00&) = &HDC00& Then
+                    c = &H10000 + ((c And &H3FF) * &H400) + (u And &H3FF)
+                    i = i + 1
+                End If
+            End If
+        End If
+        If c < &H80 Then
+            out(o) = CByte(c): o = o + 1
+        ElseIf c < &H800 Then
+            out(o) = CByte(&HC0 Or (c \ &H40)): o = o + 1
+            out(o) = CByte(&H80 Or (c And &H3F)): o = o + 1
+        ElseIf c < &H10000 Then
+            out(o) = CByte(&HE0 Or (c \ &H1000)): o = o + 1
+            out(o) = CByte(&H80 Or ((c \ &H40) And &H3F)): o = o + 1
+            out(o) = CByte(&H80 Or (c And &H3F)): o = o + 1
+        Else
+            out(o) = CByte(&HF0 Or (c \ &H40000)): o = o + 1
+            out(o) = CByte(&H80 Or ((c \ &H10000) And &H3F)): o = o + 1
+            out(o) = CByte(&H80 Or ((c \ &H40) And &H3F)): o = o + 1
+            out(o) = CByte(&H80 Or (c And &H3F)): o = o + 1
+        End If
+    Next i
+    If o > 0 Then ReDim Preserve out(0 To o - 1) Else ReDim out(0 To 0)
+    Utf8Encode = out
+End Function
+
+Private Function Utf8Decode(ByRef b() As Byte) As String
+    Dim i As Long, n As Long, c As Long, b1 As Long, b2 As Long, b3 As Long, b4 As Long
+    Dim out As String
+    n = UBound(b) - LBound(b) + 1
+    i = LBound(b)
+    If n >= 3 And b(i) = &HEF And b(i + 1) = &HBB And b(i + 2) = &HBF Then i = i + 3
+    Do While i <= UBound(b)
+        b1 = b(i)
+        If b1 < &H80 Then
+            out = out & ChrW$(b1)
+            i = i + 1
+        ElseIf (b1 And &HE0) = &HC0 Then
+            If i + 1 > UBound(b) Then Exit Do
+            b2 = b(i + 1)
+            c = ((b1 And &H1F) * &H40) Or (b2 And &H3F)
+            out = out & ChrW$(c)
+            i = i + 2
+        ElseIf (b1 And &HF0) = &HE0 Then
+            If i + 2 > UBound(b) Then Exit Do
+            b2 = b(i + 1): b3 = b(i + 2)
+            c = ((b1 And &HF) * &H1000) Or ((b2 And &H3F) * &H40) Or (b3 And &H3F)
+            out = out & ChrW$(c)
+            i = i + 3
+        ElseIf (b1 And &HF8) = &HF0 Then
+            If i + 3 > UBound(b) Then Exit Do
+            b2 = b(i + 1): b3 = b(i + 2): b4 = b(i + 3)
+            c = ((b1 And &H7) * &H40000) Or ((b2 And &H3F) * &H1000) Or ((b3 And &H3F) * &H40) Or (b4 And &H3F)
+            If c >= &H10000 Then
+                c = c - &H10000
+                out = out & ChrW$(&HD800& Or (c \ &H400)) & ChrW$(&HDC00& Or (c And &H3FF))
+            Else
+                out = out & ChrW$(c)
+            End If
+            i = i + 4
+        Else
+            i = i + 1
+        End If
+    Loop
+    Utf8Decode = out
+End Function
+
+Private Sub WriteBinary(ByVal path As String, ByRef data() As Byte)
+    Dim fh As Integer
+    fh = FreeFile
+    Open path For Binary Access Write As #fh
+    Put #fh, , data
+    Close #fh
+End Sub
+
+Private Function ReadBinary(ByVal path As String) As Byte()
+    Dim fh As Integer, n As Long, data() As Byte
+    fh = FreeFile
+    Open path For Binary Access Read As #fh
+    n = LOF(fh)
+    If n <= 0 Then
+        Close #fh
+        ReDim data(0 To 0)
+        ReadBinary = data
+        Exit Function
+    End If
+    ReDim data(0 To n - 1)
+    Get #fh, , data
+    Close #fh
+    ReadBinary = data
+End Function
+
 Public Sub SaveJobToFile(ByVal path As String)
-    Dim st As Object
-    Set st = CreateObject("ADODB.Stream")
-    st.Type = 2
-    st.Charset = "utf-8"
-    st.Open
-    st.WriteText JobToJson()
-    st.SaveToFile path, 2
-    st.Close
+    WriteBinary path, Utf8Encode(JobToJson())
 End Sub
 
 Private Function ReadUtf8(ByVal path As String) As String
-    Dim st As Object
-    Set st = CreateObject("ADODB.Stream")
-    st.Type = 2
-    st.Charset = "utf-8"
-    st.Open
-    st.LoadFromFile path
-    ReadUtf8 = st.ReadText
-    st.Close
+    ReadUtf8 = Utf8Decode(ReadBinary(path))
 End Function
 
 Public Sub SaveJob()

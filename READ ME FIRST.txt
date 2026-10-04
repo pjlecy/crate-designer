@@ -1,0 +1,41 @@
+Crate Designer Rev AF - READ ME FIRST
+=====================================
+
+Copy the whole crate designer folder to a normal local drive (not email,
+OneDrive-only, or browser cache). Open Lumber_Efficiency_Designer_Calculator_RevAF.xlsm
+from that folder.
+
+Excel
+-----
+- Microsoft 365 or Excel 2021+ required (workbook uses LET; older Excel shows #NAME?).
+- Enable macros the usual way (Trust Center / trusted location).
+- VBA is inside the workbook; no vba\ folder is needed on the work PC.
+
+Optional folders next to the workbook
+-------------------------------------
+- sw_macros\ExportCrateWeldment.bas  manual SolidWorks fallback only
+- sw_profiles\profile_map.csv        optional weldment profiles
+- Exports\                           created automatically
+
+SolidWorks (optional)
+---------------------
+- Tested here on SolidWorks 2026; target work PC is SolidWorks 2024 standalone.
+  Report problems and send Exports\crate_designer_log.txt.
+- START SOLIDWORKS FIRST. Wait until it is fully open before Export to SolidWorks.
+  The workbook does not launch SolidWorks.
+- If SolidWorks cannot create a part: Tools > Options > System Options >
+  Default Templates > Parts - set a valid .prtdot file.
+
+After export, cell P8 on Designer Calculator:
+  Green  = built OK
+  Amber  = built with problems (see log)
+  Red    = export failed
+
+Log: Exports\crate_designer_log.txt (OpenCrateLog macro shows path and last lines)
+
+Quick check
+-----------
+1. Open Rev AF, Designer Calculator sheet.
+2. Enter size (or keep reference case) -> Generate -> Geometry OK on success.
+3. Start SolidWorks, wait until open -> Export to SolidWorks.
+

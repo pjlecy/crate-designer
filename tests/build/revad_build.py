@@ -57,14 +57,18 @@ def consistency(wb, ws) -> tuple:
 
 
 def main() -> None:
-    src = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else DEFAULT_SRC
-    dst = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else ROOT / "Lumber_Efficiency_Designer_Calculator_RevAD.xlsm"
+    force = "--force" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--force"]
+    src = Path(args[0]).resolve() if len(args) > 0 else DEFAULT_SRC
+    dst = Path(args[1]).resolve() if len(args) > 1 else ROOT / "Lumber_Efficiency_Designer_Calculator_RevAD.xlsm"
+    if dst.exists() and not force:
+        raise SystemExit(f"Refusing to overwrite {dst} (pass --force to replace)")
     if not src.exists():
         TMP.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "Lumber_Efficiency_Designer_Calculator_RevAC.xlsm", DEFAULT_SRC)
         src = DEFAULT_SRC
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    build_path = BUILD_DIR / "Lumber_Efficiency_Designer_Calculator_RevAD.xlsm"
+    build_path = BUILD_DIR / "RevAD_work.xlsm"
     if build_path.exists():
         build_path.unlink()
     shutil.copy2(src, build_path)
@@ -144,7 +148,7 @@ def main() -> None:
         ws.Range("A1").Select()
         ws.Unprotect(Password="")
         ws.Range("P8").Value = ""
-    if dst.exists():
+    if dst.exists() and force:
         dst.unlink()
     shutil.copyfile(build_path, dst)
     print(f"Rev AD written: {dst}")
