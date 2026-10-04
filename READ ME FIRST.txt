@@ -1,41 +1,47 @@
-Crate Designer Rev AF - READ ME FIRST
-=====================================
-
-Copy the whole crate designer folder to a normal local drive (not email,
-OneDrive-only, or browser cache). Open Lumber_Efficiency_Designer_Calculator_RevAF.xlsm
-from that folder.
-
-Excel
------
-- Microsoft 365 or Excel 2021+ required (workbook uses LET; older Excel shows #NAME?).
-- Enable macros the usual way (Trust Center / trusted location).
-- VBA is inside the workbook; no vba\ folder is needed on the work PC.
-
-Optional folders next to the workbook
--------------------------------------
-- sw_macros\ExportCrateWeldment.bas  manual SolidWorks fallback only
-- sw_profiles\profile_map.csv        optional weldment profiles
-- Exports\                           created automatically
-
-SolidWorks (optional)
----------------------
-- Tested here on SolidWorks 2026; target work PC is SolidWorks 2024 standalone.
-  Report problems and send Exports\crate_designer_log.txt.
-- START SOLIDWORKS FIRST. Wait until it is fully open before Export to SolidWorks.
-  The workbook does not launch SolidWorks.
-- If SolidWorks cannot create a part: Tools > Options > System Options >
-  Default Templates > Parts - set a valid .prtdot file.
-
-After export, cell P8 on Designer Calculator:
-  Green  = built OK
-  Amber  = built with problems (see log)
-  Red    = export failed
-
-Log: Exports\crate_designer_log.txt (OpenCrateLog macro shows path and last lines)
-
-Quick check
------------
-1. Open Rev AF, Designer Calculator sheet.
-2. Enter size (or keep reference case) -> Generate -> Geometry OK on success.
-3. Start SolidWorks, wait until open -> Export to SolidWorks.
-
+Crate Designer Rev AF - READ ME FIRST
+=====================================
+
+1. FOLDER
+   Put the files in one normal local folder, for example C:\Projects\crate designer
+   (not an email attachment, a browser download folder, or an online-only OneDrive path).
+   Open Lumber_Efficiency_Designer_Calculator_RevAF.xlsm from that folder.
+   If Windows blocked the file: right-click it > Properties > Unblock.
+
+   Optional sub-folders next to the workbook (all optional):
+     sw_macros\ExportCrateWeldment.bas   manual SolidWorks fallback only (the workbook
+                                         already contains the export code)
+     sw_profiles\profile_map.csv         lumber profile sizes (defaults are used without it)
+     Exports\                            created automatically; holds the CSV, the saved
+                                         SolidWorks parts and crate_designer_log.txt
+   There is no vba folder to copy: all VBA code is inside the workbook.
+
+2. EXCEL
+   - Microsoft 365 or Excel 2021 or newer is required (the workbook uses LET;
+     older Excel shows #NAME? in some cells).
+   - Enable macros the usual way (Trust Center, or put the folder in a trusted location).
+     The workbook does not change any registry or Trust Center setting.
+
+3. SOLIDWORKS (needed only for "Export to SolidWorks")
+   - The work PC uses standalone SolidWorks 2024. Rev AF was tested on SolidWorks 2026;
+     it has NOT yet been run on 2024. If anything fails, send Exports\crate_designer_log.txt.
+   - START SOLIDWORKS FIRST and wait until it is fully open, BEFORE you press Generate
+     and Export to SolidWorks. The workbook no longer launches SolidWorks; if it is not
+     running you get a clear message and nothing is built (the CSV is still written).
+   - If SolidWorks says it could not create a new part: set a valid part template in
+     SolidWorks under Tools > Options > System Options > Default Templates > Parts
+     (a .prtdot file), then export again.
+
+4. USING IT
+   a) Designer Calculator sheet: enter the product size (or keep the reference case).
+   b) Press Generate. The status line should read "Geometry OK".
+   c) With SolidWorks open, press Export to SolidWorks.
+   d) Cell P8 shows the result:
+        GREEN  - built OK: every member was created and the part was saved
+        AMBER  - built WITH PROBLEMS: the part was saved but some members failed
+                 (P8 gives the counts, e.g. "56 of 57 members, boxFail=1")
+        RED    - the export failed (see the message and the log)
+   e) The part is saved in Exports\Crate_Weldment_<date>_<time>.SLDPRT
+
+5. LOG
+   Exports\crate_designer_log.txt records every export, including the reason for any
+   failed member. The OpenCrateLog macro shows the log path and the last lines.

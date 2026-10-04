@@ -609,13 +609,19 @@ Function MemberBody(ByVal isPanel As Boolean, _
             o(i) = MinD(p1(i), p2(i))
             If i = ta Then ext(i) = thickIn: o(i) = (p1(i) + p2(i)) / 2# - thickIn / 2#
         Next i
-        If ext(0) <= 0.0001 Or ext(1) <= 0.0001 Or ext(2) <= 0.0001 Then Exit Function
+        If ext(0) <= 0.0001 Or ext(1) <= 0.0001 Or ext(2) <= 0.0001 Then
+            SwLogLine "ERROR", "MemberBody: degenerate panel size member=" & memberId & " ext=" & ext(0) & "," & ext(1) & "," & ext(2)
+            Exit Function
+        End If
         e1(0) = 1#: e2(1) = 1#: e3(2) = 1#
         sz(0) = ext(0): sz(1) = ext(1): sz(2) = ext(2)
     Else
         For i = 0 To 2: e1(i) = p2(i) - p1(i): Next i
         L = Unit(e1)
-        If L < 0.0001 Or faceIn <= 0 Or thickIn <= 0 Then Exit Function
+        If L < 0.0001 Or faceIn <= 0 Or thickIn <= 0 Then
+            SwLogLine "ERROR", "MemberBody: degenerate member member=" & memberId & " length=" & L & " face=" & faceIn & " thick=" & thickIn
+            Exit Function
+        End If
         If ta < 0 Then ta = 2
         e3(ta) = 1#
         If Abs(e1(ta)) > 0.999 Then

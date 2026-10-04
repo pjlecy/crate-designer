@@ -55,7 +55,7 @@ import sync_vba  # noqa: E402
 OLD_REVS = ROOT / "_archive" / "old_revs"
 DEFAULT_WB = ROOT / "Lumber_Efficiency_Designer_Calculator_RevAD.xlsm"
 REV = "AD"
-REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27, "AB": 28, "AC": 29, "AD": 30}
+REV_ORDER = {"W": 23, "X": 24, "Y": 25, "Z": 26, "AA": 27, "AB": 28, "AC": 29, "AD": 30, "AE": 31, "AF": 32}
 
 
 def rev_workbook(filename: str) -> Path:
@@ -2269,7 +2269,7 @@ def revab_colors_case(xl, wb, tmpdir: Path) -> Case:
         mac = (ROOT / "sw_macros" / "ExportCrateWeldment.bas").read_text(encoding="utf-8")
         c.check("macro reads the colour from the CSV (no RGB constants per group)", "cols(16)" in mac and "Sub ColourBodies" in mac and "110" not in mac.split("Sub ColourBodies")[1][:2000], "")
         c.check("macro colours bodies once after the build (no per-feature appearance calls)", "ApplyColor" not in mac and "SetMaterialPropertyValues2" not in mac
-                and "If APPLY_SW_COLOURS Then ColourBodies Part, nameIdx" in mac, "")
+                and "If APPLY_SW_COLOURS Then" in mac and "ColourBodies Part, nameIdx" in mac and mac.find("Part.SaveAs4(outPath") < mac.find("ColourBodies Part, nameIdx") < mac.find("Part.Save3("), "")  # Rev AF: SaveAs4, then colours, then Save3
         c.check("macro has a Runners folder", '"Runners"' in mac, "")
     except Exception as e:
         c.check("colours case ran", False, f"{type(e).__name__}: {e}"[:200])
