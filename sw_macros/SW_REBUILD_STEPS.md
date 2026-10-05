@@ -1,19 +1,21 @@
-# Rebuilding the SolidWorks macro (Rev AG)
+# Rebuilding the SolidWorks macro (Rev AH)
 
 `ExportCrateWeldment.bas` in this folder is the macro **source**. A real `.swp` has to be made once, inside
 SolidWorks, on the PC that will run it. Import the `.bas` there. Do not copy an `.swp` that was saved under a
 different SolidWorks year: the macro project keeps that year's type library, and a missing reference stops the
 macro before any body is built.
 
-Rev AG is the SolidWorks 2024 solid-box fix (see `READ_ME_FIRST.md`). The cloud agent that wrote it has no
-SolidWorks installed, so the reference check in section 4 is still Peter's to run on the work PC. The source is
+Rev AH keeps the Rev AG SolidWorks 2024 solid-box fix and adds a drawing after the part is saved
+(see `READ_ME_FIRST.md`). The cloud agent that wrote it has no SolidWorks installed, so the reference
+check in section 4, and the new drawing, are still Peter's to run on the work PC. The source is
 late-bound VBA (`python tests\build\sw_macro_syntax_check.py` compiles it in a scratch Excel workbook, with
 SolidWorks calls stubbed; nothing SolidWorks-related runs). That syntax check needs Windows Excel and was not
-run here.
+run here. `python tests\test_rev_ah_drawing.py` checks the template rules, the view-box math, and the
+Rev AH workbook without SolidWorks.
 
 ## 1. Build the .swp (once, about 5 minutes)
 
-1. In Excel, open `Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` and press **Generate**
+1. In Excel, open `Lumber_Efficiency_Designer_Calculator_RevAH.xlsm` and press **Generate**
    (this writes `Exports\sw_placement.csv`). On the work PC, build the `.swp` in SolidWorks 2024, not from a
    SolidWorks 2026 machine.
 2. In SolidWorks: **Tools → Macro → New…**, save it as
@@ -34,6 +36,7 @@ says the macro has not been built.
 
 | Rev | Area | Change |
 |---|---|---|
+| AH | Drawing | After `SaveAs4` of the part, if `Create drawing` is not `No` and a template resolves, `NewDocument` opens the `.drwdot` (or the SolidWorks default drawing template plus a `.slddrt` sheet format). A front view (`*Front`, then `*Top`, then `*Right`) and `*Isometric` are placed with `CreateDrawViewFromModelView3` (then 2, then the older call) and `ScaleDecimal` is set so each view fits its half of the sheet (`GetProperties` for the sheet size; 17×11 in only if that call fails). The drawing is `Exports\Crate_Weldment_<same stamp>.SLDDRW`. No template, a missing file, or `NewDocument` failure is logged and written on the finish message; the part stays saved. Template choice: saved workbook names `DrawingTemplate` (AF84) and `DrawingExport` (AF85), then `drawing_templates\drawing_template.txt`, then the only `.drwdot`/`.slddrt` in `drawing_templates\`. `(browse)` uses the Windows file dialog, or a numbered `InputBox` if that dialog fails. The log is `Exports\crate_designer_log.txt` |
 | AG | SW 2024 solid boxes | `CreateBodyFromBox3` on a late-bound `IModeler` returns Nothing and leaves `Err` at 0 on SolidWorks 2024 when the nine doubles are passed as a ByRef `Double()`. The same call succeeds on SolidWorks 2026, so a PandaBird run can show bodies while the work PC saves an empty part (`features` stays at the empty-template count, file about 26 KB) and reports `Built 0 of N`, `boxFail=N`. Rev AG tries the raw array (2026 path) first, then a Variant whose elements stay Double, then `CreateBodyFromBox2` / `CreateBodyFromBox`, and logs each API name with `Err.Number` captured before `On Error GoTo 0` plus `GetErrorMessages` when that method exists. If every modeler call returns Nothing, axis-aligned members are boss-extruded (`FeatureExtrusion3`, merge off, start offset along the first reference plane). Angled members still need the modeler. The log is `Exports\crate_designer_log.txt` (`OpenCrateLog` shows the tail). A non-zero `extrudeOk` means the fallback carried the crate |
 | T.3 | 4-way notch rows | CSV rows with `Group` = `Notch` are **not** bodies or cut-list items. Column **P** (`SpliceID`) holds the target skid's `MemberID`; when that lumber member is built as a solid box, each matching notch box is subtracted from its temporary body with `Body2.Operations2` (SWBODYCUT) **before** `CreateFeatureFromBody3`, so the member keeps one feature, its name, its folder and its cut-list item. Notch rows use the same X/Y/Z box columns as a solid member; `ProfileKey` is the skid lumber (`4x4`, `6x6`, …). A CSV with no notch rows behaves exactly as before. `ProfileWH` also knows `2x8` and `6x6`. The finish message adds `4-way notch cuts applied: N` and, when any fail, `Notch cuts FAILED: N` |
 | T.2 | Cut-list Description | A cut-list item's **Description** is the material only, as on the workplace BOMs: lumber the CSV ProfileKey (`2x6`, `2x4`), panels the material and sheet thickness as a fraction (`OSB 7/16`). The length stays in **LENGTH**; item names, LENGTH, PANEL SIZE, QUANTITY and the grouping check are unchanged. A MIXED item keeps its `MIXED: ...` Description |
@@ -116,3 +119,5 @@ the CSV it reads is checked by `tests\run_crate_tests.py` (44 bodies at the refe
 T.1 member names, folders and cut keys were checked by running the macro's own naming code in Excel on the
 reference CSV (they match the table in section 4). It has not been run in SolidWorks; the T.1 weldment / folder /
 cut-list calls follow the SolidWorks 2026 API behaviour Peter tested live (`CURSOR_FIX_PACK_6_SW_TREE.md`).
+Rev AH's template choice and view-box math are checked by `python tests\test_rev_ah_drawing.py`
+(no SolidWorks). The drawing API calls themselves still have to be run on the work PC.

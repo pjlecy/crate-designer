@@ -27,6 +27,10 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' Each attempt logs the API name, Err.Number captured before On Error GoTo 0, and ISldWorks.GetErrorMessages
 ' when that method exists. If every modeler call returns Nothing, an axis-aligned boss-extrude is used
 ' so a house crate still gets solids. Angled members still need the modeler path.
+' Rev AH: after the part file is saved, build a drawing beside it (same name, .SLDDRW)
+' when a template is set. Designer cell Drawing template (AF84) and Create drawing (AF85)
+' are read from the saved workbook. drawing_templates\ holds .drwdot / .slddrt files.
+' No template, or Create drawing = No, skips the drawing and still keeps the part.
 '
 ' Re-import this .bas into a macro created on the PC that will run it. A .swp saved under a different
 ' SolidWorks year can carry a broken type-library reference. There is no SolidWorks install path in here.
@@ -45,6 +49,48 @@ Const SW_FOLDER_CONTAINING As Long = 2    ' swFeatureTreeFolder_Containing
 Const SW_CUSTOM_INFO_TEXT As Long = 30    ' swCustomInfoText
 Const SW_PROP_REPLACE As Long = 2         ' swCustomPropertyReplaceValue
 Const MSG_MAX As Long = 1000              ' a VBA MsgBox shows only about 1024 characters
+
+' Rev AH drawing. Rules match tests/drawing_template.py and tests/drawing_layout.py.
+' The template comes from the saved workbook cell DrawingTemplate (AF84), then
+' drawing_templates\drawing_template.txt, then the only .drwdot/.slddrt in that folder.
+' Excel is busy inside RunMacro2 while this runs, so the cell is read from the xlsx
+' zip (save the workbook first). No SolidWorks install path is hard-coded.
+
+Const DRAW_MARGIN_FRAC As Double = 0.05
+Const DRAW_ISO_FRAC As Double = 0.85
+Const DRAW_FACTOR_MAX As Double = 20
+Const DRAW_FACTOR_MIN As Double = 0.02
+Const DRAW_SHEET_W_FALLBACK As Double = 0.4318   ' 17 in, placement only
+Const DRAW_SHEET_H_FALLBACK As Double = 0.2794   ' 11 in, placement only
+
+#If VBA7 Then
+Private Type OPENFILENAME
+    lStructSize As Long
+    hwndOwner As LongPtr
+    hInstance As LongPtr
+    lpstrFilter As String
+    lpstrCustomFilter As String
+    nMaxCustFilter As Long
+    nFilterIndex As Long
+    lpstrFile As String
+    nMaxFile As Long
+    lpstrFileTitle As String
+    nMaxFileTitle As Long
+    lpstrInitialDir As String
+    lpstrTitle As String
+    flags As Long
+    nFileOffset As Integer
+    nFileExtension As Integer
+    lpstrDefExt As String
+    lCustData As LongPtr
+    lpfnHook As LongPtr
+    lpTemplateName As String
+End Type
+Private Declare PtrSafe Function GetOpenFileName Lib "comdlg32.dll" Alias "GetOpenFileNameA" (pOpenfilename As OPENFILENAME) As Long
+Private Declare PtrSafe Function CommDlgExtendedError Lib "comdlg32.dll" () As Long
+#End If
+
+
 
 ' One CSV row. Coordinates, axes and names are in CSV axes; MapPoint / MapAxis apply only when building.
 Private Type CrateMember
@@ -88,6 +134,7 @@ Dim gModelerApi As String  ' CreateBody* attempt that returned a usable temp bod
 Dim gLogPath As String
 Dim gExtrudeUsed As Long
 Dim gFirstFail As String
+Dim gDrawMsg As String
 
 Sub main()
     ExportCrateWeldment
@@ -1392,6 +1439,914 @@ Sub ShowReport(ByVal msg As String)
     Next p
 End Sub
 
+Function IsTemplateFile(ByVal fileName As String) As Boolean
+    Dim ext As String
+    IsTemplateFile = False
+    If Len(fileName) = 0 Then Exit Function
+    If Left$(fileName, 2) = "~$" Then Exit Function
+    ext = LCase$(fileName)
+    IsTemplateFile = (Right$(ext, 7) = ".drwdot" Or Right$(ext, 7) = ".slddrt")
+End Function
+
+Function IsFolderToken(ByVal s As String) As Boolean
+    Dim t As String
+    t = LCase$(Trim$(s))
+    IsFolderToken = (t = "" Or t = "(use folder)" Or t = "use folder" Or t = "folder")
+End Function
+
+Function IsBrowseToken(ByVal s As String) As Boolean
+    Dim t As String
+    t = LCase$(Trim$(s))
+    IsBrowseToken = (t = "(browse)" Or t = "browse")
+End Function
+
+Function IsDrawingOff(ByVal s As String) As Boolean
+    Dim t As String
+    t = LCase$(Trim$(s))
+    IsDrawingOff = (t = "no" Or t = "off" Or t = "false" Or t = "0" Or t = "skip")
+End Function
+
+Function IsAbsolutePath(ByVal s As String) As Boolean
+    IsAbsolutePath = False
+    If Len(s) >= 3 Then
+        If Mid$(s, 2, 1) = ":" And Mid$(s, 3, 1) = "\" Then IsAbsolutePath = True: Exit Function
+    End If
+    If Left$(s, 2) = "\\" Then IsAbsolutePath = True
+End Function
+
+Function XmlUnescape(ByVal s As String) As String
+    s = Replace(s, "&amp;", "&")
+    s = Replace(s, "&lt;", "<")
+    s = Replace(s, "&gt;", ">")
+    s = Replace(s, "&quot;", """")
+    s = Replace(s, "&apos;", "'")
+    XmlUnescape = s
+End Function
+
+Function AttrValue(ByVal tag As String, ByVal attr As String) As String
+    Dim key As String, p As Long, q As Long
+    key = attr & "="""
+    p = InStr(1, tag, key, vbTextCompare)
+    If p = 0 Then Exit Function
+    p = p + Len(key)
+    q = InStr(p, tag, """")
+    If q = 0 Then Exit Function
+    AttrValue = Mid$(tag, p, q - p)
+End Function
+
+Function ElementText(ByVal body As String, ByVal tag As String) As String
+    Dim a As Long, b As Long
+    a = InStr(1, body, "<" & tag & ">", vbTextCompare)
+    If a = 0 Then Exit Function
+    a = a + Len(tag) + 2
+    b = InStr(a, body, "</" & tag & ">", vbTextCompare)
+    If b = 0 Then Exit Function
+    ElementText = Mid$(body, a, b - a)
+End Function
+
+Function InlineText(ByVal body As String) As String
+    Dim p As Long, a As Long, b As Long, gt As Long, out As String
+    p = 1
+    Do
+        a = InStr(p, body, "<t>", vbTextCompare)
+        If a = 0 Then a = InStr(p, body, "<t ", vbTextCompare)
+        If a = 0 Then Exit Do
+        gt = InStr(a, body, ">")
+        If gt = 0 Then Exit Do
+        b = InStr(gt, body, "</t>", vbTextCompare)
+        If b = 0 Then Exit Do
+        out = out & XmlUnescape(Mid$(body, gt + 1, b - gt - 1))
+        p = b + 4
+    Loop
+    InlineText = out
+End Function
+
+Function SharedStringAt(ByVal stringsXml As String, ByVal index As Long) As String
+    Dim p As Long, i As Long, a As Long, b As Long
+    If Len(stringsXml) = 0 Or index < 0 Then Exit Function
+    p = 1
+    i = 0
+    Do
+        a = InStr(p, stringsXml, "<si>", vbTextCompare)
+        If a = 0 Then a = InStr(p, stringsXml, "<si ", vbTextCompare)
+        If a = 0 Then Exit Function
+        b = InStr(a, stringsXml, "</si>", vbTextCompare)
+        If b = 0 Then Exit Function
+        If i = index Then
+            SharedStringAt = InlineText(Mid$(stringsXml, a, b - a))
+            Exit Function
+        End If
+        i = i + 1
+        p = b + 5
+    Loop
+End Function
+
+Function DefinedNameRefersTo(ByVal workbookXml As String, ByVal name As String) As String
+    Dim key As String, p As Long, a As Long, b As Long
+    key = "name=""" & name & """"
+    p = InStr(1, workbookXml, key, vbTextCompare)
+    If p = 0 Then Exit Function
+    a = InStr(p, workbookXml, ">")
+    b = InStr(a + 1, workbookXml, "</definedName>", vbTextCompare)
+    If a = 0 Or b = 0 Or b <= a Then Exit Function
+    DefinedNameRefersTo = XmlUnescape(Mid$(workbookXml, a + 1, b - a - 1))
+End Function
+
+Function AddressFromRefersTo(ByVal refers As String) As String
+    Dim p As Long
+    p = InStrRev(refers, "!")
+    If p = 0 Then Exit Function
+    AddressFromRefersTo = Replace(Mid$(refers, p + 1), "$", "")
+End Function
+
+Function RelTarget(ByVal relsXml As String, ByVal relId As String) As String
+    Dim p As Long, q As Long, a As Long, tag As String
+    p = InStr(1, relsXml, "Id=""" & relId & """", vbTextCompare)
+    If p = 0 Then Exit Function
+    a = InStrRev(relsXml, "<", p)
+    q = InStr(p, relsXml, "/>")
+    If a = 0 Or q = 0 Then Exit Function
+    tag = Mid$(relsXml, a, q - a + 2)
+    RelTarget = AttrValue(tag, "Target")
+End Function
+
+Function SheetZipEntry(ByVal workbookXml As String, ByVal relsXml As String, ByVal sheetName As String) As String
+    Dim key As String, p As Long, q As Long, a As Long, tag As String, id As String, target As String
+    key = "name=""" & sheetName & """"
+    p = InStr(1, workbookXml, key, vbTextCompare)
+    If p = 0 Then Exit Function
+    a = InStrRev(workbookXml, "<", p)
+    q = InStr(p, workbookXml, "/>")
+    If q = 0 Then q = InStr(p, workbookXml, ">")
+    If a = 0 Or q = 0 Then Exit Function
+    tag = Mid$(workbookXml, a, q - a + 2)
+    id = AttrValue(tag, "r:id")
+    If Len(id) = 0 Then id = AttrValue(tag, "id")
+    If Len(id) = 0 Then Exit Function
+    target = Replace(RelTarget(relsXml, id), "\", "/")
+    If Len(target) = 0 Then Exit Function
+    If LCase$(Left$(target, 3)) = "xl/" Then
+        SheetZipEntry = target
+    Else
+        SheetZipEntry = "xl/" & target
+    End If
+End Function
+
+Function CellText(ByVal sheetXml As String, ByVal addr As String, ByVal stringsXml As String) As String
+    Dim key As String, p As Long, a As Long, gt As Long, q As Long
+    Dim tag As String, body As String, tAttr As String, v As String
+    key = "r=""" & addr & """"
+    p = InStr(1, sheetXml, key, vbTextCompare)
+    If p = 0 Then Exit Function
+    a = InStrRev(sheetXml, "<", p)
+    If a = 0 Then Exit Function
+    If LCase$(Mid$(sheetXml, a, 2)) <> "<c" Then Exit Function
+    gt = InStr(p, sheetXml, ">")
+    If gt = 0 Then Exit Function
+    tag = Mid$(sheetXml, a, gt - a + 1)
+    If Right$(tag, 2) = "/>" Then Exit Function
+    q = InStr(gt, sheetXml, "</c>", vbTextCompare)
+    If q = 0 Then Exit Function
+    body = Mid$(sheetXml, gt + 1, q - gt - 1)
+    tAttr = LCase$(AttrValue(tag, "t"))
+    If tAttr = "inlinestr" Then
+        CellText = InlineText(body)
+        Exit Function
+    End If
+    v = ElementText(body, "v")
+    If tAttr = "s" Then
+        If Len(Trim$(v)) = 0 Then Exit Function
+        CellText = SharedStringAt(stringsXml, CLng(Val(v)))
+        Exit Function
+    End If
+    CellText = XmlUnescape(v)
+End Function
+
+Function ZipEntryText(ByVal zipPath As String, ByVal entry As String) As String
+    Dim fso As Object, sh As Object, ts As Object
+    Dim tmpDir As String, ps1 As String, outPath As String, cmd As String
+    Dim rc As Long
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set sh = CreateObject("WScript.Shell")
+    tmpDir = fso.GetSpecialFolder(2).Path
+    ps1 = tmpDir & "\crate_read_zip_entry.ps1"
+    outPath = tmpDir & "\crate_zip_entry.txt"
+    On Error Resume Next
+    If fso.FileExists(outPath) Then fso.DeleteFile outPath, True
+    Err.Clear
+    Set ts = fso.CreateTextFile(ps1, True)
+    If ts Is Nothing Then
+        CrateLog "WARN", "Could not write zip reader script"
+        Err.Clear
+        On Error GoTo 0
+        Exit Function
+    End If
+    ts.WriteLine "param($ZipPath, $Entry, $OutPath)"
+    ts.WriteLine "Add-Type -AssemblyName System.IO.Compression.FileSystem"
+    ts.WriteLine "$zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)"
+    ts.WriteLine "try {"
+    ts.WriteLine "  $item = $zip.GetEntry($Entry)"
+    ts.WriteLine "  if ($null -eq $item) { exit 2 }"
+    ts.WriteLine "  $dest = [System.IO.File]::Create($OutPath)"
+    ts.WriteLine "  $src = $item.Open()"
+    ts.WriteLine "  $src.CopyTo($dest)"
+    ts.WriteLine "  $src.Close()"
+    ts.WriteLine "  $dest.Close()"
+    ts.WriteLine "} finally { $zip.Dispose() }"
+    ts.Close
+    cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File """ & ps1 & """ """ & zipPath & """ """ & entry & """ """ & outPath & """"
+    rc = sh.Run(cmd, 0, True)
+    If rc <> 0 Or Not fso.FileExists(outPath) Then
+        CrateLog "WARN", "Could not read " & entry & " from the workbook (powershell " & rc & ")"
+        Err.Clear
+        On Error GoTo 0
+        Exit Function
+    End If
+    Set ts = fso.OpenTextFile(outPath, 1)
+    ZipEntryText = ts.ReadAll
+    ts.Close
+    Err.Clear
+    On Error GoTo 0
+End Function
+
+Sub ReadDrawingCells(ByVal root As String, ByRef templateSpec As String, ByRef exportFlag As String, ByRef readOk As Boolean)
+    Dim fso As Object, book As String
+    Dim wbXml As String, rels As String, sheetXml As String, stringsXml As String
+    Dim refersT As String, refersE As String, sheetEntry As String
+    Dim addrT As String, addrE As String
+    templateSpec = ""
+    exportFlag = ""
+    readOk = False
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    book = root & "\Lumber_Efficiency_Designer_Calculator_RevAH.xlsm"
+    If Not fso.FileExists(book) Then
+        CrateLog "INFO", "Workbook not found for Drawing template cell: " & book
+        Exit Sub
+    End If
+    wbXml = ZipEntryText(book, "xl/workbook.xml")
+    If Len(wbXml) = 0 Then Exit Sub
+    rels = ZipEntryText(book, "xl/_rels/workbook.xml.rels")
+    refersT = DefinedNameRefersTo(wbXml, "DrawingTemplate")
+    refersE = DefinedNameRefersTo(wbXml, "DrawingExport")
+    If Len(refersT) = 0 And Len(refersE) = 0 Then
+        CrateLog "INFO", "Workbook has no Drawing template name"
+        Exit Sub
+    End If
+    sheetEntry = SheetZipEntry(wbXml, rels, "Designer Calculator")
+    If Len(sheetEntry) = 0 Then
+        CrateLog "WARN", "Designer Calculator sheet was not found in the workbook"
+        Exit Sub
+    End If
+    sheetXml = ZipEntryText(book, sheetEntry)
+    If Len(sheetXml) = 0 Then Exit Sub
+    stringsXml = ZipEntryText(book, "xl/sharedStrings.xml")
+    addrT = AddressFromRefersTo(refersT)
+    addrE = AddressFromRefersTo(refersE)
+    If Len(addrT) > 0 Then templateSpec = CellText(sheetXml, addrT, stringsXml)
+    If Len(addrE) > 0 Then exportFlag = CellText(sheetXml, addrE, stringsXml)
+    readOk = True
+    CrateLog "INFO", "Drawing template cell " & addrT & "=" & templateSpec
+    CrateLog "INFO", "Create drawing cell " & addrE & "=" & exportFlag
+End Sub
+
+Function ReadSelectionSpec(ByVal root As String) As String
+    Dim fso As Object, ts As Object, line As String, path As String
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    path = root & "\drawing_templates\drawing_template.txt"
+    If Not fso.FileExists(path) Then Exit Function
+    Set ts = fso.OpenTextFile(path, 1)
+    Do While Not ts.AtEndOfStream
+        line = Trim$(ts.ReadLine)
+        If Len(line) > 0 Then
+            If Left$(line, 1) <> "#" And Left$(line, 1) <> "'" Then
+                ReadSelectionSpec = line
+                ts.Close
+                Exit Function
+            End If
+        End If
+    Loop
+    ts.Close
+End Function
+
+Function ResolveStoredPath(ByVal root As String, ByVal stored As String) As String
+    Dim fso As Object, s As String, base As String, cand As String
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    s = Trim$(stored)
+    If Len(s) >= 2 Then
+        If Left$(s, 1) = """" And Right$(s, 1) = """" Then s = Mid$(s, 2, Len(s) - 2)
+    End If
+    s = Replace(s, "/", "\")
+    If Len(s) = 0 Then Exit Function
+    If IsFolderToken(s) Or IsBrowseToken(s) Then Exit Function
+    base = fso.GetFileName(s)
+    If IsAbsolutePath(s) Then
+        If fso.FileExists(s) Then ResolveStoredPath = s: Exit Function
+        cand = root & "\drawing_templates\" & base
+        If fso.FileExists(cand) Then ResolveStoredPath = cand: Exit Function
+        cand = root & "\" & base
+        If fso.FileExists(cand) Then ResolveStoredPath = cand: Exit Function
+        Exit Function
+    End If
+    cand = root & "\" & s
+    If fso.FileExists(cand) Then ResolveStoredPath = cand: Exit Function
+    cand = root & "\drawing_templates\" & s
+    If fso.FileExists(cand) Then ResolveStoredPath = cand: Exit Function
+    cand = root & "\drawing_templates\" & base
+    If fso.FileExists(cand) Then ResolveStoredPath = cand: Exit Function
+End Function
+
+Function RelativeToProject(ByVal root As String, ByVal absPath As String) As String
+    Dim a As String, r As String
+    a = Replace(absPath, "/", "\")
+    r = Replace(root, "/", "\")
+    If Right$(r, 1) = "\" Then r = Left$(r, Len(r) - 1)
+    If Len(a) > Len(r) + 1 Then
+        If StrComp(Left$(a, Len(r)), r, vbTextCompare) = 0 Then
+            If Mid$(a, Len(r) + 1, 1) = "\" Then
+                RelativeToProject = Mid$(a, Len(r) + 2)
+                Exit Function
+            End If
+        End If
+    End If
+    RelativeToProject = a
+End Function
+
+Sub ListTemplates(ByVal root As String, ByRef count As Long, ByRef onlyName As String, ByRef listing As String)
+    Dim fso As Object, folder As Object, file As Object
+    Dim names() As String, n As Long, i As Long, j As Long, tmp As String
+    count = 0
+    onlyName = ""
+    listing = ""
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If Not fso.FolderExists(root & "\drawing_templates") Then Exit Sub
+    Set folder = fso.GetFolder(root & "\drawing_templates")
+    n = 0
+    For Each file In folder.Files
+        If IsTemplateFile(file.Name) Then
+            n = n + 1
+            ReDim Preserve names(1 To n)
+            names(n) = file.Name
+        End If
+    Next file
+    For i = 1 To n - 1
+        For j = i + 1 To n
+            If StrComp(names(i), names(j), vbTextCompare) > 0 Then
+                tmp = names(i)
+                names(i) = names(j)
+                names(j) = tmp
+            End If
+        Next j
+    Next i
+    count = n
+    If n = 1 Then onlyName = names(1)
+    For i = 1 To n
+        If Len(listing) > 0 Then listing = listing & ", "
+        listing = listing & names(i)
+    Next i
+End Sub
+
+Sub DecideDrawing(ByVal root As String, ByVal exportFlag As String, ByVal cellSpec As String, ByVal fileSpec As String, _
+    ByRef action As String, ByRef templatePath As String, ByRef source As String, ByRef reason As String)
+    Dim found As String, n As Long, onlyName As String, listing As String, warn As String
+    action = "skip"
+    templatePath = ""
+    source = ""
+    reason = ""
+    If IsDrawingOff(exportFlag) Then
+        reason = "Create drawing is No. The part export still stands."
+        Exit Sub
+    End If
+    If IsBrowseToken(cellSpec) Then
+        action = "browse"
+        source = "cell"
+        reason = "Drawing template is (browse)."
+        Exit Sub
+    End If
+    If Not IsFolderToken(cellSpec) Then
+        found = ResolveStoredPath(root, cellSpec)
+        source = "cell"
+        If Len(found) > 0 Then
+            action = "draw"
+            templatePath = found
+            reason = "Using the Drawing template cell."
+        Else
+            reason = "Drawing template was not found: " & cellSpec & ". The part export still stands."
+        End If
+        Exit Sub
+    End If
+    warn = ""
+    If Len(fileSpec) > 0 Then
+        found = ResolveStoredPath(root, fileSpec)
+        If Len(found) > 0 Then
+            action = "draw"
+            templatePath = found
+            source = "file"
+            reason = "Using drawing_templates\drawing_template.txt."
+            Exit Sub
+        End If
+        warn = "drawing_template.txt points at a missing file (" & fileSpec & "). "
+    End If
+    ListTemplates root, n, onlyName, listing
+    If n = 1 Then
+        action = "draw"
+        templatePath = root & "\drawing_templates\" & onlyName
+        source = "folder"
+        reason = warn & "Using the only template in drawing_templates\ (" & onlyName & ")."
+        Exit Sub
+    End If
+    If n = 0 Then
+        reason = warn & "No drawing template is set. Copy a .drwdot or .slddrt into drawing_templates\, type a path in the Drawing template cell and save, or choose (browse)."
+        Exit Sub
+    End If
+    reason = warn & "drawing_templates\ has more than one template (" & listing & "). Type a file name in the Drawing template cell and save, or choose (browse)."
+End Sub
+
+Sub StoreDrawingTemplateChoice(ByVal root As String, ByVal absPath As String)
+    Dim fso As Object, ts As Object, folder As String, rel As String
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    folder = root & "\drawing_templates"
+    If Not fso.FolderExists(folder) Then fso.CreateFolder folder
+    rel = RelativeToProject(root, absPath)
+    Set ts = fso.CreateTextFile(folder & "\drawing_template.txt", True)
+    ts.WriteLine "# Crate Designer drawing template. One path. Lines starting with # are ignored."
+    ts.WriteLine "# Relative to the project folder when the file lives inside it."
+    ts.WriteLine rel
+    ts.Close
+    CrateLog "INFO", "Stored drawing template " & rel
+End Sub
+
+Function BrowseDrawingTemplateList(ByVal root As String) As String
+    Dim fso As Object, folder As Object, file As Object
+    Dim names() As String, n As Long, i As Long
+    Dim prompt As String, choice As String, folderPath As String
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    folderPath = root & "\drawing_templates"
+    n = 0
+    If fso.FolderExists(folderPath) Then
+        Set folder = fso.GetFolder(folderPath)
+        For Each file In folder.Files
+            If IsTemplateFile(file.Name) Then
+                n = n + 1
+                ReDim Preserve names(1 To n)
+                names(n) = file.Name
+            End If
+        Next file
+    End If
+    prompt = "Drawing template" & vbCrLf & vbCrLf
+    If n = 0 Then
+        prompt = prompt & "No .drwdot or .slddrt files are in drawing_templates\." & vbCrLf
+    Else
+        prompt = prompt & "Templates in drawing_templates\:" & vbCrLf
+        For i = 1 To n
+            prompt = prompt & i & ". " & names(i) & vbCrLf
+        Next i
+    End If
+    prompt = prompt & vbCrLf & "Type a number, a file name, or a full path. Cancel skips the drawing."
+    choice = Trim$(InputBox(prompt, "Drawing template"))
+    If Len(choice) = 0 Then Exit Function
+    If IsNumeric(choice) Then
+        i = CLng(Val(choice))
+        If i >= 1 And i <= n Then
+            BrowseDrawingTemplateList = folderPath & "\" & names(i)
+            Exit Function
+        End If
+    End If
+    If InStr(choice, "\") = 0 And InStr(choice, "/") = 0 Then
+        BrowseDrawingTemplateList = folderPath & "\" & choice
+    Else
+        BrowseDrawingTemplateList = Replace(choice, "/", "\")
+    End If
+End Function
+
+#If VBA7 Then
+Function ComDlgPickTemplate(ByVal root As String, ByRef apiOk As Boolean) As String
+    Dim ofn As OPENFILENAME
+    Dim ret As Long, errN As Long, p As Long, picked As String
+    apiOk = False
+    ComDlgPickTemplate = ""
+    On Error Resume Next
+    ofn.lStructSize = Len(ofn)
+    ofn.hwndOwner = 0
+    ofn.lpstrFilter = "Drawing template (*.drwdot;*.slddrt)" & Chr$(0) & "*.drwdot;*.slddrt" & Chr$(0) & Chr$(0)
+    ofn.nFilterIndex = 1
+    ofn.lpstrFile = Space$(260) & Chr$(0)
+    ofn.nMaxFile = 260
+    ofn.lpstrFileTitle = Space$(260) & Chr$(0)
+    ofn.nMaxFileTitle = 260
+    ofn.lpstrInitialDir = root & "\drawing_templates"
+    ofn.lpstrTitle = "Drawing template"
+    ofn.flags = &H1800
+    ret = GetOpenFileName(ofn)
+    errN = CommDlgExtendedError()
+    On Error GoTo 0
+    If ret <> 0 Then
+        apiOk = True
+        picked = ofn.lpstrFile
+        p = InStr(picked, Chr$(0))
+        If p > 0 Then picked = Left$(picked, p - 1)
+        ComDlgPickTemplate = Trim$(picked)
+        Exit Function
+    End If
+    If errN = 0 Then
+        apiOk = True
+        CrateLog "INFO", "Drawing template browse cancelled"
+    Else
+        apiOk = False
+        CrateLog "WARN", "GetOpenFileName extended error " & errN
+    End If
+End Function
+#End If
+
+Function BrowseDrawingTemplate(ByVal root As String) As String
+    Dim picked As String, apiOk As Boolean
+    apiOk = False
+    picked = ""
+    #If VBA7 Then
+        picked = ComDlgPickTemplate(root, apiOk)
+    #End If
+    If apiOk Then
+        BrowseDrawingTemplate = picked
+    Else
+        CrateLog "INFO", "File dialog unavailable; listing drawing_templates"
+        BrowseDrawingTemplate = BrowseDrawingTemplateList(root)
+    End If
+End Function
+
+Function FileExtLower(ByVal path As String) As String
+    Dim fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    FileExtLower = LCase$(fso.GetExtensionName(path))
+End Function
+
+Function DefaultDrawingTemplate() As String
+    ' swUserPreferenceStringValue_e candidates. These are API ids, not install paths.
+    ' swDefaultTemplateDrawing is 10 on current SolidWorks; 8 and 9 are the part and assembly slots.
+    Dim ids As Variant, i As Long, s As String, fso As Object, id As Long
+    ids = Array(10, 8, 9, 7, 11)
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    On Error Resume Next
+    For i = LBound(ids) To UBound(ids)
+        id = CLng(ids(i))
+        s = ""
+        s = CStr(swApp.GetUserPreferenceStringValue(id) & "")
+        If Len(s) > 0 Then
+            If fso.FileExists(s) And LCase$(Right$(s, 7)) = ".drwdot" Then
+                DefaultDrawingTemplate = s
+                CrateLog "INFO", "Default drawing template preference id " & id & " = " & s
+                Exit Function
+            End If
+        End If
+    Next i
+    On Error GoTo 0
+    CrateLog "WARN", "No default .drwdot in SolidWorks user preferences (tried ids 10, 8, 9, 7, 11)"
+End Function
+
+Sub ApplySheetFormat(ByVal drw As Object, ByVal slddrt As String)
+    Dim sheet As Object, ok As Boolean, errN As Long, nm As String
+    On Error Resume Next
+    Set sheet = drw.GetCurrentSheet
+    If sheet Is Nothing Then
+        CrateLog "WARN", "No current sheet; slddrt not applied"
+        Exit Sub
+    End If
+    Err.Clear
+    sheet.SetTemplateName slddrt
+    errN = Err.Number
+    CrateLog "INFO", "SetTemplateName Err=" & errN & " template=" & slddrt
+    Err.Clear
+    ok = False
+    ok = sheet.ReloadTemplate(True)
+    errN = Err.Number
+    CrateLog "INFO", "ReloadTemplate=" & ok & " Err=" & errN
+    If ok Then
+        On Error GoTo 0
+        Exit Sub
+    End If
+    nm = ""
+    nm = CStr(sheet.GetName & "")
+    Err.Clear
+    ok = drw.SetupSheet4(nm, 0, 13, 1#, 1#, False, slddrt, 0#, 0#, "", True)
+    errN = Err.Number
+    CrateLog "INFO", "SetupSheet4 custom13=" & ok & " Err=" & errN
+    If Not ok Then
+        Err.Clear
+        ok = drw.SetupSheet4(nm, 0, 12, 1#, 1#, False, slddrt, 0#, 0#, "", True)
+        errN = Err.Number
+        CrateLog "INFO", "SetupSheet4 custom12=" & ok & " Err=" & errN
+    End If
+    On Error GoTo 0
+End Sub
+
+Function TryNewDrawing(ByVal templatePath As String, ByRef how As String) As Object
+    Dim drw As Object, errN As Long, ext As String, baseTpl As String
+    how = ""
+    ext = FileExtLower(templatePath)
+    On Error Resume Next
+    If ext = "drwdot" Then
+        Err.Clear
+        Set drw = swApp.NewDocument(templatePath, 0, 0#, 0#)
+        errN = Err.Number
+        how = "NewDocument-drwdot"
+        CrateLog "INFO", "NewDocument success=" & (Not drw Is Nothing) & " Err=" & errN & " template=" & templatePath
+        Set TryNewDrawing = drw
+        On Error GoTo 0
+        Exit Function
+    End If
+    baseTpl = DefaultDrawingTemplate()
+    If Len(baseTpl) > 0 Then
+        Err.Clear
+        Set drw = swApp.NewDocument(baseTpl, 0, 0#, 0#)
+        errN = Err.Number
+        how = "NewDocument-default+slddrt"
+        CrateLog "INFO", "NewDocument success=" & (Not drw Is Nothing) & " Err=" & errN & " template=" & baseTpl
+        If Not drw Is Nothing Then ApplySheetFormat drw, templatePath
+        Set TryNewDrawing = drw
+        On Error GoTo 0
+        Exit Function
+    End If
+    Err.Clear
+    Set drw = swApp.NewDocument(templatePath, 0, 0#, 0#)
+    errN = Err.Number
+    how = "NewDocument-slddrt-direct"
+    CrateLog "INFO", "NewDocument success=" & (Not drw Is Nothing) & " Err=" & errN & " template=" & templatePath
+    Set TryNewDrawing = drw
+    On Error GoTo 0
+End Function
+
+Function SheetSizeM(ByVal drw As Object, ByRef sheetW As Double, ByRef sheetH As Double) As Boolean
+    Dim sheet As Object, props As Variant, errN As Long
+    sheetW = 0
+    sheetH = 0
+    On Error Resume Next
+    Set sheet = drw.GetCurrentSheet
+    errN = Err.Number
+    If Not sheet Is Nothing Then props = sheet.GetProperties
+    If Err.Number <> 0 Then errN = Err.Number
+    On Error GoTo 0
+    If IsEmpty(props) Then
+        CrateLog "WARN", "GetProperties failed Err=" & errN
+        Exit Function
+    End If
+    If Not IsArray(props) Then Exit Function
+    If UBound(props) < 6 Then Exit Function
+    sheetW = CDbl(props(5))
+    sheetH = CDbl(props(6))
+    SheetSizeM = (sheetW > 0.01 And sheetH > 0.01)
+    CrateLog "INFO", "GetProperties width=" & sheetW & " height=" & sheetH
+End Function
+
+Sub DrawingViewBoxes(ByVal sheetW As Double, ByVal sheetH As Double, _
+    ByRef frontX As Double, ByRef frontY As Double, ByRef frontW As Double, ByRef frontH As Double, _
+    ByRef isoX As Double, ByRef isoY As Double, ByRef isoW As Double, ByRef isoH As Double)
+    Dim margin As Double, colW As Double, boxH As Double, rowH As Double, boxW As Double
+    margin = DRAW_MARGIN_FRAC * MinD(sheetW, sheetH)
+    If sheetW >= sheetH Then
+        colW = (sheetW - 3# * margin) / 2#
+        boxH = sheetH - 2# * margin
+        frontW = colW
+        frontH = boxH
+        frontX = margin + colW / 2#
+        frontY = margin + boxH / 2#
+        isoW = colW
+        isoH = boxH * DRAW_ISO_FRAC
+        isoX = sheetW - margin - colW / 2#
+        isoY = margin + boxH / 2#
+    Else
+        rowH = (sheetH - 3# * margin) / 2#
+        boxW = sheetW - 2# * margin
+        frontW = boxW
+        frontH = rowH
+        frontX = margin + boxW / 2#
+        frontY = sheetH - margin - rowH / 2#
+        isoW = boxW
+        isoH = rowH * DRAW_ISO_FRAC
+        isoX = margin + boxW / 2#
+        isoY = margin + isoH / 2#
+    End If
+End Sub
+
+Function FittedScale(ByVal currentScale As Double, ByVal outlineW As Double, ByVal outlineH As Double, _
+    ByVal boxW As Double, ByVal boxH As Double) As Double
+    Dim factor As Double
+    FittedScale = 0
+    If currentScale <= 0 Or outlineW <= 0 Or outlineH <= 0 Or boxW <= 0 Or boxH <= 0 Then Exit Function
+    factor = boxW / outlineW
+    If boxH / outlineH < factor Then factor = boxH / outlineH
+    If factor > DRAW_FACTOR_MAX Then factor = DRAW_FACTOR_MAX
+    If factor < DRAW_FACTOR_MIN Then factor = DRAW_FACTOR_MIN
+    FittedScale = currentScale * factor
+End Function
+
+Function AddModelView(ByVal drw As Object, ByVal modelName As String, ByVal viewName As String, _
+    ByVal x As Double, ByVal y As Double) As Object
+    Dim v As Object, errN As Long, apiName As String
+    apiName = "CreateDrawViewFromModelView3"
+    On Error Resume Next
+    Err.Clear
+    Set v = drw.CreateDrawViewFromModelView3(modelName, viewName, x, y, 0#)
+    errN = Err.Number
+    If v Is Nothing Then
+        apiName = "CreateDrawViewFromModelView2"
+        Err.Clear
+        Set v = drw.CreateDrawViewFromModelView2(modelName, viewName, x, y, 0#)
+        errN = Err.Number
+    End If
+    If v Is Nothing Then
+        apiName = "CreateDrawViewFromModelView"
+        Err.Clear
+        Set v = drw.CreateDrawViewFromModelView(modelName, viewName, x, y, 0#)
+        errN = Err.Number
+    End If
+    On Error GoTo 0
+    CrateLog "INFO", "View " & viewName & " " & apiName & " ok=" & (Not v Is Nothing) & " Err=" & errN
+    Set AddModelView = v
+End Function
+
+Sub FitViewToBox(ByVal v As Object, ByVal boxW As Double, ByVal boxH As Double)
+    Dim outline As Variant, curW As Double, curH As Double, curScale As Double
+    Dim nextScale As Double, errN As Long
+    If v Is Nothing Then Exit Sub
+    On Error Resume Next
+    v.UseSheetScale = False
+    curScale = CDbl(v.ScaleDecimal)
+    outline = v.GetOutline
+    errN = Err.Number
+    On Error GoTo 0
+    If Not IsArray(outline) Or curScale <= 0 Then
+        CrateLog "WARN", "View fit skipped Err=" & errN
+        Exit Sub
+    End If
+    If UBound(outline) < 3 Then
+        CrateLog "WARN", "View outline short"
+        Exit Sub
+    End If
+    curW = CDbl(outline(2)) - CDbl(outline(0))
+    curH = CDbl(outline(3)) - CDbl(outline(1))
+    nextScale = FittedScale(curScale, curW, curH, boxW, boxH)
+    If nextScale <= 0 Then
+        CrateLog "WARN", "View fit scale not computed"
+        Exit Sub
+    End If
+    On Error Resume Next
+    Err.Clear
+    v.ScaleDecimal = nextScale
+    errN = Err.Number
+    On Error GoTo 0
+    CrateLog "INFO", "View scale " & curScale & " -> " & nextScale & " Err=" & errN & " outline " & curW & " x " & curH
+End Sub
+
+Function DrawingPathForPart(ByVal partPath As String) As String
+    If LCase$(Right$(partPath, 7)) = ".sldprt" Then
+        DrawingPathForPart = Left$(partPath, Len(partPath) - 7) & ".SLDDRW"
+    Else
+        DrawingPathForPart = partPath & ".SLDDRW"
+    End If
+End Function
+
+Function FirstOrthoView(ByVal drw As Object, ByVal modelName As String, ByVal x As Double, ByVal y As Double) As Object
+    Dim names As Variant, i As Long, v As Object
+    names = Array("*Front", "*Top", "*Right")
+    For i = LBound(names) To UBound(names)
+        Set v = AddModelView(drw, modelName, CStr(names(i)), x, y)
+        If Not v Is Nothing Then
+            Set FirstOrthoView = v
+            Exit Function
+        End If
+    Next i
+End Function
+
+Sub CreateCrateDrawing(ByVal root As String, ByVal partPath As String, ByVal Part As Object)
+    Dim fso As Object
+    Dim cellSpec As String, fileSpec As String, exportFlag As String
+    Dim readOk As Boolean
+    Dim action As String, templatePath As String, reason As String, source As String
+    Dim picked As String, ext As String
+    Dim drw As Object, how As String
+    Dim modelName As String, drawPath As String
+    Dim sheetW As Double, sheetH As Double, haveSheet As Boolean
+    Dim frontX As Double, frontY As Double, frontW As Double, frontH As Double
+    Dim isoX As Double, isoY As Double, isoW As Double, isoH As Double
+    Dim front As Object, iso As Object
+    Dim nViews As Long, savedOk As Boolean, errors As Long, warnings As Long
+    Dim ok As Boolean, errN As Long
+
+    On Error GoTo DrawFail
+    gDrawMsg = ""
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    ReadDrawingCells root, cellSpec, exportFlag, readOk
+    fileSpec = ReadSelectionSpec(root)
+    DecideDrawing root, exportFlag, cellSpec, fileSpec, action, templatePath, source, reason
+    CrateLog "INFO", "Drawing export flag=" & exportFlag & " readOk=" & readOk
+    CrateLog "INFO", "Drawing template cell=" & cellSpec
+    CrateLog "INFO", "Drawing template file=" & fileSpec
+    CrateLog "INFO", "Drawing decision=" & action & " source=" & source & " " & reason
+    If action = "skip" Then
+        gDrawMsg = "Drawing skipped: " & reason
+        CrateLog "WARN", gDrawMsg
+        Exit Sub
+    End If
+    If action = "browse" Then
+        picked = BrowseDrawingTemplate(root)
+        If Len(picked) = 0 Then
+            gDrawMsg = "Drawing skipped: no template was chosen. The part was saved."
+            CrateLog "WARN", gDrawMsg
+            Exit Sub
+        End If
+        If Not fso.FileExists(picked) Then
+            gDrawMsg = "Drawing skipped: template not found: " & picked & ". The part was saved."
+            CrateLog "ERROR", gDrawMsg
+            Exit Sub
+        End If
+        templatePath = picked
+        StoreDrawingTemplateChoice root, templatePath
+        CrateLog "INFO", "Set Drawing template back to (use folder) and save to reuse this file without another dialog."
+    End If
+
+    CrateLog "INFO", "Drawing template: " & templatePath
+    ext = FileExtLower(templatePath)
+    If ext <> "drwdot" And ext <> "slddrt" Then
+        gDrawMsg = "Drawing skipped: template must be .drwdot or .slddrt (" & templatePath & "). The part was saved."
+        CrateLog "ERROR", gDrawMsg
+        Exit Sub
+    End If
+    If Not fso.FileExists(templatePath) Then
+        gDrawMsg = "Drawing skipped: template not found: " & templatePath & ". The part was saved."
+        CrateLog "ERROR", gDrawMsg
+        Exit Sub
+    End If
+
+    how = ""
+    Set drw = TryNewDrawing(templatePath, how)
+    If drw Is Nothing Then
+        gDrawMsg = "Drawing skipped: NewDocument failed. The part was saved. Template: " & templatePath
+        CrateLog "ERROR", "NewDocument failed template=" & templatePath
+        Exit Sub
+    End If
+    CrateLog "INFO", "NewDocument success=True how=" & how
+
+    modelName = partPath
+    On Error Resume Next
+    If Not Part Is Nothing Then
+        If Len(CStr(Part.GetPathName & "")) > 0 Then modelName = CStr(Part.GetPathName)
+    End If
+    On Error GoTo DrawFail
+    CrateLog "INFO", "Drawing model=" & modelName
+
+    haveSheet = SheetSizeM(drw, sheetW, sheetH)
+    If Not haveSheet Then
+        sheetW = DRAW_SHEET_W_FALLBACK
+        sheetH = DRAW_SHEET_H_FALLBACK
+        CrateLog "WARN", "Sheet size unknown; placing views on 17 x 11 in"
+    End If
+    DrawingViewBoxes sheetW, sheetH, frontX, frontY, frontW, frontH, isoX, isoY, isoW, isoH
+    Set front = FirstOrthoView(drw, modelName, frontX, frontY)
+    FitViewToBox front, frontW, frontH
+    Set iso = AddModelView(drw, modelName, "*Isometric", isoX, isoY)
+    FitViewToBox iso, isoW, isoH
+    nViews = 0
+    If Not front Is Nothing Then nViews = nViews + 1
+    If Not iso Is Nothing Then nViews = nViews + 1
+    CrateLog "INFO", "Views created=" & nViews
+    If nViews = 0 Then
+        On Error Resume Next
+        Err.Clear
+        ok = False
+        ok = drw.InsertModelInPredefinedView(modelName)
+        errN = Err.Number
+        On Error GoTo DrawFail
+        CrateLog "INFO", "InsertModelInPredefinedView=" & ok & " Err=" & errN
+    End If
+
+    drawPath = DrawingPathForPart(partPath)
+    savedOk = False
+    errors = 0
+    warnings = 0
+    On Error Resume Next
+    drw.ForceRebuild3 False
+    Err.Clear
+    savedOk = drw.SaveAs4(drawPath, 0, 1, errors, warnings)
+    errN = Err.Number
+    On Error GoTo DrawFail
+    CrateLog "INFO", "Drawing SaveAs4=" & savedOk & " Err=" & errN & " errors=" & errors & " warnings=" & warnings & " path=" & drawPath
+    If fso.FileExists(drawPath) Then
+        CrateLog "INFO", "Drawing exists=True FileLen=" & fso.GetFile(drawPath).Size
+        If nViews > 0 Then
+            gDrawMsg = "Drawing saved " & drawPath & " (" & nViews & " views). Template: " & templatePath
+        Else
+            gDrawMsg = "Drawing saved " & drawPath & " but no views were created. See the log. Template: " & templatePath
+        End If
+    Else
+        gDrawMsg = "Drawing was created but did not save: " & drawPath
+        CrateLog "ERROR", "Drawing exists=False"
+    End If
+    Exit Sub
+DrawFail:
+    errN = Err.Number
+    gDrawMsg = "Drawing skipped: unexpected error " & errN & ". The part was saved."
+    CrateLog "ERROR", "Drawing failed Err=" & errN & " " & Err.Description
+    Err.Clear
+End Sub
+
 Sub ExportCrateWeldment()
     Dim Part As Object
     Dim fso As Object, ts As Object
@@ -1421,6 +2376,7 @@ Sub ExportCrateWeldment()
     gExtrudeUsed = 0
     gFirstFail = ""
     gApiTrace = ""
+    gDrawMsg = ""
     StartCrateLog
     LoadProfileMap root
 
@@ -1682,6 +2638,22 @@ OrphanOk:
         foldTxt = foldTxt & ", Structural members " & weldOk & IIf(structFolderOk, "", " (folder FAILED)")
     End If
 
+    gDrawMsg = ""
+    If fso.FileExists(outPath) Then
+        On Error Resume Next
+        Err.Clear
+        CreateCrateDrawing root, outPath, Part
+        If Err.Number <> 0 Then
+            If Len(gDrawMsg) = 0 Then gDrawMsg = "Drawing skipped: Err " & Err.Number & ". The part was saved."
+            CrateLog "ERROR", "Drawing caller Err=" & Err.Number & " " & Err.Description
+            Err.Clear
+        End If
+        On Error GoTo 0
+    Else
+        gDrawMsg = "Drawing skipped: the part file was not saved."
+        CrateLog "WARN", gDrawMsg
+    End If
+
     msg = ""
     If boxFail > 0 Then
         msg = "PARTIAL: Built " & built & " of " & nBodies & " members, boxFail=" & boxFail & _
@@ -1722,6 +2694,7 @@ OrphanOk:
         msg = msg & vbCrLf & "Boss-extrude fallback (modeler body was Nothing): " & gExtrudeUsed
     End If
     If Len(gFirstFail) > 0 Then msg = msg & vbCrLf & vbCrLf & "First member-body failure: " & gFirstFail
+    If Len(gDrawMsg) > 0 Then msg = msg & vbCrLf & vbCrLf & gDrawMsg
     msg = msg & vbCrLf & vbCrLf & "Log: " & gLogPath & vbCrLf & "Run OpenCrateLog to read the last lines."
     ShowReport msg
 End Sub
