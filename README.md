@@ -1,4 +1,7 @@
-# Crate Designer Calculator (Rev U)
+# Crate Designer Calculator (Rev AG)
+
+**Work PC / SolidWorks 2024:** read [READ_ME_FIRST.md](READ_ME_FIRST.md) before exporting a part.
+Rev AG keeps the Rev U generator and fixes the solid-box export that built 0 members on SolidWorks 2024.
 
 An Excel workbook that designs a shipping crate or pallet around a product and produces
 everything the shop needs to build it:
@@ -10,7 +13,11 @@ everything the shop needs to build it:
 - a **Layout** preview (top, front and side views);
 - `Exports\sw_placement.csv`, which a SolidWorks macro turns into a 3D part.
 
-Main file: `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` (**Rev U**, pack 7).
+Main file: `Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` (**Rev AG**). The sheets and VBA are the Rev U
+generator; only the revision name changed. The SolidWorks fix is `sw_macros\ExportCrateWeldment.bas`, which has
+to be imported on the PC that runs SolidWorks (see READ_ME_FIRST.md).
+`Lumber_Efficiency_Designer_Calculator_RevU.xlsm` (**Rev U**, pack 7) is the previous workbook and the one the
+automated tests open.
 `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` (Rev T, the fixed house style from pack 5),
 `Lumber_Efficiency_Designer_Calculator_RevS.xlsm` (Rev S, the pre-house-style frame) and
 `Lumber_Efficiency_Designer_Calculator_RevR.xlsm` are earlier releases, kept unchanged for
@@ -209,7 +216,9 @@ files and formulas do not break, but Generate ignores them.
 
 | Path | What |
 |---|---|
-| `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` | Current workbook (construction options) |
+| `Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` | Current workbook (Rev U generator, Rev AG name) |
+| `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` | Previous workbook, still the default test target |
+| `READ_ME_FIRST.md` | SolidWorks 2024 work-PC notes and the retest Peter runs |
 | `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` | Pack 5 house style (read-only reference) |
 | `Lumber_Efficiency_Designer_Calculator_RevS.xlsm` | Previous release (read-only reference) |
 | `Lumber_Efficiency_Designer_Calculator_RevR.xlsm` | Older release (read-only reference) |
@@ -240,7 +249,8 @@ module that differs from `vba\`. The test run does the same check.
 temporary copy and prints the BOM and SW rows. None of these tools delete files; temporary copies
 stay in `%TEMP%`.
 
-The revision shown in every title comes from one workbook name, `AppRev` (`="Rev U"`).
+The revision shown in every title comes from one workbook name, `AppRev` (`="Rev AG"` in the Rev AG workbook,
+`="Rev U"` in the Rev U workbook).
 
 ## Tests
 
@@ -290,7 +300,8 @@ the saved workbook (with its SHA-256). The workbook itself is never saved by the
 - Sheet nesting is a fast shelf heuristic, not an optimal nest.
 - Stock prices are ballpark; some sizes are *price TBD*. Grade and ISPM-15 columns on Stock
   Lumber are blank until filled in.
-- The Layout sheet is a 2D preview. The SolidWorks macro source was updated for Rev T, T.1, T.2 and
-  T.3 (4-way notch subtracts) but has **not been run in SolidWorks yet**; follow
-  `sw_macros\SW_REBUILD_STEPS.md` once.
+- The Layout sheet is a 2D preview. Rev AG changes the solid-box path so a SolidWorks 2024 part is not
+  empty when `CreateBodyFromBox3` returns Nothing (`READ_ME_FIRST.md`). That path has not been run inside
+  SolidWorks in this repo's cloud agent (no SolidWorks install). Follow `sw_macros\SW_REBUILD_STEPS.md` on
+  the work PC.
 - Windows desktop Excel only (see Requirements).

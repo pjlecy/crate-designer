@@ -20,9 +20,16 @@ Attribute VB_Name = "ExportCrateWeldment"
 ' Rev T.3 (fix pack 7): CSV rows with Group Notch (column P = target MemberID): notch boxes are subtracted
 ' from the target skid's temporary body before its feature is created (verified in SolidWorks via the Python
 ' port, 2026-09-25). They are not bodies or cut-list items.
+' Rev AG (SolidWorks 2024): CreateBodyFromBox3 / CreateTransform are late-bound. On SW 2024 a ByRef
+' Double() often comes back as Nothing with no VBA error (Err 0). SW 2026 accepts that same call, which
+' is why a PandaBird run could pass while the work PC built 0 of 38 bodies and saved an empty part.
+' The box data is a Double array, never an Object/Variant element array (that also returns Nothing).
+' Each attempt logs the API name, Err.Number captured before On Error GoTo 0, and ISldWorks.GetErrorMessages
+' when that method exists. If every modeler call returns Nothing, an axis-aligned boss-extrude is used
+' so a house crate still gets solids. Angled members still need the modeler path.
 '
-' Rev S, Rev T, Rev T.1, Rev T.2 and Rev T.3 source changes are NOT yet tested inside SolidWorks; the .bas
-' itself is untested in SolidWorks.
+' Re-import this .bas into a macro created on the PC that will run it. A .swp saved under a different
+' SolidWorks year can carry a broken type-library reference. There is no SolidWorks install path in here.
 
 Option Explicit
 
@@ -72,6 +79,15 @@ Dim gUsed As Object      ' feature names given so far (case-insensitive)
 Dim gDupFixed As Long, gRenameFail As Long, gPropFail As Long
 Dim gNotchCuts As Long, gNotchFail As Long   ' T.3 notch subtracts on the temporary body before the feature
 Const SW_BODY_CUT As Long = 15902             ' swBodyOperationType.SWBODYCUT
+Const SW_START_OFFSET As Long = 3             ' swStartConditions_e.swStartOffset
+Const SW_REFPLANE_DISTANCE As Long = 4        ' swRefPlaneReferenceConstraints_e distance
+
+Dim gApiTrace As String    ' APIs that returned Nothing or raised, this member
+Dim gBoxApi As String      ' feature API that actually produced the solid
+Dim gModelerApi As String  ' CreateBody* attempt that returned a usable temp body
+Dim gLogPath As String
+Dim gExtrudeUsed As Long
+Dim gFirstFail As String
 
 Sub main()
     ExportCrateWeldment
@@ -390,44 +406,175 @@ Function Unit(ByRef v() As Double) As Double
     Unit = n
 End Function
 
-' Solid box of size sx x sy x sz (metres) with its corner at the origin, axis-aligned.
+Sub CrateLog(ByVal level As String, ByVal msg As String)
+    Dim fso As Object, ts As Object
+    On Error Resume Next
+    If Len(gLogPath) = 0 Then Exit Sub
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set ts = fso.OpenTextFile(gLogPath, 8, True)   ' 8 = ForAppending
+    ts.WriteLine Format$(Now, "yyyy-mm-dd hh:nn:ss") & " " & level & " " & msg
+    ts.Close
+End Sub
+
+Sub StartCrateLog()
+    Dim fso As Object, ts As Object, rev As String
+    On Error Resume Next
+    rev = ""
+    If Not swApp Is Nothing Then rev = CStr(swApp.RevisionNumber)
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set ts = fso.CreateTextFile(gLogPath, True)
+    ts.WriteLine Format$(Now, "yyyy-mm-dd hh:nn:ss") & " INFO log " & gLogPath
+    ts.WriteLine Format$(Now, "yyyy-mm-dd hh:nn:ss") & " INFO SolidWorks RevisionNumber=" & rev
+    ts.Close
+End Sub
+
+' Last lines of the export log. Run from the SolidWorks macro toolbar after an export.
+Sub OpenCrateLog()
+    Dim fso As Object, ts As Object, all As String, lines As Variant, i As Long, n As Long, tail As String
+    Dim root As String
+    root = DesignerRoot()
+    If Len(gLogPath) = 0 Then gLogPath = root & "\Exports\crate_designer_log.txt"
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If Not fso.FileExists(gLogPath) Then
+        MsgBox "No log yet:" & vbCrLf & gLogPath, vbInformation, "Crate designer log"
+        Exit Sub
+    End If
+    Set ts = fso.OpenTextFile(gLogPath, 1)
+    all = ts.ReadAll
+    ts.Close
+    lines = Split(all, vbCrLf)
+    n = UBound(lines) - LBound(lines) + 1
+    tail = "Log file:" & vbCrLf & gLogPath & vbCrLf & vbCrLf & "Last lines:" & vbCrLf
+    i = LBound(lines)
+    If n > 30 Then i = UBound(lines) - 29
+    For i = i To UBound(lines)
+        If Len(lines(i)) > 0 Then tail = tail & lines(i) & vbCrLf
+    Next i
+    MsgBox Left$(tail, MSG_MAX), vbInformation, "Crate designer log"
+End Sub
+
+' ISldWorks.GetErrorMessages translates an error code. There is no GetLastErrorString.
+' Capture Err.Number BEFORE calling this; it clears Err.
+Function SwErrorText(ByVal code As Long) As String
+    Dim s As String
+    s = ""
+    On Error Resume Next
+    If Not swApp Is Nothing Then s = CStr(swApp.GetErrorMessages(code))
+    On Error GoTo 0
+    SwErrorText = s
+End Function
+
+Sub NoteApi(ByVal apiName As String, ByVal errNum As Long, ByVal detail As String)
+    Dim line As String, swTxt As String
+    swTxt = SwErrorText(errNum)
+    line = apiName & " Err=" & CStr(errNum)
+    If Len(swTxt) > 0 Then line = line & " sw=" & swTxt
+    If Len(detail) > 0 Then line = line & " " & detail
+    If Len(gApiTrace) > 0 Then gApiTrace = gApiTrace & "; "
+    gApiTrace = gApiTrace & line
+End Sub
+
+' Copy into a Double array and hand that back as a Variant.
+' VT_R8 elements. A Variant() / Object() array makes CreateBodyFromBox3 return Nothing and leave Err at 0.
+Function PackDoubles(ByRef src() As Double) As Variant
+    Dim d() As Double
+    Dim i As Long, n As Long
+    n = UBound(src) - LBound(src)
+    ReDim d(0 To n)
+    For i = 0 To n
+        d(i) = CDbl(src(LBound(src) + i))
+    Next i
+    PackDoubles = d
+End Function
+
+' which: 1 raw ByRef Double() (works on SW 2026), 2 packed Variant, 3 packed ByVal,
+' 4 CreateBodyFromBox2, 5 CreateBodyFromBox. Err is saved before it is cleared.
+Function TryBoxApi(ByVal modeler As Object, ByRef bd() As Double, ByVal which As Long) As Object
+    Dim packed As Variant, body As Object, errNum As Long, apiName As String
+    packed = PackDoubles(bd)
+    apiName = Choose(which, "CreateBodyFromBox3-raw", "CreateBodyFromBox3-packed", _
+                     "CreateBodyFromBox3-byval", "CreateBodyFromBox2", "CreateBodyFromBox")
+    Set body = Nothing
+    On Error Resume Next
+    Err.Clear
+    Select Case which
+        Case 1: Set body = modeler.CreateBodyFromBox3(bd)
+        Case 2: Set body = modeler.CreateBodyFromBox3(packed)
+        Case 3: Set body = modeler.CreateBodyFromBox3((packed))
+        Case 4: Set body = modeler.CreateBodyFromBox2(packed)
+        Case 5: Set body = modeler.CreateBodyFromBox(packed)
+    End Select
+    errNum = Err.Number
+    On Error GoTo 0
+    If body Is Nothing Then NoteApi CStr(apiName), errNum, ""
+    Set TryBoxApi = body
+End Function
+
+Function BoxMatchesXY(ByVal body As Object, ByVal sx As Double, ByVal sy As Double) As Boolean
+    Dim bb As Variant
+    On Error Resume Next
+    bb = body.GetBodyBox
+    On Error GoTo 0
+    If Not IsArray(bb) Then
+        BoxMatchesXY = True
+        Exit Function
+    End If
+    BoxMatchesXY = Abs((bb(3) - bb(0)) - sx) < 0.00001 And Abs((bb(4) - bb(1)) - sy) < 0.00001
+End Function
+
+' Solid box of size sx x sy x sz (metres), corner at the origin, axis-aligned.
 ' CreateBodyFromBox3 does not document which of width/length lands on X, so check and retry.
+' Nothing on every attempt is the SW 2024 failure (Err 0, null body). The trace names each API.
 Function OriginBox(ByVal modeler As Object, ByVal sx As Double, ByVal sy As Double, ByVal sz As Double) As Object
-    Dim bd(0 To 8) As Double, body As Object, bb As Variant, attempt As Long
+    Dim bd(0 To 8) As Double, body As Object, attempt As Long, which As Long
+    Set OriginBox = Nothing
+    gModelerApi = ""
+    If sx <= 0.0000001 Or sy <= 0.0000001 Or sz <= 0.0000001 Then
+        NoteApi "OriginBox", 0, "non-positive size sx=" & CStr(sx) & " sy=" & CStr(sy) & " sz=" & CStr(sz)
+        Exit Function
+    End If
+    On Error Resume Next
+    modeler.SetToleranceValue 0.00000001
+    Err.Clear
+    On Error GoTo 0
     For attempt = 0 To 1
         bd(0) = sx / 2#: bd(1) = sy / 2#: bd(2) = 0#
         bd(3) = 0#: bd(4) = 0#: bd(5) = 1#
         If attempt = 0 Then bd(6) = sx: bd(7) = sy Else bd(6) = sy: bd(7) = sx
         bd(8) = sz
-        Set body = modeler.CreateBodyFromBox3(bd)
-        If Not body Is Nothing Then
-            bb = body.GetBodyBox
-            If IsArray(bb) Then
-                If Abs((bb(3) - bb(0)) - sx) < 0.00001 And Abs((bb(4) - bb(1)) - sy) < 0.00001 Then
+        For which = 1 To 5
+            Set body = TryBoxApi(modeler, bd, which)
+            If Not body Is Nothing Then
+                If BoxMatchesXY(body, sx, sy) Then
+                    gModelerApi = CStr(Choose(which, "CreateBodyFromBox3-raw", "CreateBodyFromBox3-packed", _
+                                              "CreateBodyFromBox3-byval", "CreateBodyFromBox2", "CreateBodyFromBox"))
+                    If attempt = 1 Then gModelerApi = gModelerApi & "-swapped"
                     Set OriginBox = body
                     Exit Function
                 End If
-            Else
-                Set OriginBox = body
-                Exit Function
+                ' Width and length are the two in-plane sizes. A hit with the axes swapped is the
+                ' other attempt, not another marshal of these same nine numbers.
+                Exit For
             End If
-        End If
+        Next which
     Next attempt
+    NoteApi "OriginBox", 0, "sx=" & CStr(sx) & " sy=" & CStr(sy) & " sz=" & CStr(sz)
 End Function
 
-' Transformed temporary solid for one member (CSV inches), or Nothing. See AddMemberBox for geometry rules.
-Function MemberBody(ByVal isPanel As Boolean, _
+' Local frame in inches. Panels: opposite corners, thickness along thickAxis.
+' Lumber: centreline p1->p2, face across e2, thick along e3 (diagonals stay angled).
+' Returns False when a size is degenerate. Does not call SolidWorks.
+Function FillMemberFrame(ByVal isPanel As Boolean, _
     ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
     ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
-    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String) As Object
+    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String, _
+    ByRef e1() As Double, ByRef e2() As Double, ByRef e3() As Double, _
+    ByRef o() As Double, ByRef sz() As Double) As Boolean
 
-    Dim modeler As Object, mathUtil As Object, body As Object, xForm As Object
-    Dim e1(0 To 2) As Double, e2(0 To 2) As Double, e3(0 To 2) As Double
-    Dim p1(0 To 2) As Double, p2(0 To 2) As Double, o(0 To 2) As Double, ext(0 To 2) As Double
-    Dim sz(0 To 2) As Double, arr(0 To 15) As Double
+    Dim p1(0 To 2) As Double, p2(0 To 2) As Double, ext(0 To 2) As Double
     Dim L As Double, i As Long, ta As Long
 
-    Set MemberBody = Nothing
+    FillMemberFrame = False
     p1(0) = x1: p1(1) = y1: p1(2) = z1
     p2(0) = x2: p2(1) = y2: p2(2) = z2
     ta = InStr("XYZ", UCase$(Left$(Trim$(thickAxis), 1))) - 1
@@ -467,11 +614,89 @@ Function MemberBody(ByVal isPanel As Boolean, _
         For i = 0 To 2: o(i) = p1(i) - e2(i) * faceIn / 2# - e3(i) * thickIn / 2#: Next i
         sz(0) = L: sz(1) = faceIn: sz(2) = thickIn
     End If
+    FillMemberFrame = True
+End Function
+
+' World-axis box (inches) when e1, e2, e3 each lie on one coordinate axis.
+' mn is the minimum corner, ex the positive size. False for diagonals.
+Function AxisAlignedExtents(ByRef o() As Double, ByRef e1() As Double, ByRef e2() As Double, ByRef e3() As Double, _
+                            ByRef sz() As Double, ByRef mn() As Double, ByRef ex() As Double) As Boolean
+    Dim i As Long, edge As Long, axis As Long, hits As Long
+    Dim ev(0 To 2, 0 To 2) As Double
+    For i = 0 To 2
+        ev(0, i) = e1(i): ev(1, i) = e2(i): ev(2, i) = e3(i)
+        mn(i) = o(i): ex(i) = 0#
+    Next i
+    For edge = 0 To 2
+        hits = 0: axis = -1
+        For i = 0 To 2
+            If Abs(ev(edge, i)) > 0.001 Then
+                hits = hits + 1
+                axis = i
+            End If
+        Next i
+        If hits <> 1 Then
+            AxisAlignedExtents = False
+            Exit Function
+        End If
+        If ev(edge, axis) * sz(edge) < 0# Then mn(axis) = mn(axis) + ev(edge, axis) * sz(edge)
+        ex(axis) = ex(axis) + Abs(ev(edge, axis) * sz(edge))
+    Next edge
+    For i = 0 To 2
+        If ex(i) <= 0.0001 Then
+            AxisAlignedExtents = False
+            Exit Function
+        End If
+    Next i
+    AxisAlignedExtents = True
+End Function
+
+Function TryCreateTransform(ByVal mathUtil As Object, ByRef arr() As Double) As Object
+    Dim packed As Variant, xForm As Object, errNum As Long
+    Set xForm = Nothing
+    On Error Resume Next
+    Err.Clear
+    Set xForm = mathUtil.CreateTransform(arr)
+    errNum = Err.Number
+    On Error GoTo 0
+    If Not xForm Is Nothing Then
+        Set TryCreateTransform = xForm
+        Exit Function
+    End If
+    NoteApi "CreateTransform-raw", errNum, ""
+    packed = PackDoubles(arr)
+    Set xForm = Nothing
+    On Error Resume Next
+    Err.Clear
+    Set xForm = mathUtil.CreateTransform(packed)
+    errNum = Err.Number
+    On Error GoTo 0
+    If xForm Is Nothing Then NoteApi "CreateTransform-packed", errNum, ""
+    Set TryCreateTransform = xForm
+End Function
+
+' Transformed temporary solid for one member (CSV inches), or Nothing. See AddMemberBox for geometry rules.
+Function MemberBody(ByVal isPanel As Boolean, _
+    ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
+    ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
+    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String) As Object
+
+    Dim modeler As Object, mathUtil As Object, body As Object, xForm As Object
+    Dim e1(0 To 2) As Double, e2(0 To 2) As Double, e3(0 To 2) As Double
+    Dim o(0 To 2) As Double, sz(0 To 2) As Double, arr(0 To 15) As Double
+    Dim i As Long, errNum As Long
+
+    Set MemberBody = Nothing
+    If Not FillMemberFrame(isPanel, x1, y1, z1, x2, y2, z2, faceIn, thickIn, thickAxis, e1, e2, e3, o, sz) Then
+        NoteApi "MemberFrame", 0, "degenerate"
+        Exit Function
+    End If
 
     On Error GoTo Fail
     Set modeler = swApp.GetModeler
     Set mathUtil = swApp.GetMathUtility
-    If modeler Is Nothing Or mathUtil Is Nothing Then GoTo Fail
+    If modeler Is Nothing Then NoteApi "GetModeler", 0, "Nothing": GoTo Fail
+    If mathUtil Is Nothing Then NoteApi "GetMathUtility", 0, "Nothing": GoTo Fail
     Set body = OriginBox(modeler, InchToM(sz(0)), InchToM(sz(1)), InchToM(sz(2)))
     If body Is Nothing Then GoTo Fail
 
@@ -481,20 +706,178 @@ Function MemberBody(ByVal isPanel As Boolean, _
         arr(9 + i) = InchToM(o(i))
     Next i
     arr(12) = 1#
-    Set xForm = mathUtil.CreateTransform(arr)
+    Set xForm = TryCreateTransform(mathUtil, arr)
     If xForm Is Nothing Then GoTo Fail
+    On Error Resume Next
+    Err.Clear
     body.ApplyTransform xForm
+    errNum = Err.Number
+    On Error GoTo Fail
+    If errNum <> 0 Then NoteApi "ApplyTransform", errNum, "": GoTo Fail
     Set MemberBody = body
     Exit Function
 Fail:
+    ' Err here is often 0: a callee's On Error GoTo 0 already cleared the real code.
+    ' The API name and its Err.Number are in gApiTrace, recorded before that clear.
+    If Err.Number <> 0 Then NoteApi "MemberBody", Err.Number, Err.Description
     Set MemberBody = Nothing
+End Function
+
+Function FirstPlaneName(ByVal Part As Object) As String
+    Dim feat As Object, n As Long
+    FirstPlaneName = ""
+    On Error Resume Next
+    Set feat = Part.FirstFeature
+    Do While Not feat Is Nothing
+        If feat.GetTypeName2 = "RefPlane" Then
+            n = n + 1
+            If n = 1 Then
+                FirstPlaneName = CStr(feat.Name)
+                Exit Function
+            End If
+        End If
+        Set feat = feat.GetNextFeature
+    Loop
+End Function
+
+Function NewestSketchName(ByVal Part As Object) As String
+    Dim feat As Object, kind As String
+    NewestSketchName = ""
+    On Error Resume Next
+    Set feat = Part.FeatureByPositionReverse(0)
+    If feat Is Nothing Then Exit Function
+    kind = CStr(feat.GetTypeName2)
+    If InStr(kind, "Profile") > 0 Or kind = "Sketch" Then NewestSketchName = CStr(feat.Name)
+End Function
+
+' Boss from the front plane. x0,y0,z0 is the minimum corner in metres, sizes are metres.
+' FeatureExtrusion3 start-offset keeps the tree free of extra planes. Merge is off (multi-body).
+Function ExtrudeAlignedMetres(ByVal Part As Object, ByVal x0 As Double, ByVal y0 As Double, ByVal z0 As Double, _
+                              ByVal sx As Double, ByVal sy As Double, ByVal sz As Double) As Object
+    Dim planeName As String, sketchName As String, feat As Object, sk As Object
+    Dim errNum As Long, off As Double, flipStart As Boolean, t0 As Long, selected As Boolean
+
+    Set ExtrudeAlignedMetres = Nothing
+    If sx <= 0.0000001 Or sy <= 0.0000001 Or sz <= 0.0000001 Then
+        NoteApi "FeatureExtrusion3", 0, "non-positive size"
+        Exit Function
+    End If
+    planeName = FirstPlaneName(Part)
+    If Len(planeName) = 0 Then planeName = "Front Plane"
+    On Error Resume Next
+    Part.ClearSelection2 True
+    selected = False
+    selected = Part.Extension.SelectByID2(planeName, "PLANE", 0, 0, 0, False, 0, Nothing, 0)
+    errNum = Err.Number
+    On Error GoTo 0
+    If Not selected Then
+        NoteApi "SelectByID2", errNum, "plane=" & planeName
+        Exit Function
+    End If
+    On Error Resume Next
+    Err.Clear
+    Set sk = Part.SketchManager
+    sk.InsertSketch True
+    sk.CreateCornerRectangle x0, y0, 0#, x0 + sx, y0 + sy, 0#
+    sk.InsertSketch True
+    errNum = Err.Number
+    On Error GoTo 0
+    sketchName = NewestSketchName(Part)
+    If errNum <> 0 Or Len(sketchName) = 0 Then
+        NoteApi "SketchManager.CreateCornerRectangle", errNum, "plane=" & planeName
+        Exit Function
+    End If
+    On Error Resume Next
+    Part.ClearSelection2 True
+    Part.Extension.SelectByID2 sketchName, "SKETCH", 0, 0, 0, False, 0, Nothing, 0
+    Err.Clear
+    off = z0: flipStart = False: t0 = SW_START_OFFSET
+    If off < 0# Then flipStart = True: off = -off
+    If off <= 0.0000001 Then t0 = 0: off = 0#: flipStart = False
+    Set feat = Nothing
+    ' Merge = False (the False after the two translate-surface flags). UseFeatScope/UseAutoSelect = True.
+    Set feat = Part.FeatureManager.FeatureExtrusion3(True, False, False, 0, 0, sz, 0#, _
+        False, False, False, False, 0#, 0#, False, False, False, False, False, True, True, t0, off, flipStart)
+    errNum = Err.Number
+    On Error GoTo 0
+    If feat Is Nothing Then
+        NoteApi "FeatureExtrusion3", errNum, "plane=" & planeName & " z0=" & CStr(z0)
+        On Error Resume Next
+        Part.ClearSelection2 True
+        Part.Extension.SelectByID2 sketchName, "SKETCH", 0, 0, 0, False, 0, Nothing, 0
+        Part.EditDelete
+        On Error GoTo 0
+        Exit Function
+    End If
+    gBoxApi = "FeatureExtrusion3"
+    Set ExtrudeAlignedMetres = feat
+End Function
+
+' Axis-aligned boss when the modeler returned Nothing. Diagonals return Nothing (they need the temp body).
+Function ExtrudeMember(ByVal Part As Object, ByVal isPanel As Boolean, _
+    ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
+    ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
+    ByVal faceIn As Double, ByVal thickIn As Double, ByVal thickAxis As String) As Object
+
+    Dim e1(0 To 2) As Double, e2(0 To 2) As Double, e3(0 To 2) As Double
+    Dim o(0 To 2) As Double, sz(0 To 2) As Double, mn(0 To 2) As Double, ex(0 To 2) As Double
+
+    Set ExtrudeMember = Nothing
+    If Not FillMemberFrame(isPanel, x1, y1, z1, x2, y2, z2, faceIn, thickIn, thickAxis, e1, e2, e3, o, sz) Then
+        Exit Function
+    End If
+    If Not AxisAlignedExtents(o, e1, e2, e3, sz, mn, ex) Then
+        NoteApi "FeatureExtrusion3", 0, "angled member, extrude fallback skipped"
+        Exit Function
+    End If
+    Set ExtrudeMember = ExtrudeAlignedMetres(Part, InchToM(mn(0)), InchToM(mn(1)), InchToM(mn(2)), _
+                                             InchToM(ex(0)), InchToM(ex(1)), InchToM(ex(2)))
+End Function
+
+Function FeatureFromBody(ByVal Part As Object, ByVal body As Object) As Object
+    Dim copyBody As Object, feat As Object, errNum As Long, opt As Variant
+    Set FeatureFromBody = Nothing
+    Set copyBody = Nothing
+    On Error Resume Next
+    Set copyBody = body.Copy
+    On Error GoTo 0
+    If copyBody Is Nothing Then Set copyBody = body
+    ' 0 is the call that already works on SolidWorks 2026. 1 checks the body, 2 simplifies.
+    For Each opt In Array(0, 1, 2)
+        Set feat = Nothing
+        On Error Resume Next
+        Err.Clear
+        Set feat = Part.CreateFeatureFromBody3(copyBody, False, CLng(opt))
+        errNum = Err.Number
+        On Error GoTo 0
+        If Not feat Is Nothing Then
+            gBoxApi = "CreateFeatureFromBody3 opt=" & CStr(opt)
+            If Len(gModelerApi) > 0 Then gBoxApi = gBoxApi & " via " & gModelerApi
+            Set FeatureFromBody = feat
+            Exit Function
+        End If
+        NoteApi "CreateFeatureFromBody3 opt=" & CStr(opt), errNum, ""
+        Set feat = Nothing
+        On Error Resume Next
+        Err.Clear
+        Set feat = Part.CreateFeatureFromBody3(body, False, CLng(opt))
+        errNum = Err.Number
+        On Error GoTo 0
+        If Not feat Is Nothing Then
+            gBoxApi = "CreateFeatureFromBody3 opt=" & CStr(opt)
+            If Len(gModelerApi) > 0 Then gBoxApi = gBoxApi & " via " & gModelerApi
+            Set FeatureFromBody = feat
+            Exit Function
+        End If
+        NoteApi "CreateFeatureFromBody3 body opt=" & CStr(opt), errNum, ""
+    Next opt
 End Function
 
 ' One member as a solid (CSV inches). Panels: the start/end points are opposite corners of the
 ' sheet and thick is the sheet thickness along thickAxis. Lumber: the points are the centreline,
 ' face is the width across it and thick is along thickAxis (so diagonals come out angled).
 ' notchFor: when non-empty, subtract every Notch row whose target MemberID matches before the feature.
-' Returns the new body feature, or Nothing.
+' Returns the new body feature, or Nothing. gApiTrace / gBoxApi describe the attempt.
 Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
     ByVal x1 As Double, ByVal y1 As Double, ByVal z1 As Double, _
     ByVal x2 As Double, ByVal y2 As Double, ByVal z2 As Double, _
@@ -502,40 +885,75 @@ Function AddMemberBox(ByVal Part As Object, ByVal isPanel As Boolean, _
     Optional ByVal notchFor As String = "") As Object
 
     Dim body As Object, feat As Object, tool As Object, res As Variant
-    Dim q(0 To 5) As Double, k As Long, errCode As Long
+    Dim q(0 To 5) As Double, k As Long, errCode As Long, nNotch As Long, vbaErr As Long
+    Dim savedTrace As String, savedApi As String, savedModeler As String, extrudeTrace As String
 
     Set AddMemberBox = Nothing
+    gApiTrace = ""
+    gBoxApi = ""
+    gModelerApi = ""
     Set body = MemberBody(isPanel, x1, y1, z1, x2, y2, z2, faceIn, thickIn, thickAxis)
-    If body Is Nothing Then Exit Function
-
-    If Len(notchFor) > 0 Then
-        For k = 1 To gN
-            If gMem(k).isNotch And gMem(k).notchTarget = notchFor Then
-                MappedEnds k, q
-                Set tool = MemberBody(False, q(0), q(1), q(2), q(3), q(4), q(5), _
-                                      gMem(k).faceW, gMem(k).thickH, MapAxis(gMem(k).thickAx))
-                If tool Is Nothing Then
-                    gNotchFail = gNotchFail + 1
-                Else
-                    errCode = 0
-                    res = body.Operations2(SW_BODY_CUT, tool, errCode)
-                    If IsArray(res) Then
-                        If UBound(res) - LBound(res) + 1 = 1 Then
-                            Set body = res(LBound(res))
-                            gNotchCuts = gNotchCuts + 1
+    If Not body Is Nothing Then
+        If Len(notchFor) > 0 Then
+            For k = 1 To gN
+                If gMem(k).isNotch And gMem(k).notchTarget = notchFor Then
+                    MappedEnds k, q
+                    savedTrace = gApiTrace: savedApi = gBoxApi: savedModeler = gModelerApi
+                    Set tool = MemberBody(False, q(0), q(1), q(2), q(3), q(4), q(5), _
+                                          gMem(k).faceW, gMem(k).thickH, MapAxis(gMem(k).thickAx))
+                    If tool Is Nothing Then
+                        gNotchFail = gNotchFail + 1
+                        CrateLog "ERROR", "Notch tool MemberBody Fail: " & gApiTrace & " (" & gMem(k).id & ")"
+                    Else
+                        errCode = 0
+                        On Error Resume Next
+                        Err.Clear
+                        res = body.Operations2(SW_BODY_CUT, tool, errCode)
+                        vbaErr = Err.Number
+                        On Error GoTo 0
+                        If vbaErr <> 0 Then CrateLog "ERROR", "Operations2 Err=" & vbaErr & " sw=" & SwErrorText(vbaErr) & " notch " & gMem(k).id
+                        If IsArray(res) Then
+                            If UBound(res) - LBound(res) + 1 = 1 Then
+                                Set body = res(LBound(res))
+                                gNotchCuts = gNotchCuts + 1
+                                If errCode <> 0 Then CrateLog "WARN", "Operations2 errCode=" & errCode & " notch " & gMem(k).id
+                            Else
+                                gNotchFail = gNotchFail + 1
+                                CrateLog "ERROR", "Operations2 Err=" & errCode & " notch " & gMem(k).id & " bodies<>1"
+                            End If
                         Else
                             gNotchFail = gNotchFail + 1
+                            CrateLog "ERROR", "Operations2 Err=" & errCode & " notch " & gMem(k).id & " no array"
                         End If
-                    Else
-                        gNotchFail = gNotchFail + 1
                     End If
+                    gApiTrace = savedTrace: gBoxApi = savedApi: gModelerApi = savedModeler
                 End If
-            End If
-        Next k
+            Next k
+        End If
+        Set feat = FeatureFromBody(Part, body)
     End If
-
-    Set feat = Part.CreateFeatureFromBody3(body, False, 0)
-    If feat Is Nothing Then Set feat = Part.CreateFeatureFromBody3(body, False, 1)
+    If feat Is Nothing Then
+        savedTrace = gApiTrace
+        gApiTrace = ""
+        Set feat = ExtrudeMember(Part, isPanel, x1, y1, z1, x2, y2, z2, faceIn, thickIn, thickAxis)
+        extrudeTrace = gApiTrace
+        gApiTrace = savedTrace
+        If Len(extrudeTrace) > 0 Then
+            If Len(gApiTrace) > 0 Then gApiTrace = gApiTrace & "; " Else gApiTrace = ""
+            gApiTrace = gApiTrace & extrudeTrace
+        End If
+        If Not feat Is Nothing And Len(notchFor) > 0 Then
+            nNotch = 0
+            For k = 1 To gN
+                If gMem(k).isNotch And gMem(k).notchTarget = notchFor Then nNotch = nNotch + 1
+            Next k
+            If nNotch > 0 Then
+                gNotchFail = gNotchFail + nNotch
+                NoteApi "notch", 0, "not applied on extrude fallback target=" & notchFor
+                CrateLog "WARN", "Notch cuts skipped on extrude fallback for " & notchFor & " (" & nNotch & ")"
+            End If
+        End If
+    End If
     Set AddMemberBox = feat
 End Function
 
@@ -994,15 +1412,22 @@ Sub ExportCrateWeldment()
     Dim midX As Double, midY As Double
     Dim structFeats As Collection, folderFeats(1 To 5) As Collection, folderOk(1 To 5) As Boolean
     Dim structFolderOk As Boolean
+    Dim built As Long, nFeat As Long, savedOk As Boolean
 
     Set swApp = Application.SldWorks
     root = DesignerRoot()
     If Len(root) = 0 Then Exit Sub
+    gLogPath = root & "\Exports\crate_designer_log.txt"
+    gExtrudeUsed = 0
+    gFirstFail = ""
+    gApiTrace = ""
+    StartCrateLog
     LoadProfileMap root
 
     Set fso = CreateObject("Scripting.FileSystemObject")
     csvPath = root & "\Exports\sw_placement.csv"
     If Not fso.FileExists(csvPath) Then
+        CrateLog "ERROR", "Missing " & csvPath
         MsgBox "Missing " & csvPath & vbCrLf & "Run Generate / Export in Excel first.", vbExclamation
         Exit Sub
     End If
@@ -1082,9 +1507,11 @@ Cont:
     ts.Close
 
     If gN = 0 Then
+        CrateLog "ERROR", "No members in CSV"
         MsgBox "No members in CSV", vbExclamation
         Exit Sub
     End If
+    CrateLog "INFO", "CSV rows=" & gN & " bodies=" & nBodies
 
     Set gUsed = CreateObject("Scripting.Dictionary")
     gUsed.CompareMode = vbTextCompare
@@ -1096,6 +1523,7 @@ Cont:
 
     Set Part = swApp.NewPart
     If Part Is Nothing Then
+        CrateLog "ERROR", "NewPart returned Nothing"
         MsgBox "SolidWorks did not create a new part.", vbExclamation
         Exit Sub
     End If
@@ -1170,9 +1598,18 @@ Cont:
                                         IIf(gMem(i).isPanel, "", gMem(i).id))
                 If feat Is Nothing Then
                     boxFail = boxFail + 1
+                    If Len(gFirstFail) = 0 Then gFirstFail = gMem(i).id & " " & gApiTrace
+                    CrateLog "ERROR", "MemberBody Fail: " & gApiTrace & " (" & gMem(i).id & ")"
+                    CrateLog "ERROR", "Member " & gMem(i).id & " FAILED (" & gMem(i).prof & ", " & gMem(i).grp & ")"
                 Else
                     gMem(i).built = BUILT_BOX
                     If gMem(i).isPanel Then panelOk = panelOk + 1 Else boxOk = boxOk + 1
+                    If Left$(gBoxApi, 16) = "FeatureExtrusion" Then gExtrudeUsed = gExtrudeUsed + 1
+                    If Len(gApiTrace) > 0 Or Left$(gBoxApi, 16) = "FeatureExtrusion" Then
+                        CrateLog "INFO", "Member " & gMem(i).id & " built " & gBoxApi & _
+                            IIf(Len(gApiTrace) > 0, " after " & gApiTrace, "") & _
+                            " (" & gMem(i).prof & ", " & gMem(i).grp & ")"
+                    End If
                     actual = RenameFeat(feat, gMem(i).nm)
                     If Len(actual) > 0 Then nameIdx(actual) = i
                     folderFeats(f).Add feat
@@ -1201,7 +1638,32 @@ OrphanOk:
     cutTxt = FinishCutList(Part, nameIdx, weldOk)
     Part.ForceRebuild3 True
     outPath = root & "\Exports\Crate_Weldment_" & Format(Now, "yyyymmdd_hhnnss") & ".SLDPRT"
-    Part.SaveAs4 outPath, 0, 1, errors, warnings
+    savedOk = False
+    On Error Resume Next
+    savedOk = Part.SaveAs4(outPath, 0, 1, errors, warnings)
+    On Error GoTo 0
+    CrateLog "INFO", "Save path: " & outPath
+    CrateLog "INFO", "SaveAs4=" & savedOk & " errors=" & errors & " warnings=" & warnings
+    If fso.FileExists(outPath) Then
+        CrateLog "INFO", "exists=True FileLen=" & fso.GetFile(outPath).Size
+    Else
+        CrateLog "ERROR", "exists=False"
+    End If
+    nFeat = 0
+    On Error Resume Next
+    nFeat = Part.GetFeatureCount
+    On Error GoTo 0
+    CrateLog "INFO", "ActiveDoc title=" & Part.GetTitle & " features=" & nFeat
+    built = nBodies - boxFail
+    CrateLog "INFO", "Expected=" & nBodies & " Built=" & built & " boxFail=" & boxFail & _
+             " notchFail=" & gNotchFail & " weldOk=" & weldOk & " boxOk=" & boxOk & _
+             " panelOk=" & panelOk & " extrudeOk=" & gExtrudeUsed
+    If boxFail > 0 Then
+        CrateLog "WARN", "Build PARTIAL: Built " & built & " of " & nBodies & _
+                 " members, boxFail=" & boxFail & ", notchFail=" & gNotchFail
+    Else
+        CrateLog "INFO", "Build OK: Built " & built & " of " & nBodies & " members"
+    End If
 
     For Each k In grpCount.keys
         groups = groups & IIf(Len(groups) > 0, ", ", "") & k & " " & grpCount(k)
@@ -1220,7 +1682,12 @@ OrphanOk:
         foldTxt = foldTxt & ", Structural members " & weldOk & IIf(structFolderOk, "", " (folder FAILED)")
     End If
 
-    msg = "Saved " & outPath & vbCrLf & vbCrLf & _
+    msg = ""
+    If boxFail > 0 Then
+        msg = "PARTIAL: Built " & built & " of " & nBodies & " members, boxFail=" & boxFail & _
+              ", notchFail=" & gNotchFail & vbCrLf & vbCrLf
+    End If
+    msg = msg & "Saved " & outPath & vbCrLf & vbCrLf & _
           "Bodies in the CSV: " & nBodies & " (" & groups & ")" & vbCrLf & _
           "CSV bounding box (" & IIf(MATCH_REFERENCE_AXES, "reference axes X width, Y up, Z length", "X length, Y width, Z up") & "): " & _
           FmtIn(sx) & " x " & FmtIn(sy) & " x " & FmtIn(sz) & " in" & vbCrLf & _
@@ -1251,5 +1718,10 @@ OrphanOk:
               "and deck boards lie flat and wall / lid frame members lie flat on the sheathing; fix a group" & vbCrLf & _
               "with its Rotation angle (90) in the Structural Member PropertyManager."
     End If
+    If gExtrudeUsed > 0 Then
+        msg = msg & vbCrLf & "Boss-extrude fallback (modeler body was Nothing): " & gExtrudeUsed
+    End If
+    If Len(gFirstFail) > 0 Then msg = msg & vbCrLf & vbCrLf & "First member-body failure: " & gFirstFail
+    msg = msg & vbCrLf & vbCrLf & "Log: " & gLogPath & vbCrLf & "Run OpenCrateLog to read the last lines."
     ShowReport msg
 End Sub
