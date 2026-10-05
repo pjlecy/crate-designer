@@ -1,0 +1,7 @@
+# Crate Designer drawing template. One path. Lines starting with # are ignored.
+# Relative to the project folder when the file lives inside it, for example:
+# drawing_templates\DesignReady.drwdot
+#
+# Leave every line as a comment until you choose a file. If this file has no path,
+# and Drawing template in Excel is (use folder), the macro uses the only
+# .drwdot or .slddrt in this folder.

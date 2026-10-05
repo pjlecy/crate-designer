@@ -1,7 +1,8 @@
-# Crate Designer Calculator (Rev AG)
+# Crate Designer Calculator (Rev AH)
 
 **Work PC / SolidWorks 2024:** read [READ_ME_FIRST.md](READ_ME_FIRST.md) before exporting a part.
-Rev AG keeps the Rev U generator and fixes the solid-box export that built 0 members on SolidWorks 2024.
+Rev AH keeps the Rev U generator and the Rev AG solid-box fix, and adds a drawing of the
+saved part when a drawing template is set.
 
 An Excel workbook that designs a shipping crate or pallet around a product and produces
 everything the shop needs to build it:
@@ -13,9 +14,11 @@ everything the shop needs to build it:
 - a **Layout** preview (top, front and side views);
 - `Exports\sw_placement.csv`, which a SolidWorks macro turns into a 3D part.
 
-Main file: `Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` (**Rev AG**). The sheets and VBA are the Rev U
-generator; only the revision name changed. The SolidWorks fix is `sw_macros\ExportCrateWeldment.bas`, which has
+Main file: `Lumber_Efficiency_Designer_Calculator_RevAH.xlsm` (**Rev AH**). The sheets and VBA are the Rev U
+generator; the revision name is Rev AH, and Designer Calculator has a **Drawing template** input under the
+construction options. The SolidWorks macro is `sw_macros\ExportCrateWeldment.bas`, which has
 to be imported on the PC that runs SolidWorks (see READ_ME_FIRST.md).
+`Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` is the previous workbook (solid-box fix, no drawing step).
 `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` (**Rev U**, pack 7) is the previous workbook and the one the
 automated tests open.
 `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` (Rev T, the fixed house style from pack 5),
@@ -106,7 +109,7 @@ corner posts or 2x3 lid headers.
 
 ## One-page walkthrough
 
-1. **Open** `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` and go to **Designer Calculator**.
+1. **Open** `Lumber_Efficiency_Designer_Calculator_RevAH.xlsm` and go to **Designer Calculator**.
    Cream-filled cells are inputs; grey cells are outputs or retired inputs.
 2. **Job header** (top right, columns AD–AH): job #, customer, product description, date,
    designed by, product weight (AE7, also used for the weight tier). These print on every page
@@ -190,11 +193,48 @@ corner posts or 2x3 lid headers.
     macro if it has been built. A hand edit to the lumber / panel BOM or the kerf after Generate
     marks the Layout and the export **STALE** (Layout B3, Designer P8); export is refused until
     Generate is pressed again.
+    When a drawing template is set, the same export also writes
+    `Exports\Crate_Weldment_*.SLDDRW` next to the part. See **Drawing** below.
 
 Instead of Generate you can **Import SW BOM** (a SolidWorks cut list / BOM as .xlsx or .csv).
 It asks before replacing the current BOM, reports dropped or skipped lines, and uses the
 *SW import units* cell (G3, default `in`) when the file has no unit column. Examples are in
 `tests\fixtures\`. **Clear All** empties the BOM, Cut List, Purchase and the layout.
+
+## Drawing (Rev AH)
+
+After the part file exists, the macro builds a drawing beside it:
+`Exports\Crate_Weldment_<date>_<time>.SLDDRW` next to the `.SLDPRT`. The sheet gets a front view
+(top or right if front cannot be created) and an isometric view, each scaled to fit its half of
+the sheet. There are no extra dimensions or balloons. The title block is whatever your template
+already has.
+
+On **Designer Calculator**, just under CONSTRUCTION OPTIONS:
+
+| Cell | Name | Label | Default |
+|---|---|---|---|
+| AF84 | `DrawingTemplate` | Drawing template | `(use folder)` |
+| AF85 | `DrawingExport` | Create drawing | `Yes` |
+
+The Drawing template list is `(use folder)` or `(browse)`. You can also type a file name or a path.
+**Save the workbook** after you change either cell. The macro reads the saved `.xlsm` (Excel is busy
+launching the macro, so it cannot read the unsaved cell).
+
+| Choice | What happens |
+|---|---|
+| `(use folder)` or blank | Use `drawing_templates\drawing_template.txt` if it names a file that exists. Otherwise use the only `.drwdot` or `.slddrt` in `drawing_templates\`. |
+| `(browse)` | On export, a file dialog opens (or a numbered list of that folder). The choice is stored in `drawing_template.txt`. Set the cell back to `(use folder)` and save to reuse it. |
+| a file name or path | That file. A path from another PC is used if it still exists; otherwise the same file name is looked up in `drawing_templates\`. |
+| Create drawing = `No` | No drawing. The part export still finishes. |
+
+If nothing is set, or several templates are in the folder and none is chosen, the drawing is skipped
+with a message. The part is still saved. Details go to `Exports\crate_designer_log.txt` (template
+path, `NewDocument` success or failure, and each view).
+
+Put the company template in `drawing_templates\` (see that folder's README). A `.drwdot` is a drawing
+template. A `.slddrt` is a sheet format: the macro starts from SolidWorks' default drawing template
+(your SolidWorks setting) and applies the sheet format. No SolidWorks install path is stored in the
+project.
 
 ## Retired inputs (Rev T)
 
@@ -216,14 +256,16 @@ files and formulas do not break, but Generate ignores them.
 
 | Path | What |
 |---|---|
-| `Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` | Current workbook (Rev U generator, Rev AG name) |
-| `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` | Previous workbook, still the default test target |
+| `Lumber_Efficiency_Designer_Calculator_RevAH.xlsm` | Current workbook (Rev U generator, Rev AH name, drawing inputs) |
+| `Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` | Previous workbook (Rev AG solid-box fix) |
+| `Lumber_Efficiency_Designer_Calculator_RevU.xlsm` | Earlier workbook, still the default Excel test target |
+| `drawing_templates\` | Company `.drwdot` / `.slddrt` files and `drawing_template.txt` |
 | `READ_ME_FIRST.md` | SolidWorks 2024 work-PC notes and the retest Peter runs |
 | `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` | Pack 5 house style (read-only reference) |
 | `Lumber_Efficiency_Designer_Calculator_RevS.xlsm` | Previous release (read-only reference) |
 | `Lumber_Efficiency_Designer_Calculator_RevR.xlsm` | Older release (read-only reference) |
 | `reference\` | Peter's reference crate: spec, rules, weldment BOM, STEP model, renders |
-| `Exports\` | `sw_placement.csv` and SolidWorks output (rewritten on every Generate) |
+| `Exports\` | `sw_placement.csv`, the `.SLDPRT`, the `.SLDDRW`, and `crate_designer_log.txt` |
 | `Jobs\` | Saved jobs (`.json`) |
 | `sw_macros\` | SolidWorks macro source and rebuild steps |
 | `sw_profiles\` | Weldment profile list (`profile_map.csv`) and profile files |
@@ -249,8 +291,8 @@ module that differs from `vba\`. The test run does the same check.
 temporary copy and prints the BOM and SW rows. None of these tools delete files; temporary copies
 stay in `%TEMP%`.
 
-The revision shown in every title comes from one workbook name, `AppRev` (`="Rev AG"` in the Rev AG workbook,
-`="Rev U"` in the Rev U workbook).
+The revision shown in every title comes from one workbook name, `AppRev` (`="Rev AH"` in the Rev AH workbook,
+`="Rev AG"` in the Rev AG workbook, `="Rev U"` in the Rev U workbook).
 
 ## Tests
 
@@ -301,7 +343,8 @@ the saved workbook (with its SHA-256). The workbook itself is never saved by the
 - Stock prices are ballpark; some sizes are *price TBD*. Grade and ISPM-15 columns on Stock
   Lumber are blank until filled in.
 - The Layout sheet is a 2D preview. Rev AG changes the solid-box path so a SolidWorks 2024 part is not
-  empty when `CreateBodyFromBox3` returns Nothing (`READ_ME_FIRST.md`). That path has not been run inside
+  empty when `CreateBodyFromBox3` returns Nothing (`READ_ME_FIRST.md`). Rev AH keeps that path and, after
+  the part file is saved, creates a drawing from the template you set. Neither step has been run inside
   SolidWorks in this repo's cloud agent (no SolidWorks install). Follow `sw_macros\SW_REBUILD_STEPS.md` on
   the work PC.
 - Windows desktop Excel only (see Requirements).
