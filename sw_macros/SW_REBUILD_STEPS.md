@@ -1,15 +1,21 @@
-# Rebuilding the SolidWorks macro (Rev T.3)
+# Rebuilding the SolidWorks macro (Rev AG)
 
 `ExportCrateWeldment.bas` in this folder is the macro **source**. A real `.swp` has to be made once, inside
-SolidWorks, on a PC that has it. None of the Rev S, Rev T, Rev T.1, Rev T.2 or Rev T.3 macro changes have been run in
-SolidWorks yet; the reference check in section 4 is the acceptance test. The source compiles as VBA
-(`python tests\build\sw_macro_syntax_check.py` compiles it in a scratch Excel workbook, with SolidWorks calls stubbed;
-nothing SolidWorks-related runs).
+SolidWorks, on the PC that will run it. Import the `.bas` there. Do not copy an `.swp` that was saved under a
+different SolidWorks year: the macro project keeps that year's type library, and a missing reference stops the
+macro before any body is built.
+
+Rev AG is the SolidWorks 2024 solid-box fix (see `READ_ME_FIRST.md`). The cloud agent that wrote it has no
+SolidWorks installed, so the reference check in section 4 is still Peter's to run on the work PC. The source is
+late-bound VBA (`python tests\build\sw_macro_syntax_check.py` compiles it in a scratch Excel workbook, with
+SolidWorks calls stubbed; nothing SolidWorks-related runs). That syntax check needs Windows Excel and was not
+run here.
 
 ## 1. Build the .swp (once, about 5 minutes)
 
-1. In Excel, open `Lumber_Efficiency_Designer_Calculator_RevT.xlsm` and press **Generate**
-   (this writes `Exports\sw_placement.csv`).
+1. In Excel, open `Lumber_Efficiency_Designer_Calculator_RevAG.xlsm` and press **Generate**
+   (this writes `Exports\sw_placement.csv`). On the work PC, build the `.swp` in SolidWorks 2024, not from a
+   SolidWorks 2026 machine.
 2. In SolidWorks: **Tools → Macro → New…**, save it as
    `<designer folder>\sw_macros\ExportCrateWeldment.swp`. The VBA editor opens.
 3. In the VBA editor: delete the empty module SolidWorks created (`Module1` or similar),
@@ -28,6 +34,7 @@ says the macro has not been built.
 
 | Rev | Area | Change |
 |---|---|---|
+| AG | SW 2024 solid boxes | `CreateBodyFromBox3` on a late-bound `IModeler` returns Nothing and leaves `Err` at 0 on SolidWorks 2024 when the nine doubles are passed as a ByRef `Double()`. The same call succeeds on SolidWorks 2026, so a PandaBird run can show bodies while the work PC saves an empty part (`features` stays at the empty-template count, file about 26 KB) and reports `Built 0 of N`, `boxFail=N`. Rev AG tries the raw array (2026 path) first, then a Variant whose elements stay Double, then `CreateBodyFromBox2` / `CreateBodyFromBox`, and logs each API name with `Err.Number` captured before `On Error GoTo 0` plus `GetErrorMessages` when that method exists. If every modeler call returns Nothing, axis-aligned members are boss-extruded (`FeatureExtrusion3`, merge off, start offset along the first reference plane). Angled members still need the modeler. The log is `Exports\crate_designer_log.txt` (`OpenCrateLog` shows the tail). A non-zero `extrudeOk` means the fallback carried the crate |
 | T.3 | 4-way notch rows | CSV rows with `Group` = `Notch` are **not** bodies or cut-list items. Column **P** (`SpliceID`) holds the target skid's `MemberID`; when that lumber member is built as a solid box, each matching notch box is subtracted from its temporary body with `Body2.Operations2` (SWBODYCUT) **before** `CreateFeatureFromBody3`, so the member keeps one feature, its name, its folder and its cut-list item. Notch rows use the same X/Y/Z box columns as a solid member; `ProfileKey` is the skid lumber (`4x4`, `6x6`, …). A CSV with no notch rows behaves exactly as before. `ProfileWH` also knows `2x8` and `6x6`. The finish message adds `4-way notch cuts applied: N` and, when any fail, `Notch cuts FAILED: N` |
 | T.2 | Cut-list Description | A cut-list item's **Description** is the material only, as on the workplace BOMs: lumber the CSV ProfileKey (`2x6`, `2x4`), panels the material and sheet thickness as a fraction (`OSB 7/16`). The length stays in **LENGTH**; item names, LENGTH, PANEL SIZE, QUANTITY and the grouping check are unchanged. A MIXED item keeps its `MIXED: ...` Description |
 | T.1 | Names | Every body is named from its CSV group, position and size in CSV axes (independent of `MATCH_REFERENCE_AXES`): `Skid 2 (lower) 2x6 x 35`, `Stringer 3 2x6 x 60`, `Deck 07 2x6 x 31.125`, `Side L rail 1 2x4 x 60`, `End front vert 2 2x4 x 27.5`, `Lid cleat 1 2x4 x 60`, `Lid cross 1 2x4 x 28`, `Side wall L OSB 36x60`, `End wall front OSB 31.125x34.5`, `Lid OSB 35x60` (split sheets add `(k of n)`); other groups `<Group> <n> <profile> x <len>`. A clash gets ` #2` and is counted in the finish message |
@@ -70,7 +77,7 @@ check. For real Structural Members (cut list with lengths inside SolidWorks):
    Designer: outside 60 × 35 × 40.9375, clear 56.125 × 31.125 × 33, 39 lumber pieces + 5 panels.
 2. Set `MATCH_REFERENCE_AXES = True` in the macro (optional, for an overlay), then press **Export to SolidWorks**.
 3. The finish message should say **44 bodies** (Skid 6, Stringer 3, Deck 10, SideRail 4, SideVert 4, EndRail 4,
-   EndVert 4, LidCleat 2, LidCross 2, PanelSide 2, PanelEnd 2, PanelLid 1), 0 members failed, and a CSV bounding box
+   EndVert 4, LidCleat 2, LidCross 2, PanelSide 2, PanelEnd 2, PanelLid 1), 0 members failed (the dialog must not start with `PARTIAL`), and a CSV bounding box
    of **60 × 35 × 40.9375** in (CSV axes) or **35 × 40.9375 × 60** in (reference axes). It also says
    **Weldment: OK**, **Folders: Base 19, Side walls 10, End walls 10, Lid 5** (no Other folder) and
    **Cut list items: 11 (CSV cut groups: 11) - OK** with these items:
