@@ -1,0 +1,968 @@
+Attribute VB_Name = "UIHelpers"
+Option Explicit
+
+Public Sub ApplyBomProfileDropdowns(Optional ByVal ws As Worksheet)
+    Dim rng As Range
+    Dim ok As Boolean
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    Set rng = ws.Range("C13:C42")
+
+    On Error Resume Next
+    rng.Validation.Delete
+    Err.Clear
+    ' Type 3 = xlValidateList, AlertStyle 1 = xlValidAlertStop (omit Operator for lists)
+    rng.Validation.Add Type:=3, AlertStyle:=1, Formula1:="=StockProfiles"
+    ok = (Err.Number = 0)
+    Err.Clear
+    If Not ok Then
+        rng.Validation.Add Type:=3, AlertStyle:=1, Formula1:="1x2,1x3,1x4,1x6,1x8,1x10,1x12,2x2,2x3,2x4,2x6,2x8,2x10,2x12,4x4,4x6,6x6"
+        ok = (Err.Number = 0)
+        Err.Clear
+    End If
+    If ok Then
+        rng.Validation.IgnoreBlank = True
+        rng.Validation.InCellDropdown = True
+        rng.Validation.ShowError = False
+    End If
+    On Error GoTo 0
+End Sub
+
+
+Public Sub ExportPlacementCsvNow()
+    Dim sh As Worksheet
+    On Error Resume Next
+    Set sh = ThisWorkbook.Worksheets("SW Export")
+    If sh Is Nothing Then Exit Sub
+    On Error GoTo 0
+    WritePlacementCsv sh
+End Sub
+
+
+Public Sub ExportToSolidWorks()
+    ExportToSolidWorksEx False
+End Sub
+
+Public Sub ExportToSolidWorksEx(ByVal silent As Boolean)
+    Dim ws As Worksheet
+    Dim swApp As Object
+    Dim n As Long
+    Dim root As String, csvPath As String, macroPath As String, exePath As String
+    Dim fso As Object
+    Dim i As Long, j As Long
+    Dim statusCell As Range
+    Dim runErr As Long
+    Dim modules As Variant, procs As Variant
+    Dim launched As Boolean
+
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    Set statusCell = ws.Range("P8")
+
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    On Error GoTo 0
+
+    n = SWExportMemberCount()
+    If n <= 0 Then
+        statusCell.Value = "Export: run Generate first"
+        statusCell.Font.Color = RGB(185, 28, 28)
+        statusCell.Font.Size = 8
+        If Not silent Then MsgBox "Run Generate first so the lumber layout is ready to export.", vbExclamation, "Export to SolidWorks"
+        GoTo Finish
+    End If
+    If Len(ExportStaleReason()) > 0 Then
+        statusCell.Value = "Export STALE - " & ExportStaleReason() & " (press Generate)"
+        statusCell.Font.Color = RGB(185, 28, 28)
+        statusCell.Font.Size = 8
+        If Not silent Then MsgBox "The BOM was changed after Generate (" & ExportStaleReason() & ")." & vbCrLf & _
+            "The layout no longer matches it. Press Generate, then export again.", vbExclamation, "Export to SolidWorks"
+        GoTo Finish
+    End If
+
+    ExportPlacementCsvNow
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    root = ThisWorkbook.path
+    csvPath = root & "\Exports\sw_placement.csv"
+    If Not fso.FileExists(csvPath) Then
+        statusCell.Value = "Export: could not write CSV"
+        statusCell.Font.Color = RGB(185, 28, 28)
+        statusCell.Font.Size = 8
+        If Not silent Then MsgBox "Could not write:" & vbCrLf & csvPath, vbExclamation, "Export to SolidWorks"
+        GoTo Finish
+    End If
+
+    statusCell.Value = "Export: " & n & " members written to sw_placement.csv"
+    statusCell.Font.Color = RGB(22, 101, 52)
+    statusCell.Font.Size = 8
+
+    ' Rev AI: the SolidWorks export code is inside this workbook (module SWWeldment).
+    EnsureDefaultProfiles root
+
+    On Error Resume Next
+    Set swApp = GetObject(, "SldWorks.Application")
+    On Error GoTo 0
+
+    If swApp Is Nothing Then
+        statusCell.Value = "Starting SolidWorks..."
+        On Error Resume Next
+        Set swApp = CreateObject("SldWorks.Application")
+        On Error GoTo 0
+    End If
+
+    If swApp Is Nothing Then
+        exePath = FindSolidWorksExe()
+        If Len(exePath) = 0 Then
+            statusCell.Value = "CSV ready — SolidWorks not installed on this PC"
+            If Not silent Then
+                MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & _
+                       csvPath & vbCrLf & vbCrLf & _
+                       "SolidWorks was not found on this PC." & vbCrLf & _
+                       "On a PC with SolidWorks:" & vbCrLf & _
+                       "open this workbook and click Export to SolidWorks.", _
+                       vbInformation, "Export to SolidWorks"
+            End If
+            GoTo Finish
+        End If
+
+        statusCell.Value = "Starting SolidWorks..."
+        On Error Resume Next
+        Shell """" & exePath & """", vbNormalFocus
+        On Error GoTo 0
+        For i = 1 To 40
+            Application.Wait Now + TimeSerial(0, 0, 1)
+            On Error Resume Next
+            Set swApp = GetObject(, "SldWorks.Application")
+            On Error GoTo 0
+            If Not swApp Is Nothing Then Exit For
+        Next i
+    End If
+
+    If swApp Is Nothing Then
+        statusCell.Value = "CSV ready — open SolidWorks, then click Export again"
+        If Not silent Then
+            MsgBox "Layout exported (" & n & " members)." & vbCrLf & vbCrLf & _
+                   csvPath & vbCrLf & vbCrLf & _
+                   "Open SolidWorks, then click Export to SolidWorks again.", _
+                   vbInformation, "Export to SolidWorks"
+        End If
+        GoTo Finish
+    End If
+
+    swApp.Visible = True
+    launched = False
+    statusCell.Value = "Building the crate in SolidWorks (" & n & " members)..."
+    DoEvents
+    Err.Clear
+    On Error Resume Next
+    SWWeldment.SWW_RunExport swApp
+    runErr = Err.Number
+    exePath = Err.Description
+    On Error GoTo 0
+    launched = (runErr = 0)
+
+AfterRun:
+    If Not launched Then
+        statusCell.Value = "SolidWorks export stopped: error " & runErr & " " & exePath
+        If Not silent Then
+            MsgBox "SolidWorks export stopped with error " & runErr & ":" & vbCrLf & exePath & vbCrLf & vbCrLf & _
+                   "See Exports\crate_designer_log.txt.", vbExclamation, "Export to SolidWorks"
+        End If
+    Else
+        statusCell.Value = "SolidWorks export finished (" & n & " members) - see the SolidWorks report"
+    End If
+
+Finish:
+    On Error Resume Next
+    HideSWExportSheet
+    ProtectDesignerSheet ws
+    On Error GoTo 0
+End Sub
+
+' Rev AI: default sw_profiles\profile_map.csv (actual dressed sizes) so no extra folder is needed.
+' Without .sldlfp profile files the export builds solid boxes, which is the tested SW 2024 path.
+Private Sub EnsureDefaultProfiles(ByVal root As String)
+    Dim fso As Object, ts As Object, d As String
+    On Error Resume Next
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    d = root & "\sw_profiles"
+    If Not fso.FolderExists(d) Then fso.CreateFolder d
+    If Not fso.FileExists(d & "\profile_map.csv") Then
+        Set ts = fso.CreateTextFile(d & "\profile_map.csv", True)
+        ts.WriteLine "ProfileKey,File,WidthIn,HeightIn,Notes"
+        ts.WriteLine "1x4,1x4.sldlfp,3.5,0.75,default"
+        ts.WriteLine "1x6,1x6.sldlfp,5.5,0.75,default"
+        ts.WriteLine "2x3,2x3.sldlfp,2.5,1.5,default"
+        ts.WriteLine "2x4,2x4.sldlfp,3.5,1.5,default"
+        ts.WriteLine "2x6,2x6.sldlfp,5.5,1.5,default"
+        ts.WriteLine "2x8,2x8.sldlfp,7.25,1.5,default"
+        ts.WriteLine "4x4,4x4.sldlfp,3.5,3.5,default"
+        ts.WriteLine "4x6,4x6.sldlfp,5.5,3.5,default"
+        ts.WriteLine "6x6,6x6.sldlfp,5.5,5.5,default"
+        ts.Close
+    End If
+    If Not fso.FolderExists(root & "\Exports") Then fso.CreateFolder root & "\Exports"
+    On Error GoTo 0
+End Sub
+
+Private Function FindSolidWorksExe() As String
+    Dim fso As Object, p As String
+    Dim cands As Variant, i As Long
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    cands = Array( _
+        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe", _
+        "C:\Program Files\SolidWorks Corp\SolidWorks\SLDWORKS.exe", _
+        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2024\SLDWORKS.exe", _
+        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2023\SLDWORKS.exe", _
+        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2022\SLDWORKS.exe", _
+        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2021\SLDWORKS.exe", _
+        "C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS 2020\SLDWORKS.exe")
+    For i = LBound(cands) To UBound(cands)
+        p = CStr(cands(i))
+        If fso.FileExists(p) Then
+            FindSolidWorksExe = p
+            Exit Function
+        End If
+    Next i
+    FindSolidWorksExe = ""
+End Function
+
+
+
+Public Sub ShowViewBoth()
+    Dim ws As Worksheet
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    ws.Range("A:L").EntireColumn.Hidden = False
+    ws.Range("N:AA").EntireColumn.Hidden = False
+    ws.Range("AJ:AN").EntireColumn.Hidden = False
+    ws.Range("B8").Value = "View: Both"
+    On Error Resume Next
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
+    On Error GoTo 0
+
+    ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+End Sub
+
+Public Sub ShowViewLumber()
+    Dim ws As Worksheet
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    ws.Range("A:L").EntireColumn.Hidden = False
+    ws.Range("N:AA").EntireColumn.Hidden = True
+    ws.Range("AJ:AN").EntireColumn.Hidden = True
+    ws.Range("B8").Value = "View: Lumber"
+    On Error Resume Next
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
+    On Error GoTo 0
+
+    ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+End Sub
+
+Public Sub ShowViewPanels()
+    Dim ws As Worksheet
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    ws.Range("A:L").EntireColumn.Hidden = True
+    ws.Range("N:AA").EntireColumn.Hidden = False
+    ws.Range("AJ:AN").EntireColumn.Hidden = False
+    ws.Range("B8").Value = "View: Panels"
+    On Error Resume Next
+    ws.Range("K2:K3").Locked = False: ws.Range("M2:M3").Locked = False: ws.Range("D3").Locked = False
+    On Error GoTo 0
+
+    ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+End Sub
+
+Public Sub OpenCutList()
+    ThisWorkbook.Worksheets("Cut List").Activate
+    On Error Resume Next
+    ThisWorkbook.Worksheets("Cut List").Range("A1").Select
+End Sub
+
+Public Sub OpenPurchaseSummary()
+    ThisWorkbook.Worksheets("Purchase Summary").Activate
+End Sub
+
+Public Sub RecalcNestManual()
+    RefreshPanelNest
+End Sub
+
+' Build a standard open-top-style crate BOM from Length x Width x Height (outside, in).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Private Sub PutLumber(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As String, ByVal prof As String, ByVal cutIn As Double, _
+    ByVal qty As Long, Optional ByVal note As String = "")
+    If qty <= 0 Or r > 42 Then Exit Sub
+    ws.Range("B" & r).Value = desc
+    ws.Range("C" & r).Value = prof
+    ws.Range("D" & r).Value = Round(cutIn, 4)
+    ws.Range("E" & r).Value = qty
+    If Len(note) > 0 Then ws.Range("F" & r).Value = note
+    r = r + 1
+End Sub
+
+Private Sub PutPanel(ByVal ws As Worksheet, ByRef r As Long, ByVal desc As String, ByVal mat As String, ByVal w As Double, _
+    ByVal h As Double, ByVal qty As Long, Optional ByVal note As String = "")
+    If qty <= 0 Or r > 42 Then Exit Sub
+    ws.Cells(r, 15).Value = desc
+    ws.Cells(r, 16).Value = mat
+    ws.Cells(r, 17).Value = Round(w, 4)
+    ws.Cells(r, 18).Value = Round(h, 4)
+    ws.Cells(r, 19).Value = qty
+    If Len(note) > 0 Then ws.Cells(r, 20).Value = note
+    r = r + 1
+End Sub
+
+' Designer AD27:AH32 fastener lines (item AD:AE, qty AF, note AG:AH). No sheathing fastener line until the
+' house-style fastener schedule (FastType + FastSpacing) is entered (pack 5 D3).
+Private Sub WriteHardwareBom(ByVal ws As Worksheet, ByRef g As CrateGeom)
+    Dim r As Long, perSide As Double, fType As String, sp As Double, what As String
+    ws.Range("AD27:AH32").ClearContents
+    r = 27
+    fType = ShopText("FastType")
+    If Not g.palletOnly And (g.hasWalls Or g.hasLid) And Len(fType) > 0 And ShopNum("FastSpacing", sp) And sp > 0 Then
+        If g.hasWalls Then what = "walls"
+        If g.hasLid Then what = what & IIf(Len(what) > 0, " + ", "") & "lid"
+        ws.Cells(r, 30).Value = "Fasteners: sheathing to frame (" & what & ")"
+        ws.Cells(r, 32).Value = SheathingNailCount(g, sp)
+        ws.Cells(r, 33).Value = fType & " @ " & NumTxt(sp) & " in along each frame member"
+        r = r + 1
+    End If
+    If gSpliceTotal > 0 Then
+        fType = ShopText("SpliceFastType")
+        ws.Cells(r, 30).Value = "Splice fasteners (" & gSpliceTotal & " splice" & IIf(gSpliceTotal > 1, "s", "") & ")"
+        If ShopNum("SpliceFastPerSide", perSide) And perSide > 0 Then
+            ws.Cells(r, 32).Value = CLng(perSide) * 2 * gSpliceTotal
+            ws.Cells(r, 33).Value = NumTxt(perSide) & " per side of joint" & IIf(Len(fType) > 0, ", " & fType, "")
+        Else
+            ws.Cells(r, 33).Value = "enter fasteners per side"
+        End If
+    End If
+End Sub
+
+' Hidden workbook names holding text state (BomSource = generated / edited / imported / cleared / loaded).
+Public Sub SetNameText(ByVal nm As String, ByVal txt As String)
+    On Error Resume Next
+    ThisWorkbook.Names(nm).Delete
+    ThisWorkbook.Names.Add Name:=nm, RefersTo:="=""" & Replace(txt, """", "'") & """", Visible:=False
+    On Error GoTo 0
+End Sub
+
+Public Function GetNameText(ByVal nm As String) As String
+    Dim s As String
+    On Error Resume Next
+    s = ThisWorkbook.Names(nm).RefersTo
+    On Error GoTo 0
+    If left$(s, 2) = "=""" And Right$(s, 1) = """" Then s = Mid$(s, 3, Len(s) - 3)
+    If left$(s, 1) = "=" Then s = Mid$(s, 2)
+    GetNameText = s
+End Function
+
+Public Sub SetBomSource(ByVal src As String)
+    SetNameText "BomSource", src
+End Sub
+
+' A hand edit to the BOM or kerf after Generate: the Layout and SW export no longer match the BOM.
+Public Sub MarkExportStale(ByVal reason As String)
+    Dim ws As Worksheet, lay As Worksheet, wasProt As Boolean
+    If gNestRefreshing Then Exit Sub
+    SetNameText "ExportStale", reason
+    On Error Resume Next
+    Set lay = ThisWorkbook.Worksheets("Layout")
+    If Not lay Is Nothing Then
+        lay.Range("B3").Value = "STALE - " & reason & ": this layout and the SW export no longer match the BOM - press Generate"
+        lay.Range("B3").Font.Color = RGB(185, 28, 28)
+    End If
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    ws.Range("P8").Value = "Export STALE - " & reason & " (press Generate)"
+    ws.Range("P8").Font.Color = RGB(185, 28, 28)
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
+Public Function ExportStaleReason() As String
+    ExportStaleReason = GetNameText("ExportStale")
+End Function
+
+' Called when Generate rewrites the SW export from the current BOM.
+Public Sub ClearExportStale()
+    Dim ws As Worksheet, wasProt As Boolean
+    SetNameText "ExportStale", ""
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    If left$(CStr(ws.Range("P8").Value & ""), 12) = "Export STALE" Then ws.Range("P8").Value = ""
+    ws.Range("P8").Font.Color = RGB(22, 101, 52)
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
+' Kerf D3 must be a number from 0 to 0.5 in. A rejected entry is put back to the last accepted value.
+Public Function CheckKerfCell(ByVal ws As Worksheet) As Boolean
+    Dim v As Variant, lastGood As String, msg As String, wasProt As Boolean
+    v = ws.Range("D3").Value
+    If Not IsEmpty(v) And VarType(v) <> vbString And IsNumeric(v) Then
+        If CDbl(v) >= 0 And CDbl(v) <= 0.5 Then
+            SetNameText "KerfLastGood", CStr(CDbl(v))
+            If left$(CStr(ws.Range("T10").Value & ""), 18) = "INPUT ERROR: Kerf " Then
+                Application.EnableEvents = False
+                wasProt = ws.ProtectContents
+                ws.Unprotect Password:=""
+                ws.Range("T10").Value = "Kerf " & CStr(CDbl(v)) & " in accepted - press Generate to refresh the warnings"
+                ws.Range("T10").Interior.Color = RGB(220, 252, 231)
+                ws.Range("T10").Font.Color = RGB(22, 101, 52)
+                If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+                Application.EnableEvents = True
+            End If
+            CheckKerfCell = True
+            Exit Function
+        End If
+    End If
+    lastGood = GetNameText("KerfLastGood")
+    If Len(lastGood) = 0 Or Not IsNumeric(lastGood) Then lastGood = "0.125"
+    msg = "Kerf (D3) must be a number from 0 to 0.5 in: """ & CStr(v & "") & """ was rejected and " & lastGood & " in kept"
+    Application.EnableEvents = False
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    ws.Range("D3").Value = Val(lastGood)
+    ws.Range("T10").Value = "INPUT ERROR: " & msg
+    ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+    ws.Range("T10").Font.Color = RGB(153, 27, 27)
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    Application.EnableEvents = True
+    If Application.UserControl And Application.Visible Then MsgBox msg, vbExclamation, "Kerf"
+End Function
+
+Public Function HardwareBomQty(ByVal itemPrefix As String) As Variant
+    Dim ws As Worksheet, r As Long
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    HardwareBomQty = ""
+    For r = 27 To 32
+        If left$(CStr(ws.Cells(r, 30).Value & ""), Len(itemPrefix)) = itemPrefix Then HardwareBomQty = ws.Cells(r, 32).Value: Exit Function
+    Next r
+End Function
+
+Private Function Dims3(ByVal a As Double, ByVal b As Double, ByVal c As Double) As String
+    Dims3 = NumTxt(a) & "x" & NumTxt(b) & "x" & NumTxt(c)
+End Function
+
+Private Function IsYesCell(ByVal v As Variant) As Boolean
+    Dim s As String
+    s = UCase$(Trim$(CStr(v & "")))
+    IsYesCell = (s = "YES" Or s = "Y" Or s = "TRUE" Or s = "ON" Or s = "1")
+End Function
+
+' Marks the derived outside/clear outputs as stale after an input edit (until the next Generate).
+Public Sub MarkGeometryStale(Optional ByVal ws As Worksheet)
+    Dim wasProt As Boolean
+    On Error Resume Next
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    If Len(CStr(ws.Range("P10").Value & "")) = 0 Then Exit Sub
+    If left$(CStr(ws.Range("P10").Value & ""), 5) = "STALE" Then Exit Sub
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    ws.Range("P10").Value = "STALE - inputs changed, press Generate"
+    ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
+    If wasProt Then ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
+' Outside (row 10) and clear (row 11) as long x short x high, plus T10 warnings / notes.
+Private Sub WriteGeometryOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom, ByVal warnText As String, ByVal noteText As String)
+    Dim notes As String
+    ws.Range("P10").Value = NumTxt(g.ODL) & " x " & NumTxt(g.ODW) & " x " & NumTxt(g.ODH) & IIf(g.palletOnly, " (pallet)", "")
+    ws.Range("Q10").Value = Round(g.ODL, 4): ws.Range("R10").Value = Round(g.ODW, 4): ws.Range("S10").Value = Round(g.ODH, 4)
+    ws.Range("P11").Value = NumTxt(g.L) & " x " & NumTxt(g.w) & IIf(g.palletOnly, "", " x " & NumTxt(g.h))
+    ws.Range("Q11").Value = Round(g.L, 4): ws.Range("R11").Value = Round(g.w, 4): ws.Range("S11").Value = Round(g.h, 4)
+    ws.Range("P10:S11").Interior.Color = RGB(236, 253, 245)
+    If Len(noteText) > 0 Then notes = "NOTE: " & Replace(noteText, " | ", " | NOTE: ")
+    If Len(warnText) = 0 Then
+        ws.Range("T10").Value = "Geometry OK - " & IIf(Len(notes) > 0, notes, "no warnings")
+        ws.Range("T10").Interior.Color = RGB(220, 252, 231)
+        ws.Range("T10").Font.Color = RGB(22, 101, 52)
+    Else
+        ws.Range("T10").Value = "WARNING: " & warnText & IIf(Len(notes) > 0, " | " & notes, "")
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+    End If
+End Sub
+
+' House-style counts in the retired stringer / deck input cells (now locked outputs).
+Private Sub WriteHouseOutputs(ByVal ws As Worksheet, ByRef g As CrateGeom)
+    Dim c As Range
+    ws.Range("K4").Value = g.nSkid
+    ws.Range("M4").Value = Round(g.forkGap, 4)
+    ws.Range("J5").Value = "Stringers (" & g.strProf & IIf(g.strOnEdge, " on edge", " flat") & ")"
+    ws.Range("K5").Value = g.nStr
+    If g.deckPly Then
+        ws.Range("L5").Value = "Deck sheets (" & g.deckMat & ")"
+        ws.Range("M5").Value = g.deckPieces
+        ws.Range("K6").Value = "solid"
+    Else
+        ws.Range("L5").Value = "Deck boards (" & g.deckProf & ")"
+        ws.Range("M5").Value = g.nDeck
+        ws.Range("K6").Value = Round(g.deckGap, 4)
+    End If
+    ws.Range("M6").Value = Round(g.hSkid, 4)
+    ws.Range("K7").Value = g.tier
+    Set c = ShopCell("ForkOpening")
+    If Not c Is Nothing Then c.Value = g.forkText
+End Sub
+
+Private Function CellNum(ByVal c As Range, ByRef v As Double, ByRef isBlank As Boolean) As Boolean
+    Dim s As String
+    s = Trim$(CStr(c.Value & ""))
+    isBlank = (Len(s) = 0)
+    If isBlank Then v = 0: CellNum = True: Exit Function
+    If IsNumeric(c.Value) Then v = CDbl(c.Value): CellNum = True Else CellNum = False
+End Function
+
+Private Sub CheckRange(ByRef msg As String, ByVal c As Range, ByVal label As String, ByVal lo As Double, ByVal hi As Double, _
+    ByVal allowBlank As Boolean, ByVal loInclusive As Boolean, Optional ByVal wholeNumber As Boolean = False)
+    Dim v As Double, b As Boolean, bad As String
+    If Not CellNum(c, v, b) Then
+        bad = label & " (" & c.Address(False, False) & ") must be a number, not """ & CStr(c.Value & "") & """"
+    ElseIf b Then
+        If Not allowBlank Then bad = label & " (" & c.Address(False, False) & ") is blank"
+    ElseIf (loInclusive And v < lo) Or (Not loInclusive And v <= lo) Or v > hi Then
+        bad = label & " (" & c.Address(False, False) & ") = " & NumTxt(v) & " is out of range: must be " & _
+              IIf(loInclusive, "from " & NumTxt(lo), "more than " & NumTxt(lo)) & " up to " & NumTxt(hi)
+    ElseIf wholeNumber And v <> Int(v) Then
+        bad = label & " (" & c.Address(False, False) & ") must be a whole number"
+    End If
+    If Len(bad) > 0 Then msg = msg & IIf(Len(msg) > 0, " | ", "") & bad
+End Sub
+
+' Positive numbers with sane shop maximums; returns "" when every input is usable.
+Public Function ValidateDesignerInputs(Optional ByVal ws As Worksheet) As String
+    Dim msg As String
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    CheckRange msg, ws.Range("K2"), "Product length", 0, 480, False, False
+    CheckRange msg, ws.Range("M2"), "Product width", 0, 480, False, False
+    CheckRange msg, ws.Range("K3"), "Product height (0 = pallet)", 0, 240, False, True
+    CheckRange msg, ws.Range("M3"), "Air gap per side", 0, 24, True, True
+    CheckRange msg, ws.Range("K11"), "Top gap", 0, 24, True, True
+    CheckRange msg, ws.Range("M11"), "Bottom cushion gap", 0, 24, True, True
+    On Error Resume Next
+    CheckRange msg, ThisWorkbook.Names("JobWeight").RefersToRange, "Product weight (lb)", 0, 20000, True, True
+    On Error GoTo 0
+    CheckShop msg, "ScabLenFactor", "Scab length factor", 0, 20, False
+    CheckShop msg, "GussetThick", "Gusset thickness", 0, 1.5, False
+    CheckShop msg, "SpliceFastPerSide", "Splice fasteners per side", 1, 50, True, True
+    CheckShop msg, "SpliceKeepOut", "Splice keep-out distance", 0, 60, True
+    CheckShop msg, "SpliceStagger", "Splice stagger", 0, 120, True
+    CheckShop msg, "LiftPoints", "Lift / tie-down points", 0, 240, False
+    ValidateHouseInputs msg
+    ValidateDesignerInputs = msg
+End Function
+
+' HOUSE STYLE INPUTS (AH36:AH59; AH35 SkidBuild is superseded by opt_Skid). Span limits and the 4-way notch
+' size are required (the reference values are pre-filled); the other numbers may be blank, which the
+' generator reports as a warning or note.
+Private Sub ValidateHouseInputs(ByRef msg As String)
+    Dim c As Range, s As Variant, a As Double, b As Double
+    CheckHouse msg, "PSkidMax", "P_skid_max", 5.5, 240, True, False, "27.25"
+    CheckHouse msg, "SStrMax", "S_str_max", 5.5, 240, True, False, "12.8125"
+    CheckHouse msg, "SVertMax", "S_vert_max", 0, 240, False, False, "53"
+    CheckHouse msg, "HRailMax", "H_rail_max", 0, 240, False, False, "29"
+    CheckHouse msg, "SLidMax", "S_lid_max", 0, 240, False, False, "56.125"
+    CheckHouse msg, "SLidShortMax", "S_lid_short_max", 0, 240, False, False, "28"
+    CheckHouse msg, "DeckGapMin", "Deck g_min", 0, 5, True, False, "0.1"
+    CheckHouse msg, "DeckFit", "Deck fit clearance", 0, 2, True, False, "0"
+    CheckHouse msg, "DeckGapMax", "Deck g_max", 0, 12, False, True
+    CheckHouse msg, "ForkHMin", "fork_h_min", 0, 24, False, True
+    CheckHouse msg, "ForkGapMin", "fork_gap_min", 0, 240, False, True
+    CheckHouse msg, "LidJoistMaxSp", "Lid joist max spacing", 0, 240, False, True
+    CheckHouse msg, "TierWA", "Tier A max weight W_A", 0, 100000, False, True
+    CheckHouse msg, "TierWB", "Tier B max weight W_B", 0, 100000, False, True
+    CheckHouse msg, "TierWC", "Tier C max weight W_C", 0, 100000, False, True
+    CheckHouse msg, "TierTB", "Tier B sheathing t_B", 0, 3, False, True
+    CheckHouse msg, "TierTC", "Tier C sheathing t_C", 0, 3, False, True
+    CheckHouse msg, "FastSpacing", "Fastener spacing", 0, 48, False, True
+    CheckHouse msg, "NotchWidth", "4-way NotchWidth", 0, 48, False, False, "9"
+    CheckHouse msg, "NotchDepth", "4-way NotchDepth", 0, 6, False, False, "1.5"
+    For Each s In Array("DiagBracing", "StackLid")
+        Set c = ShopCell(CStr(s))
+        If Not c Is Nothing Then
+            Select Case UCase$(Trim$(CStr(c.Value & "")))
+                Case "", "YES", "NO"
+                Case Else: msg = msg & IIf(Len(msg) > 0, " | ", "") & ShopLabel(CStr(s)) & " must be Yes or No, not """ & CStr(c.Value & "") & """"
+            End Select
+        End If
+    Next s
+    If CellPos("TierWA", a) And CellPos("TierWB", b) Then
+        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "W_B (" & ShopCell("TierWB").Address(False, False) & ") must not be below W_A"
+    End If
+    If CellPos("TierWB", a) And CellPos("TierWC", b) Then
+        If b < a Then msg = msg & IIf(Len(msg) > 0, " | ", "") & "W_C (" & ShopCell("TierWC").Address(False, False) & ") must not be below W_B"
+    End If
+End Sub
+
+Private Function CellPos(ByVal nm As String, ByRef v As Double) As Boolean
+    Dim c As Range
+    Set c = ShopCell(nm)
+    If c Is Nothing Then Exit Function
+    If Len(Trim$(CStr(c.Value & ""))) = 0 Or Not IsNumeric(c.Value) Then Exit Function
+    v = CDbl(c.Value)
+    CellPos = (v > 0)
+End Function
+
+Private Sub CheckHouse(ByRef msg As String, ByVal nm As String, ByVal label As String, ByVal lo As Double, ByVal hi As Double, _
+    ByVal loInclusive As Boolean, ByVal allowBlank As Boolean, Optional ByVal refVal As String = "")
+    Dim c As Range, before As String
+    Set c = ShopCell(nm)
+    If c Is Nothing Then Exit Sub
+    before = msg
+    CheckRange msg, c, label, lo, hi, allowBlank, loInclusive
+    If msg <> before And Len(refVal) > 0 And Len(Trim$(CStr(c.Value & ""))) = 0 Then
+        msg = msg & " - enter it (reference value " & refVal & ", confirm)"
+    End If
+End Sub
+
+Private Function ShopCellValue(ByVal nm As String) As Variant
+    Dim c As Range
+    Set c = ShopCell(nm)
+    If c Is Nothing Then ShopCellValue = "" Else ShopCellValue = c.Value
+End Function
+
+Private Sub CheckShop(ByRef msg As String, ByVal nm As String, ByVal label As String, ByVal lo As Double, ByVal hi As Double, _
+    ByVal loInclusive As Boolean, Optional ByVal wholeNumber As Boolean = False)
+    Dim c As Range
+    Set c = ShopCell(nm)
+    If Not c Is Nothing Then CheckRange msg, c, label, lo, hi, True, loInclusive, wholeNumber
+End Sub
+
+Public Sub GenerateCrateFromSize()
+    GenerateCrate False
+End Sub
+
+' silent = True is for the test harness only (no confirm / result dialogs).
+Public Sub GenerateCrate(ByVal silent As Boolean)
+    Dim ws As Worksheet
+    Dim g As CrateGeom
+    Dim prodL As Double, prodW As Double, prodH As Double, gap As Double, t As Double
+    Dim ans As VbMsgBoxResult
+    Dim modeMsg As String, reorientMsg As String, warnText As String, inputErr As String, noteText As String
+    Dim lumberRow As Long, panelRow As Long
+    Dim layDown As Boolean
+    Dim i As Long, sp As Double, grade As String
+
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    On Error GoTo 0
+
+    inputErr = ValidateDesignerInputs(ws)
+    If Len(inputErr) > 0 Then
+        ws.Range("T10").Value = "INPUT ERROR: " & inputErr
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        If Not silent Then MsgBox "Fix these inputs, then Generate again:" & vbCrLf & vbCrLf & _
+            Replace(inputErr, " | ", vbCrLf), vbExclamation, "Generate"
+        ProtectDesignerSheet ws
+        Exit Sub
+    End If
+
+    prodL = Val(ws.Range("K2").Value & "")
+    prodW = Val(ws.Range("M2").Value & "")
+    prodH = Val(ws.Range("K3").Value & "")
+    gap = Val(ws.Range("M3").Value & "")
+    If gap < 0 Then gap = 0
+
+    layDown = IsYesCell(ws.Range("M10").Value)
+    If IsNumeric(ws.Range("K11").Value) And Len(CStr(ws.Range("K11").Value & "")) > 0 Then
+        g.topGap = Application.Max(0, CDbl(ws.Range("K11").Value))
+    Else
+        g.topGap = gap
+    End If
+    g.botGap = Application.Max(0, Val(ws.Range("M11").Value & ""))
+
+    g.palletOnly = (prodH <= 0)
+
+    ' Orientation: keep L/W/H as entered (H up) unless lay-down is allowed.
+    reorientMsg = ""
+    If layDown And Not g.palletOnly Then
+        If prodL < prodH And prodL <= prodW Then
+            reorientMsg = Dims3(prodL, prodW, prodH)
+            t = prodL: prodL = prodH: prodH = t
+        ElseIf prodW < prodH Then
+            reorientMsg = Dims3(prodL, prodW, prodH)
+            t = prodW: prodW = prodH: prodH = t
+        End If
+        If Len(reorientMsg) > 0 Then reorientMsg = reorientMsg & " reoriented to " & Dims3(prodL, prodW, prodH) & " - part lies on side"
+    End If
+    g.prodL = prodL: g.prodW = prodW: g.prodH = prodH: g.gap = gap
+
+    ComputeHouseGeom g
+    If Len(g.Fail) > 0 Then
+        ws.Range("T10").Value = "DESIGN FAIL: " & g.Fail & " - nothing generated, the BOM below is from the last good Generate"
+        ws.Range("T10").Interior.Color = RGB(254, 226, 226)
+        ws.Range("T10").Font.Color = RGB(153, 27, 27)
+        ws.Range("P10").Value = "DESIGN FAIL - see T10 (BOM not replaced)"
+        ws.Range("P10:S11").Interior.Color = RGB(254, 243, 199)
+        MarkExportStale "design failed"
+        If Not silent Then MsgBox "DESIGN FAIL - nothing was generated:" & vbCrLf & vbCrLf & _
+            Replace(g.Fail, " | ", vbCrLf), vbCritical, "Generate"
+        ProtectDesignerSheet ws
+        Exit Sub
+    End If
+    BuildHouseMembers g
+    PlanHouseBom g
+
+    warnText = reorientMsg
+    If Len(g.warn) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & g.warn
+    If Len(gSpWarn) > 0 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & gSpWarn
+    If gOutN > 30 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & _
+        "Lumber BOM needs " & gOutN & " lines but the Designer holds 30 - lines after row 42 are missing"
+    If gPanN > 30 Then warnText = warnText & IIf(Len(warnText) > 0, " | ", "") & _
+        "Panel BOM needs " & gPanN & " lines but the Designer holds 30 - lines after row 42 are missing"
+    noteText = g.note
+    If Len(ShopText("FastType")) = 0 Or Not ShopNum("FastSpacing", sp) Then noteText = noteText & IIf(Len(noteText) > 0, " | ", "") & _
+        "Fastener type / spacing (" & ShopCellAddr("FastType") & ", " & ShopCellAddr("FastSpacing") & ") blank: no sheathing fastener line on the BOM"
+    grade = ShopText("SpeciesGrade")
+    If Len(grade) = 0 Then
+        noteText = noteText & IIf(Len(noteText) > 0, " | ", "") & "Lumber species / grade (" & ShopCellAddr("SpeciesGrade") & ") not set"
+    Else
+        noteText = noteText & IIf(Len(noteText) > 0, " | ", "") & "Lumber species / grade: " & grade
+    End If
+
+    modeMsg = IIf(g.palletOnly, "HOUSE-STYLE PALLET", "HOUSE-STYLE CRATE") & vbCrLf & _
+              "Clear inside " & Dims3(g.L, g.w, g.h) & " (long x short x high)" & vbCrLf & _
+              "Outside " & Dims3(g.ODL, g.ODW, g.ODH) & vbCrLf & _
+              "Skids: " & g.nSkid & " x " & g.skidBuild & " across the short side, fork gaps " & NumTxt(g.forkGap) & " in" & vbCrLf & _
+              "Stringers: " & g.nStr & " x " & g.strProf & IIf(g.strOnEdge, " on edge", " flat") & " along the long side" & vbCrLf & _
+              IIf(g.deckPly, "Deck: " & g.deckPieces & " x " & g.deckMat & " sheet" & IIf(g.nBlk > 0, ", blocking at " & g.nBlk & " seam(s)", ""), _
+                  "Deck: " & g.nDeck & " x " & g.deckProf & " flat, gap " & NumTxt(g.deckGap) & " in" & _
+                  IIf(g.hasFiller, " + filler " & NumTxt(g.fillerW) & " in", "")) & vbCrLf & _
+              g.forkText
+    If Not g.palletOnly Then
+        modeMsg = modeMsg & vbCrLf & "Walls: " & IIf(g.hasWalls, g.wallMat & ", " & g.frameOpt & " frames outside", _
+                  "(none) - open " & g.frameOpt & " frames with diagonals") & vbCrLf & _
+                  "Lid: " & IIf(g.hasLid, g.lidMat & " with " & g.lidProf & " cleats on top" & IIf(g.nJ > 0, ", " & g.nJ & " joists under", ""), "(none)")
+    End If
+    If Len(warnText) > 0 Then modeMsg = modeMsg & vbCrLf & vbCrLf & "WARNING: " & Replace(warnText, " | ", vbCrLf & "WARNING: ")
+
+    If Not silent Then
+        ans = MsgBox(modeMsg & vbCrLf & vbCrLf & "Replace current lumber + panel BOM?", vbOKCancel + vbQuestion, "Generate")
+        If ans <> vbOK Then
+            ProtectDesignerSheet ws
+            Exit Sub
+        End If
+    End If
+
+    Application.EnableEvents = False
+    gNestRefreshing = True
+
+    ws.Range("B13:F42").ClearContents
+    ws.Range(ws.Cells(13, 15), ws.Cells(42, 17)).ClearContents
+    ws.Range(ws.Cells(13, 18), ws.Cells(42, 20)).ClearContents
+
+    lumberRow = 13
+    For i = 1 To gOutN
+        PutLumber ws, lumberRow, gOutDesc(i), gOutProf(i), gOutCut(i), gOutQty(i), gOutNote(i)
+    Next i
+
+    panelRow = 13
+    For i = 1 To gPanN
+        PutPanel ws, panelRow, gPanDesc(i), gPanMat(i), gPanW(i), gPanH(i), gPanQty(i), gPanNote(i)
+    Next i
+    WriteHardwareBom ws, g
+    SetBomSource "generated"
+
+    WriteHouseOutputs ws, g
+    WriteGeometryOutputs ws, g, warnText, noteText
+
+    gNestRefreshing = False
+    Application.EnableEvents = True
+    Application.Calculate
+    WriteSWExportPlacement g
+
+    RefreshPanelNest
+    ShowViewBoth
+    On Error Resume Next
+    ws.Range("K2").Select
+    On Error GoTo 0
+
+    If Not silent Then
+        If g.palletOnly Then
+            MsgBox "Pallet generated." & vbCrLf & modeMsg, IIf(Len(warnText) > 0, vbExclamation, vbInformation), "Generate Pallet"
+        Else
+            MsgBox "Crate generated." & vbCrLf & modeMsg, IIf(Len(warnText) > 0, vbExclamation, vbInformation), "Generate Crate"
+        End If
+    End If
+    UpdatePalletModeUI ws
+End Sub
+
+Private Function NormNone(ByVal s As String) As String
+    Dim u As String
+    u = LCase$(Trim$(s))
+    u = Replace(u, " ", "")
+    If u = "" Or u = "(none)" Or u = "none" Or u = "-" Or u = "n/a" Then
+        NormNone = ""
+    Else
+        NormNone = Trim$(s)
+    End If
+End Function
+
+
+
+
+
+
+
+
+
+Public Sub UpdatePalletModeUI(Optional ByVal ws As Worksheet)
+    Dim pallet As Boolean
+    Dim wasProt As Boolean
+    On Error Resume Next
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    wasProt = ws.ProtectContents
+    ws.Unprotect Password:=""
+    pallet = (Val(ws.Range("K3").Value & "") <= 0)
+
+    If pallet Then
+        ws.Range("N3").Value = "Wall (crate only)"
+        ws.Range("N3").Font.Color = RGB(100, 116, 139)
+        ws.Range("N3").Font.Size = 8
+        ws.Range("N3").Interior.Color = RGB(226, 232, 240)
+        ws.Range("N6").Value = "Lid (crate only)"
+        ws.Range("N6").Font.Color = RGB(100, 116, 139)
+        ws.Range("N6").Font.Size = 8
+        ws.Range("N6").Interior.Color = RGB(226, 232, 240)
+        ws.Range("N4").Interior.Color = RGB(236, 239, 244)
+        ws.Range("N4").Font.Color = RGB(100, 116, 139)
+        ws.Range("N4").Locked = True
+        ws.Range("N5").Interior.Color = RGB(236, 239, 244)
+        ws.Range("N5").Font.Color = RGB(100, 116, 139)
+        ws.Range("N5").Locked = True
+    Else
+        ws.Range("N3").Value = "Wall material"
+        ws.Range("N3").Font.Color = RGB(100, 116, 139)
+        ws.Range("N3").Font.Size = 8
+        ws.Range("N3").Interior.Color = RGB(226, 232, 240)
+        ws.Range("N6").Value = "Lid material"
+        ws.Range("N6").Font.Color = RGB(100, 116, 139)
+        ws.Range("N6").Font.Size = 8
+        ws.Range("N6").Interior.Color = RGB(226, 232, 240)
+        ws.Range("N4").Interior.Color = RGB(252, 245, 228)
+        ws.Range("N4").Font.Color = RGB(0, 0, 0)
+        ws.Range("N4").Font.Bold = True
+        ws.Range("N4").Locked = False
+        ws.Range("N5").Interior.Color = RGB(252, 245, 228)
+        ws.Range("N5").Font.Color = RGB(0, 0, 0)
+        ws.Range("N5").Font.Bold = True
+        ws.Range("N5").Locked = False
+    End If
+
+    LockDesignerInputs ws
+    If wasProt Then
+        ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    End If
+    On Error GoTo 0
+End Sub
+
+
+' INPUT cells unlocked; retired inputs (pack 4 cells, SkidBuild AH35) and the house-style outputs in
+' K4:M7 / K10 locked; the CONSTRUCTION OPTIONS cells unlocked.
+Private Sub LockDesignerInputs(ByVal ws As Worksheet)
+    Dim nm As Variant, c As Range
+    ws.Range("K2:K3").Locked = False
+    ws.Range("M2:M3").Locked = False
+    ws.Range("D3").Locked = False
+    ws.Range("K11").Locked = False
+    ws.Range("M10:M11").Locked = False
+    ws.Range("K4:K7,M4:M7,K10").Locked = True
+    ws.Range("AH14:AH23").Locked = False
+    ws.Range("AH14,AH15,AH23").Locked = True
+    ws.Range("AH35:AH59").Locked = False
+    ws.Range("AH35").Locked = True
+    For Each nm In Split(OPTION_INPUTS, ",")
+        Set c = ShopCell(CStr(nm))
+        If Not c Is Nothing Then c.MergeArea.Locked = False
+    Next nm
+End Sub
+
+Public Sub ProtectDesignerSheet(Optional ByVal ws As Worksheet)
+    On Error Resume Next
+    If ws Is Nothing Then Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    LockDesignerInputs ws
+    ws.Range("B13:F42").Locked = False
+    ws.Range("O13:T42").Locked = False
+    If Val(ws.Range("K3").Value & "") > 0 Then
+        ws.Range("N4:N5").Locked = False
+    Else
+        ws.Range("N4:N5").Locked = True
+    End If
+    ApplyBomProfileDropdowns ws
+    ws.Protect Password:="", DrawingObjects:=False, Contents:=True, Scenarios:=True
+    On Error GoTo 0
+End Sub
+
+
+
+
+Public Sub ShadePooledRows()
+    Dim ws As Worksheet, r As Long
+    Dim g As Long, inp As Long
+    Set ws = ThisWorkbook.Worksheets("Designer Calculator")
+    On Error Resume Next
+    ws.Unprotect Password:=""
+    g = RGB(226, 232, 240)
+    inp = RGB(252, 245, 228)
+    For r = 13 To 42
+        If CStr(ws.Cells(r, 7).Value & "") = "pooled" Or CStr(ws.Cells(r, 7).Value & "") = "(pooled)" Then
+            ws.Range(ws.Cells(r, 1), ws.Cells(r, 12)).Interior.Color = g
+        ElseIf Len(Trim$(CStr(ws.Cells(r, 2).Value & ""))) > 0 Or Len(Trim$(CStr(ws.Cells(r, 3).Value & ""))) > 0 Then
+            ws.Range(ws.Cells(r, 2), ws.Cells(r, 6)).Interior.Color = inp
+            ws.Cells(r, 1).Interior.ColorIndex = -4142
+            ws.Range(ws.Cells(r, 7), ws.Cells(r, 12)).Interior.ColorIndex = -4142
+        End If
+        If CStr(ws.Cells(r, 21).Value & "") = "pooled" Or CStr(ws.Cells(r, 21).Value & "") = "(pooled)" Then
+            ws.Range(ws.Cells(r, 14), ws.Cells(r, 26)).Interior.Color = g
+        ElseIf Len(Trim$(CStr(ws.Cells(r, 15).Value & ""))) > 0 Or Len(Trim$(CStr(ws.Cells(r, 16).Value & ""))) > 0 Then
+            ws.Range(ws.Cells(r, 15), ws.Cells(r, 17)).Interior.Color = inp
+            ws.Range(ws.Cells(r, 18), ws.Cells(r, 20)).Interior.Color = inp
+            ws.Cells(r, 14).Interior.ColorIndex = -4142
+            ws.Range(ws.Cells(r, 21), ws.Cells(r, 26)).Interior.ColorIndex = -4142
+        End If
+    Next r
+End Sub
+
+
