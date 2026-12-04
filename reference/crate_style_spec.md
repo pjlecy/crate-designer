@@ -1,6 +1,6 @@
 # Reference crate construction spec — "crate example.STEP" (Peter's reference style)
 
-Source: Inkbox grokrabbit@inkboxmail.com, from Peter Lecy <pjlecy@gmail.com>, subject "Re: Rabbit: morning brief — Friday, September 25, 2026" (body: "give this to master panda"), received 12:23 PM CT, Fri Sep 25, 2026.
+Source: shop reference crate.
 File: `/workspace/step/crate example.STEP` (481,166 bytes). SolidWorks 2024 / SwSTEP 2.0, AP203 (CONFIG_CONTROL_DESIGN), units **INCH**, created 2026-09-25 12:22 CT. Author and organization fields are blank.
 Structure: **one PRODUCT ("crate example"), a multibody part with 44 solid bodies**. It is not an assembly, so there are no instances. Body names come from SolidWorks weldment/feature names ("Dimensional lumber 2 X 6", "2 X 4", Mirror/LPattern, Boss-Extrude = sheathing).
 All bodies are simple 6-face boxes. There are **no holes, no cylindrical faces, and no fastener, bolt, or nail bodies**. Every joint is a plain butt or lap contact.
@@ -113,7 +113,7 @@ Solid volume 13,558 in³ (lumber 9,809 in³ ≈ 68.1 actual bd-ft).
 - Data: `/workspace/step/parts.json` (per-body bounding boxes, volumes, areas); scripts: `analyze.py`, `render.py`, `annot.py` (venv at `/workspace/step/.venv`, OCP + matplotlib)
 
 ## BOM confirmation (SolidWorks weldment cut list, received 12:27 PM CT)
-Source: Inkbox grokrabbit@inkboxmail.com, from Peter Lecy <pjlecy@gmail.com>, a second reply in the same thread ("Re: Rabbit: morning brief — Friday, September 25, 2026", no body text).
+Source: shop reference crate.
 Attachment: `/workspace/step/example crate weldment bom.xls` (25,088 bytes, Excel 97 .xls, author Peter Lecy). Extracted to `/workspace/step/weldment_bom.csv`.
 The BOM has only four columns (ITEM NO., QTY., DESCRIPTION, LENGTH). There are no angle, miter, material-grade, or fastener columns.
 

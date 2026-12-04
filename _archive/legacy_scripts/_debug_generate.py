@@ -3,7 +3,8 @@ from pathlib import Path
 
 import win32com.client as win32
 
-DST = Path(r"c:\Users\fp6016aa\Documents\crate designer\Lumber_Efficiency_Designer_Calculator_RevR.xlsm")
+ROOT = Path(__file__).resolve().parents[2]
+DST = ROOT / "_archive" / "old_revs" / "Lumber_Efficiency_Designer_Calculator_RevR.xlsm"
 
 
 def main() -> None:

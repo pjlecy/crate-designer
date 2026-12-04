@@ -1,14 +1,14 @@
 {
   "exported": [
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\ThisWorkbook.cls",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet1.cls",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet2.cls",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet3.cls",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet4.cls",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\Sheet6.cls",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\PanelTools.bas",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\SWBomImport.bas",
-    "c:\\Users\\fp6016aa\\Documents\\crate designer\\_review_vba\\UIHelpers.bas"
+    "_archive/legacy_scripts/_review_vba/ThisWorkbook.cls",
+    "_archive/legacy_scripts/_review_vba/Sheet1.cls",
+    "_archive/legacy_scripts/_review_vba/Sheet2.cls",
+    "_archive/legacy_scripts/_review_vba/Sheet3.cls",
+    "_archive/legacy_scripts/_review_vba/Sheet4.cls",
+    "_archive/legacy_scripts/_review_vba/Sheet6.cls",
+    "_archive/legacy_scripts/_review_vba/PanelTools.bas",
+    "_archive/legacy_scripts/_review_vba/SWBomImport.bas",
+    "_archive/legacy_scripts/_review_vba/UIHelpers.bas"
   ],
   "export_errors": [],
   "cells": {

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import win32com.client as win32
 
-ROOT = Path(r"c:\Users\fp6016aa\Documents\crate designer")
+ROOT = Path(__file__).resolve().parents[2]
 CANDIDATES = sorted(ROOT.glob("Lumber_Efficiency_Designer_Calculator_Rev*.xlsm")) + sorted(
     ROOT.glob("Lumber_Efficiency_Designer_Calculator_Rev*.xlsx")
 )

@@ -3,10 +3,10 @@ from pathlib import Path
 
 import win32com.client as win32
 
-ROOT = Path(r"c:\Users\fp6016aa\Documents\crate designer")
+ROOT = Path(__file__).resolve().parents[2]
 FILES = [
-    "Lumber_Efficiency_Designer_Calculator_RevQ.xlsm",
-    "Lumber_Efficiency_Designer_Calculator_RevR.xlsm",
+    "_archive/old_revisions/Lumber_Efficiency_Designer_Calculator_RevQ.xlsm",
+    "_archive/old_revs/Lumber_Efficiency_Designer_Calculator_RevR.xlsm",
 ]
 
 

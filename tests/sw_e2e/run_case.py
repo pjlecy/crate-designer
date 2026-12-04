@@ -2,7 +2,8 @@
 usage: run_case.py <tag> L W H [opt=val ...] [--title=<existing my title>]"""
 import sys, os, json, subprocess, pythoncom, win32com.client as w
 PY = sys.executable; HERE = os.path.dirname(os.path.abspath(__file__))
-WB = os.environ.get("SW_E2E_WB", r"C:\Users\fp6016aa\Documents\crate designer\Lumber_Efficiency_Designer_Calculator_RevAB.xlsm")
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+WB = os.environ.get("SW_E2E_WB", os.path.join(ROOT, "Lumber_Efficiency_Designer_Calculator_RevAB.xlsm"))
 DIRN = os.environ.get("SW_E2E_DIR", "revab_sw")
 args = [a for a in sys.argv[1:] if not a.startswith("--title=")]
 given = [a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--title=")]
