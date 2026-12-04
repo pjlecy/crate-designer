@@ -1,6 +1,6 @@
-# Crate Designer Calculator (Rev W)
+# Crate Designer (Rev AF)
 
-An Excel workbook that designs a shipping crate or pallet around a product and produces
+An Excel VBA workbook that designs a shipping crate or pallet around a product and produces
 everything the shop needs to build it:
 
 - a lumber and panel bill of materials for the **house-style crate** (below), sized from the
@@ -8,20 +8,18 @@ everything the shop needs to build it:
 - a **Cut List** (which cuts go on which stick of stock, and how each sheet is nested);
 - a **Purchase Summary** (boards and sheets to buy, with cost);
 - a **Layout** preview (top, front and side views);
-- `Exports\sw_placement.csv`, which a SolidWorks macro turns into a 3D part.
+- **Export to SolidWorks**, which builds a 3D weldment part (and writes `Exports\sw_placement.csv`).
 
-Main file: `Lumber_Efficiency_Designer_Calculator_RevW.xlsm` (**Rev W**, layout and portability fixes from Rev V).
-`Lumber_Efficiency_Designer_Calculator_RevX.xlsm` (**Rev X**, text-fit / overflow fixes on the Rev W layout — status line,
-T10 display, header labels, Purchase Summary wording). `Lumber_Efficiency_Designer_Calculator_RevY.xlsm` (**Rev Y**,
-SolidWorks export builds the model Y-up: base on the Top Plane at Y = 0, crate length along X, width along -Z).
-`Lumber_Efficiency_Designer_Calculator_RevZ.xlsm` (**Rev Z**, three editable design rules: panel-span cleats,
-fork/handling checks, stacking / tip-over; weight input accepts lb or a class).
-`Lumber_Efficiency_Designer_Calculator_RevAA.xlsm` (**Rev AA**, polish and first-page declutter on Rev Z: cleaner
-status line, notes block, purchase grand total, links to shop settings / design rules / job header / more options).
-The test harness defaults to Rev AA when present.
-`Lumber_Efficiency_Designer_Calculator_RevV.xlsm` remains in the repo root while Peter has it open; move it to
-`_archive\old_revs\` when closed. Rev R–Rev U are in `_archive\old_revs\` (byte-identical archives). See
-`FIRST_RUN_NEW_PC.md` for setup on another PC.
+**Current release:** `Lumber_Efficiency_Designer_Calculator_RevAF.xlsm`
+
+To run it, copy this whole folder to a normal local path (all paths are folder-relative, so it
+works on another PC) and follow `READ ME FIRST.txt`. In short: unblock the `.xlsm` if Windows
+blocked it, enable macros, enter the inside dimensions, press Generate, then start SolidWorks
+and press Export to SolidWorks. Do not open or save the `.xlsm` with openpyxl. See also
+`FIRST_RUN_NEW_PC.md`.
+
+Earlier workbooks (Rev W through Rev AE) stay in the repo root for history. Rev R–Rev U and
+older revisions are under `_archive\`. The test harness defaults to Rev AF when present.
 
 ## Construction options (Rev U)
 
