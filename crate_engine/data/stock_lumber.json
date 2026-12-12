@@ -1,0 +1,335 @@
+[
+  {
+    "profile": "1x10",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 13.2,
+    "grade": ""
+  },
+  {
+    "profile": "1x12",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 18.45,
+    "grade": ""
+  },
+  {
+    "profile": "1x2",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 2.25,
+    "grade": ""
+  },
+  {
+    "profile": "1x3",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 3.25,
+    "grade": ""
+  },
+  {
+    "profile": "1x4",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 4.5,
+    "grade": ""
+  },
+  {
+    "profile": "1x4",
+    "length_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 5.65,
+    "grade": ""
+  },
+  {
+    "profile": "1x4",
+    "length_in": 144.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 6.75,
+    "grade": ""
+  },
+  {
+    "profile": "1x6",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 6.9,
+    "grade": ""
+  },
+  {
+    "profile": "1x8",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 9.65,
+    "grade": ""
+  },
+  {
+    "profile": "2x10",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 22.0,
+    "grade": ""
+  },
+  {
+    "profile": "2x12",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 28.0,
+    "grade": ""
+  },
+  {
+    "profile": "2x2",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 4.5,
+    "grade": ""
+  },
+  {
+    "profile": "2x3",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 5.0,
+    "grade": ""
+  },
+  {
+    "profile": "2x4",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 8.5,
+    "grade": ""
+  },
+  {
+    "profile": "2x4",
+    "length_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 10.75,
+    "grade": ""
+  },
+  {
+    "profile": "2x4",
+    "length_in": 144.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 12.9,
+    "grade": ""
+  },
+  {
+    "profile": "2x6",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 12.5,
+    "grade": ""
+  },
+  {
+    "profile": "2x6",
+    "length_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 15.75,
+    "grade": ""
+  },
+  {
+    "profile": "2x6",
+    "length_in": 144.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 18.9,
+    "grade": ""
+  },
+  {
+    "profile": "2x8",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 16.5,
+    "grade": ""
+  },
+  {
+    "profile": "4x4",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 18.0,
+    "grade": ""
+  },
+  {
+    "profile": "4x4",
+    "length_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 22.5,
+    "grade": ""
+  },
+  {
+    "profile": "4x4",
+    "length_in": 144.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Est. US retail avg \u2014 replace w/ quote",
+    "unit_cost": 27.0,
+    "grade": ""
+  },
+  {
+    "profile": "4x6",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 28.0,
+    "grade": ""
+  },
+  {
+    "profile": "4x6",
+    "length_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 35.0,
+    "grade": ""
+  },
+  {
+    "profile": "4x6",
+    "length_in": 144.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 42.0,
+    "grade": ""
+  },
+  {
+    "profile": "2x8",
+    "length_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 20.75,
+    "grade": ""
+  },
+  {
+    "profile": "2x8",
+    "length_in": 144.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 24.9,
+    "grade": ""
+  },
+  {
+    "profile": "2x8",
+    "length_in": 192.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 33.6,
+    "grade": ""
+  },
+  {
+    "profile": "4x4",
+    "length_in": 192.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 36.8,
+    "grade": ""
+  },
+  {
+    "profile": "4x6",
+    "length_in": 192.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 57.6,
+    "grade": ""
+  },
+  {
+    "profile": "6x6",
+    "length_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 45.0,
+    "grade": ""
+  },
+  {
+    "profile": "6x6",
+    "length_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 56.25,
+    "grade": ""
+  },
+  {
+    "profile": "6x6",
+    "length_in": 144.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 67.5,
+    "grade": ""
+  },
+  {
+    "profile": "6x6",
+    "length_in": 192.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 92.0,
+    "grade": ""
+  },
+  {
+    "profile": "2x4",
+    "length_in": 192.0,
+    "active": true,
+    "supplier": "",
+    "notes": "Rev AD ballpark 16 ft - replace with a quote",
+    "unit_cost": 17.6,
+    "grade": ""
+  },
+  {
+    "profile": "2x6",
+    "length_in": 192.0,
+    "active": true,
+    "supplier": "",
+    "notes": "Rev AD ballpark 16 ft - replace with a quote",
+    "unit_cost": 25.6,
+    "grade": ""
+  }
+]

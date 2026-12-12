@@ -358,7 +358,6 @@ Private Function BuildFFD(ByRef S() As Double, ByVal nS As Long, ByVal L As Doub
         b = nB
         ReDim Preserve remRoom(1 To nB)
         ReDim Preserve cnt(1 To nB)
-        If nB > UBound(pcs, 1) Then ReDim Preserve pcs(1 To nB, 1 To nS)
         cnt(b) = 0
 PlaceOnB:
         cnt(b) = cnt(b) + 1
@@ -622,7 +621,7 @@ Private Sub DfsKnapsackRecur(ByRef sizes() As Double, ByRef cnt() As Long, ByVal
         End If
         Exit Sub
     End If
-    bound = used + RemainingUpper(sizes, cnt, nSz, idx, kerf, L - used)
+    bound = used + RemainingUpper(sizes, cnt, nSz, idx, kerf, L - used, k > 0)
     If bound <= bestUsed + FIT_EPS Then Exit Sub
     For take = 0 To cnt(idx)
         nodes = nodes + 1
@@ -643,8 +642,8 @@ NextTake:
 End Sub
 
 Private Function RemainingUpper(ByRef sizes() As Double, ByRef cnt() As Long, ByVal nSz As Long, ByVal idx As Long, _
-    ByVal kerf As Double, ByVal room As Double) As Double
-    Dim i As Long, pieces As Long, sumLen As Double
+    ByVal kerf As Double, ByVal room As Double, ByVal hasPrev As Boolean) As Double
+    Dim i As Long, pieces As Long, sumLen As Double, kerfs As Long, maxAdd As Double
     If room <= 0 Then RemainingUpper = 0: Exit Function
     pieces = 0
     sumLen = 0
@@ -653,8 +652,10 @@ Private Function RemainingUpper(ByRef sizes() As Double, ByRef cnt() As Long, By
         sumLen = sumLen + cnt(i) * sizes(i)
     Next i
     If pieces <= 0 Then RemainingUpper = 0: Exit Function
-    If sumLen + (pieces - 1) * kerf <= room + FIT_EPS Then
-        RemainingUpper = sumLen + (pieces - 1) * kerf
+    If hasPrev Then kerfs = pieces Else kerfs = pieces - 1
+    maxAdd = sumLen + kerfs * kerf
+    If maxAdd <= room + FIT_EPS Then
+        RemainingUpper = maxAdd
     Else
         RemainingUpper = room
     End If
@@ -992,6 +993,7 @@ Private Sub SPProfileNest(ByVal ws As Worksheet, ByVal sl As Worksheet, ByVal pr
         If SPBomLineValid(ws, r) And Trim$(CStr(ws.Cells(r, 3).Value & "")) = prof Then
             q = CLng(ws.Cells(r, 5).Value)
             For qi = 1 To q
+                If nP >= UBound(allPLen, 2) Then Exit For
                 nP = nP + 1
                 allPLen(profIdx, nP) = CDbl(ws.Cells(r, 4).Value)
                 allPDesc(profIdx, nP) = Trim$(CStr(ws.Cells(r, 2).Value & ""))
@@ -1009,6 +1011,7 @@ Private Sub SPProfileNest(ByVal ws As Worksheet, ByVal sl As Worksheet, ByVal pr
     Next qi
     If nNest > 0 And nL > 0 Then
         If NestBest(nestCuts, nNest, lens, costs, nL, kerf, bLen, bCuts, nB, totCost, totAlloc) Then
+            If nB > UBound(allBLen, 2) Then nB = UBound(allBLen, 2)
             For k = 1 To nB
                 allBLen(profIdx, k) = bLen(k)
                 allBCuts(profIdx, k) = bCuts(k)
@@ -1093,7 +1096,7 @@ Private Sub SPWriteLengthRows(ByVal sp As Worksheet, ByRef lenRow As Long, ByVal
                 Exit For
             End If
         Next i
-        If Not found Then
+        If Not found And nDist < UBound(distLen) Then
             nDist = nDist + 1
             distLen(nDist) = L
             distCnt(nDist) = 1

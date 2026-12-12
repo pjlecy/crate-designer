@@ -735,20 +735,24 @@ End Sub
 
 Private Sub ApplyNotchCuts(ByRef body As Object, ByVal notchFor As String)
     Dim saved As Object, tool As Object, cutBody As Object, res As Variant
-    Dim q(0 To 5) As Double, k As Long, errCode As Long
+    Dim q(0 To 5) As Double, k As Long, j As Long, errCode As Long
     Dim vol0 As Double, vol1 As Double, volTool As Double, drop As Double, okCut As Boolean
 
     If body Is Nothing Or Len(notchFor) = 0 Then Exit Sub
     For k = 1 To gN
         If gMem(k).isNotch And gMem(k).notchTarget = notchFor Then
             okCut = False
-            MappedEnds k, q
+            For j = 0 To 5: q(j) = gMem(k).p(j): Next j
+            q(2) = q(2) - NOTCH_OVERSIZE / 2#
+            q(5) = q(5) - NOTCH_OVERSIZE / 2#
+            MapPoint q(0), q(1), q(2)
+            MapPoint q(3), q(4), q(5)
             Set saved = Nothing
             On Error Resume Next
             Set saved = body.Copy
             On Error GoTo 0
-            Set tool = MemberBody(False, q(0), q(1), q(2) - NOTCH_OVERSIZE / 2#, q(3), q(4), q(5) - NOTCH_OVERSIZE / 2#, _
-                                  gMem(k).faceW + 2# * NOTCH_OVERSIZE, gMem(k).thickH + NOTCH_OVERSIZE, MapAxis(gMem(k).thickAx))
+            Set tool = MemberBody(False, q(0), q(1), q(2), q(3), q(4), q(5), _
+                                  gMem(k).faceW + 2# * NOTCH_OVERSIZE, gMem(k).thickH + NOTCH_OVERSIZE, MapAxis(gMem(k).thickAx), gMem(k).id)
             If saved Is Nothing Or tool Is Nothing Then
                 gNotchFail = gNotchFail + 1
                 gMem(k).notchFailCounted = True
@@ -1368,7 +1372,7 @@ Private Sub ExportCrateWeldment()
     Dim profFile As String, outPath As String, root As String, grp As String, key As String
     Dim feat As Object, sketchFeat As Object, weldFeat As Object, nameIdx As Object
     Dim q(0 To 5) As Double
-    Dim errors As Long, warnings As Long
+    Dim errors As Long, warnings As Long, save4Errors As Long
     Dim sketchName As String, actual As String
     Dim faceW As Double, thickH As Double, axis As String, isPanel As Boolean
     Dim weldOk As Long, boxOk As Long, boxFail As Long, panelOk As Long
@@ -1656,13 +1660,16 @@ OrphanOk:
     outPath = root & "\Exports\Crate_Weldment_" & Format(Now, "yyyymmdd_hhnnss") & ".SLDPRT"
     SwLogLine "INFO", "Save path: " & outPath
     saveRet = False
+    save4Errors = 0
+    errors = 0: warnings = 0
     On Error Resume Next
     saveRet = Part.SaveAs4(outPath, 0, 1, errors, warnings)
     If Err.Number <> 0 Then SwLogErr "SaveAs4": Err.Clear
     On Error GoTo 0
+    save4Errors = errors
     outFileLen = 0
     If fso.FileExists(outPath) Then outFileLen = fso.GetFile(outPath).Size
-    SwLogLine "INFO", "SaveAs4=" & CStr(saveRet) & " errors=" & errors & " warnings=" & warnings & _
+    SwLogLine "INFO", "SaveAs4=" & CStr(saveRet) & " errors=" & save4Errors & " warnings=" & warnings & _
               " exists=" & CStr(fso.FileExists(outPath)) & " FileLen=" & outFileLen
     If APPLY_SW_COLOURS Then
         On Error Resume Next
@@ -1756,12 +1763,12 @@ OrphanOk:
               " colorFail=" & gColorFail
     failCause = ""
     gBuildOk = False
-    If totalBuilt = 0 Then
+    If totalBuilt = 0 Or builtMembers = 0 Then
         failCause = "no members created (0 of " & expected & ")"
     ElseIf weldFeat Is Nothing Then
         failCause = "weldment feature insert failed"
     ElseIf Not saveRet Then
-        failCause = "SaveAs4 returned False (errors=" & errors & ")"
+        failCause = "SaveAs4 returned False (errors=" & save4Errors & ")"
     ElseIf Not fso.FileExists(outPath) Or outFileLen <= 0 Then
         failCause = "output file missing or empty"
     ElseIf boxFail = 0 And builtMembers = expected And gNotchFail = 0 Then
@@ -1769,7 +1776,7 @@ OrphanOk:
     End If
     If gBuildOk Then
         SwLogLine "INFO", "Build OK: " & outPath
-    ElseIf saveRet And fso.FileExists(outPath) And outFileLen > 0 Then
+    ElseIf builtMembers > 0 And Not weldFeat Is Nothing And saveRet And fso.FileExists(outPath) And outFileLen > 0 Then
         SwLogLine "WARN", "Build PARTIAL: Built " & builtMembers & " of " & expected & " members, boxFail=" & boxFail & ", notchFail=" & gNotchFail
         msg = "PARTIAL: Built " & builtMembers & " of " & expected & " members, boxFail=" & boxFail & ", notchFail=" & gNotchFail & vbCrLf & msg
     Else

@@ -18,3 +18,13 @@ Jobs/*
 *.swp.bak
 sw_macros/*.swp
 sw_macros/*.swp.bak
+build/
+dist/
+dist_*/
+*.egg-info/
+stock_catalog.json
+branding.json
+app_preferences.json
+saved_designs.json
+.pytest_cache/
+

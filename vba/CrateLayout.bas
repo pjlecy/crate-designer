@@ -90,7 +90,7 @@ Private Sub FormatLayoutSheet(ByVal ws As Worksheet)
     On Error Resume Next
     ws.Cells.Clear
     ClearLayoutShapes ws
-    ws.Range("A1").Value = "CRATE / PALLET LAYOUT — preview, verify in SolidWorks"
+    ws.Range("A1").Value = "CRATE / PALLET LAYOUT " & ChrW(8212) & " preview, verify in SolidWorks"
     ws.Range("A1").Font.Size = 16
     ws.Range("A1").Font.Bold = True
     ws.Range("A2").Value = "House-style crate from Generate: skids across W, stringers along L, deck; side walls wrap the ends; 2x4 frames outside the sheathing; lid cleats on top."
@@ -98,7 +98,7 @@ Private Sub FormatLayoutSheet(ByVal ws As Worksheet)
     ws.Range("A2").Font.Color = RGB(71, 85, 105)
     ws.Range("A3").Value = "Status:"
     ws.Range("B3").Value = "Run Generate on Designer Calculator"
-    ws.Range("A4").Value = "Size (L×W×H in):"
+    ws.Range("A4").Value = "Size (L" & ChrW(215) & "W" & ChrW(215) & "H in):"
     ws.Range("A5").Value = "Members:"
     ws.Range("A6").Value = "Style:"
     ws.Range("A7").Value = "Legend"
@@ -123,11 +123,11 @@ Private Sub FormatLayoutSheet(ByVal ws As Worksheet)
     ws.Range("B16").Interior.Color = GroupColor("PanelLid")
     ws.Columns("A").ColumnWidth = 22
     ws.Columns("B").ColumnWidth = 6
-    ws.Range("D3").Value = "TOP (X–Y)  looking down  |  +X right, +Y up"
+    ws.Range("D3").Value = "TOP (X" & ChrW(8211) & "Y)  looking down  |  +X right, +Y up"
     ws.Range("D3").Font.Bold = True
-    ws.Range("D28").Value = "FRONT (X–Z)  length elevation  |  +X right, +Z up"
+    ws.Range("D28").Value = "FRONT (X" & ChrW(8211) & "Z)  length elevation  |  +X right, +Z up"
     ws.Range("D28").Font.Bold = True
-    ws.Range("P3").Value = "SIDE (Y–Z)  width elevation  |  +Y right, +Z up"
+    ws.Range("P3").Value = "SIDE (Y" & ChrW(8211) & "Z)  width elevation  |  +Y right, +Z up"
     ws.Range("P3").Font.Bold = True
     On Error GoTo 0
 End Sub
@@ -286,7 +286,7 @@ Private Sub DrawMemberOrtho(ByVal ws As Worksheet, ByRef idx As Long, _
         Exit Sub
     End If
 
-    ' viewMode: 1=Top XY, 2=Front XZ, 3=Side YZ — expand cross-section on the two plane axes
+    ' viewMode: 1=Top XY, 2=Front XZ, 3=Side YZ - expand cross-section on the two plane axes
     If viewMode = 1 Then
         ' Top: U=X, V=Y
         If adx >= ady And adx >= adz Then
@@ -503,14 +503,14 @@ ContMax:
     If spanX < 1 Then spanX = 1
     If spanY < 1 Then spanY = 1
     If spanZ < 0.5 Then spanZ = 0.5
-    ' Drawing uses origin at 0,0,0 with +pad; shift not applied — members are already in 0..L
+    ' Drawing uses origin at 0,0,0 with +pad; shift not applied - members are already in 0..L
     maxX = Application.WorksheetFunction.Max(xmax, spanX) + 0.5
     maxY = Application.WorksheetFunction.Max(ymax, spanY) + 0.5
     maxZ = Application.WorksheetFunction.Max(zmax, spanZ) + 0.5
 
-    lay.Range("B3").Value = "OK — preview, verify in SolidWorks"
+    lay.Range("B3").Value = "OK " & ChrW(8212) & " preview, verify in SolidWorks"
     lay.Range("B3").Font.Color = RGB(22, 101, 52)
-    lay.Range("B4").Value = Format(spanX, "0.00") & " × " & Format(spanY, "0.00") & " × " & Format(spanZ, "0.00")
+    lay.Range("B4").Value = Format(spanX, "0.00") & " " & ChrW(215) & " " & Format(spanY, "0.00") & " " & ChrW(215) & " " & Format(spanZ, "0.00")
     lay.Range("B5").Value = n
     lay.Range("B6").Value = InferStyleFromExport(sw, last)
 

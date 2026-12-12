@@ -381,13 +381,13 @@ Public Function SwBuildClass(ByVal summary As String, ByVal root As String, ByVa
     End If
 End Function
 
-' "" when Excel supports LET; otherwise a warning string.
+' "" when Excel supports dynamic array LAMBDA/REDUCE/LET; otherwise a warning string.
 Public Function CheckExcelVersion() As String
     Dim v As Variant
     On Error Resume Next
-    v = Application.Evaluate("=LET(x,1,x)")
+    v = Application.Evaluate("=REDUCE(0,{1},LAMBDA(a,b,a+b))")
     If Err.Number <> 0 Or Val(CStr(v & "")) <> 1 Then
-        CheckExcelVersion = "This Excel is too old for this workbook (needs Microsoft 365 or Excel 2021+). Results will show #NAME?."
+        CheckExcelVersion = "This Excel is too old for this workbook (needs Microsoft 365 or Excel 2024+). Results will show #NAME?."
     End If
     On Error GoTo 0
 End Function
@@ -658,7 +658,7 @@ Private Function SwNewestSldprtPath(ByVal root As String, ByVal notBefore As Dat
     For Each f In folder.Files
         If LCase$(Right$(f.Name, 7)) = ".sldprt" Then
             If InStr(1, f.Name, "Crate_Weldment_", vbTextCompare) > 0 Then
-                If f.DateLastModified >= notBefore And f.Size > 0 Then
+                If f.DateLastModified >= DateAdd("s", -2, notBefore) And f.Size > 0 Then
                     If f.DateLastModified > bestT Then
                         bestT = f.DateLastModified
                         best = f.path

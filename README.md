@@ -21,6 +21,45 @@ and press Export to SolidWorks. Do not open or save the `.xlsm` with openpyxl. S
 Earlier workbooks (Rev W through Rev AE) stay in the repo root for history. Rev R–Rev U and
 older revisions are under `_archive\`. The test harness defaults to Rev AF when present.
 
+## Crate Designer Studio (Standalone Desktop & Web App)
+
+Alongside the Excel workbook, `crate_engine` and `crate_app` provide a standalone pure-Python
+crate engineering engine and Windows desktop/browser studio (`pywebview` + FastAPI):
+
+- **Interactive Studio UI**: `3D & Overview` (hardware-accelerated WebGL viewer, part inspector,
+  layers & explode slider), `BOM & Hardware` (3D cross-highlighting), `Cut Plan & Diagrams`
+  (SVG stock/sheet nesting), `Purchase & Stock` (editable shop catalog), and printable
+  `Shop Traveler` (with custom company branding & ISPM-15 stamp).
+- **Engineering & Framing**: Rev AF parity engine plus smart wall framing (`studs_through` on
+  3+ rail walls, `36"` tall-wall stud cap, `Auto` wall-frame profile sizing, on-edge `2x4`
+  stackable lid ledgers, and optional `(none)` stringers / deck-on-skids).
+- **Multi-CAD & Exports**: Native COM/CLI builders for SolidWorks (`.SLDPRT`/`.SLDDRW`),
+  FreeCAD (`.FCStd`), Inventor, Solid Edge, AutoCAD, and Rhino (`.3dm`), plus AP214 `.step`,
+  3D/2D `.dxf`, `.stl`, `.obj`, `.xlsx`, and `.csv`.
+
+### Run from source
+
+```powershell
+pip install -e ".[app,desktop]"
+python -m crate_app            # Native desktop window (or Launch_Crate_Designer.bat)
+python -m crate_app --browser  # Open in default web browser
+```
+
+### Build Windows `.exe` & install shortcuts
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1
+powershell -ExecutionPolicy Bypass -File packaging\install_shortcut.ps1
+```
+
+### Run tests
+
+```powershell
+pip install -e ".[dev]"
+python tests\test_static_checks.py
+python -m pytest -v
+```
+
 ## Construction options (Rev U)
 
 Rev U generalises the pack 5 house style. Every option has a data-validation list on **Designer

@@ -352,7 +352,9 @@ Private Function Utf8Decode(ByRef b() As Byte) As String
 End Function
 
 Private Sub WriteBinary(ByVal path As String, ByRef data() As Byte)
-    Dim fh As Integer
+    Dim fh As Integer, fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If fso.FileExists(path) Then fso.DeleteFile path, True
     fh = FreeFile
     Open path For Binary Access Write As #fh
     Put #fh, , data
@@ -513,6 +515,7 @@ Public Function LoadJobFromFile(ByVal path As String) As Long
     If gLastBomLines >= 0 Then
         Application.Calculate
         RefreshPanelNest
+        If LayoutRevAtLeastAD() Then RefreshStockPlan
         MarkExportStale "job loaded with its saved " & GetNameText("BomSource") & " BOM"
     End If
     If wasProt Then ProtectDesignerSheet ws

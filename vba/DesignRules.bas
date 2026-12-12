@@ -632,7 +632,7 @@ Public Function DesignRulesStatusShort() As String
     If Len(w) > 0 Then p = p & IIf(Len(p) > 0, " | ", "") & w
     Dim wtLb As Double, wtCls As String
     If LayoutRevAtLeastAA() And InStr(1, gRuleStackStat, "stack not checked", vbTextCompare) > 0 And Not WeightInput(ShopText("JobWeight"), wtLb, wtCls) Then
-        p = p & IIf(Len(p) > 0, " · ", "") & "Stacking not checked " & ChrW(8211) & " enter weight in AE7"
+        p = p & IIf(Len(p) > 0, sep, "") & "Stacking not checked " & ChrW(8211) & " enter weight in AE7"
     End If
     DesignRulesStatusShort = p
 End Function

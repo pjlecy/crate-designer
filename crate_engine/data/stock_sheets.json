@@ -1,0 +1,92 @@
+[
+  {
+    "material": "OSB 7/16",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Wall sheathing",
+    "unit_cost": 28.0
+  },
+  {
+    "material": "OSB 7/16",
+    "width_in": 48.0,
+    "height_in": 120.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Tall walls",
+    "unit_cost": 36.0
+  },
+  {
+    "material": "OSB 23/32",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Floor / deck",
+    "unit_cost": 42.0
+  },
+  {
+    "material": "Plywood 1/2",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Interior lining",
+    "unit_cost": 45.0
+  },
+  {
+    "material": "Plywood 3/4",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Heavy crate walls",
+    "unit_cost": 68.0
+  },
+  {
+    "material": "Plywood 3/4",
+    "width_in": 48.0,
+    "height_in": 120.0,
+    "active": false,
+    "supplier": "Ballpark avg",
+    "notes": "Optional tall",
+    "unit_cost": 85.0
+  },
+  {
+    "material": "Plywood 1/4",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 25.0
+  },
+  {
+    "material": "Plywood 3/8",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 35.0
+  },
+  {
+    "material": "Plywood 5/8",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 56.0
+  },
+  {
+    "material": "OSB 1/2",
+    "width_in": 48.0,
+    "height_in": 96.0,
+    "active": true,
+    "supplier": "Ballpark avg",
+    "notes": "Ballpark avg - replace w/ quote",
+    "unit_cost": 32.0
+  }
+]

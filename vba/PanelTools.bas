@@ -427,7 +427,7 @@ Public Sub DrawPanelNestDiagram()
 
     ClearNestDiagrams ws
 
-    ws.Range("AJ21").Value = "CUTTING DIAGRAM (panels) — scaled view of last nest"
+    ws.Range("AJ21").Value = "CUTTING DIAGRAM (panels) " & ChrW(8212) & " scaled view of last nest"
     ws.Range("AJ21").Font.Bold = True
     ws.Range("AJ21").Font.Size = 9
     ws.Range("AJ21").Font.Color = RGB(52, 78, 96)
@@ -525,12 +525,12 @@ Public Sub DrawPanelNestDiagram()
     Next r
 
     If sheetIdx = 0 Then
-        ws.Range("AJ21").Value = "CUTTING DIAGRAM — no panel sheets nested yet"
+        ws.Range("AJ21").Value = "CUTTING DIAGRAM " & ChrW(8212) & " no panel sheets nested yet"
     End If
     Exit Sub
 FailDraw:
     On Error Resume Next
-    If Not ws Is Nothing Then ws.Range("AJ21").Value = "CUTTING DIAGRAM — draw error: " & CStr(Err.Number) & " " & Err.Description
+    If Not ws Is Nothing Then ws.Range("AJ21").Value = "CUTTING DIAGRAM " & ChrW(8212) & " draw error: " & CStr(Err.Number) & " " & Err.Description
 End Sub
 
 

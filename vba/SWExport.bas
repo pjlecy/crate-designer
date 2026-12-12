@@ -188,6 +188,8 @@ Private Sub AddM(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long, _
 End Sub
 
 ' Placement rows for the generated crate: HouseStyle members (split at their splice joints) then panels.
+Public gLastCsvWriteOk As Boolean
+
 Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
     Dim sh As Worksheet, row As Long, seq As Long, i As Long, k As String, cnt As Object, face As Double
     EnsureSWExportSheet sh
@@ -209,14 +211,19 @@ Public Sub WriteSWExportPlacement(ByRef g As CrateGeom)
     WriteNotchRows sh, row, seq
     WritePlacementCsv sh
     RefreshCrateLayout
-    ClearExportStale
+    If gLastCsvWriteOk Then
+        ClearExportStale
+    Else
+        MarkExportStale "sw_placement.csv write failed (file locked?)"
+    End If
 End Sub
 
 Public Sub WritePlacementCsv(ByVal sh As Worksheet)
     Dim fso As Object, ts As Object, folder As String, path As String
     Dim r As Long, last As Long, c As Long, lastCol As Long
     Dim line As String
-    On Error Resume Next
+    gLastCsvWriteOk = False
+    On Error GoTo CsvFail
     folder = ThisWorkbook.path & "\Exports"
     Set fso = CreateObject("Scripting.FileSystemObject")
     If Not fso.FolderExists(folder) Then fso.CreateFolder folder
@@ -234,7 +241,15 @@ Public Sub WritePlacementCsv(ByVal sh As Worksheet)
         ts.WriteLine line
     Next r
     ts.Close
+    gLastCsvWriteOk = True
     WriteRootPointers fso
+    HideSWExportSheet sh
+    Exit Sub
+CsvFail:
+    LogErr "WritePlacementCsv", path
+    On Error Resume Next
+    If Not ts Is Nothing Then ts.Close
+    UpdateStatusLine , "Could not write sw_placement.csv: " & Err.Description
     HideSWExportSheet sh
     On Error GoTo 0
 End Sub
@@ -324,14 +339,21 @@ End Function
 
 Private Sub WriteNotchRows(ByRef sh As Worksheet, ByRef row As Long, ByRef seq As Long)
     Dim i As Long, j As Long, tid As String, desc As String
+    Dim nyMid As Double, sy1 As Double, sy2 As Double, yLo As Double, yHi As Double
     For i = 1 To gNotchN
         tid = ""
+        nyMid = (gNotchY1(i) + gNotchY2(i)) / 2#
         For j = 2 To row - 1
             If Abs(Val(sh.Cells(j, 5).Value) - gNotchX(i)) < 0.001 And _
                LCase$(CStr(sh.Cells(j, 2).Value & "")) = "skid" And _
                LCase$(CStr(sh.Cells(j, 3).Value & "")) = LCase$(Replace(gNotchProf(i), " ", "")) Then
-                tid = CStr(sh.Cells(j, 1).Value & "")
-                Exit For
+                sy1 = Val(sh.Cells(j, 6).Value)
+                sy2 = Val(sh.Cells(j, 9).Value)
+                If sy1 <= sy2 Then yLo = sy1: yHi = sy2 Else yLo = sy2: yHi = sy1
+                If nyMid >= yLo - 0.001 And nyMid <= yHi + 0.001 Then
+                    tid = CStr(sh.Cells(j, 1).Value & "")
+                    Exit For
+                End If
             End If
         Next j
         desc = "4-way notch " & NumTxt(gNotchY2(i) - gNotchY1(i)) & " x " & NumTxt(gNotchThick(i)) & " in " & tid

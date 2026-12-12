@@ -324,7 +324,7 @@ Public Sub ClearEntireDesignerBOM()
     RefreshPanelNest
     Application.EnableEvents = False
     ws.Unprotect Password:=""
-    ws.Range("P7").Value = "Cleared — import or enter BOM"
+    ws.Range("P7").Value = "Cleared " & ChrW(8212) & " import or enter BOM"
     ws.Range("P7").Interior.Color = RGB(255, 243, 205)
     ResetSWExport "Cleared - press Generate to rebuild the layout"
     Application.CalculateFullRebuild

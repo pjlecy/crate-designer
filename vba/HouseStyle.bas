@@ -695,7 +695,7 @@ Public Function ShopCellAddr(ByVal nm As String) As String
     If c Is Nothing Then ShopCellAddr = nm Else ShopCellAddr = c.Address(False, False)
 End Function
 
-' ---------------------------------------------------------------- panel seams (rules §3.3)
+' ---------------------------------------------------------------- panel seams (rules sec 3.3)
 
 ' Seams splitting [a0, a1] into pieces no longer than maxLen, each on a member centre c(1..nc) (ascending).
 Private Function PlanSeams(ByVal a0 As Double, ByVal a1 As Double, ByVal maxLen As Double, ByRef c() As Double, _

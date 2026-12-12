@@ -162,13 +162,22 @@ def main() -> int:
                 ws.Range("AE4").Value = "2\u00d760\u00b0"
                 run_macro(xl, "SaveJobToFile", str(utf_path))
                 raw = utf_path.read_bytes()
-                check("job save UTF-8 bytes", raw.startswith(b"\xef\xbb\xbf") or b"caf" in raw or len(raw) > 20,
+                check("job save UTF-8 bytes", "caf\u00e9".encode("utf-8") in raw and "2\u00d760\u00b0".encode("utf-8") in raw,
                       f"len={len(raw)}")
                 ws.Range("AE2:AE4").ClearContents
                 n = run_macro(xl, "LoadJobFromFile", str(utf_path))
                 cust = str(ws.Range("AE3").Value or "")
                 prod = str(ws.Range("AE4").Value or "")
-                check("job UTF-8 round trip", int(n) >= 1 and "caf" in cust, f"n={n} cust={cust!r} prod={prod!r}")
+                check("job UTF-8 round trip", int(n) >= 1 and cust == "caf\u00e9" and prod == "2\u00d760\u00b0",
+                      f"n={n} cust={cust!r} prod={prod!r}")
+
+                # Overwriting a longer job file with a shorter one must truncate trailing bytes
+                ws.Range("AE3").Value = "short"
+                ws.Range("AE4").Value = "x"
+                run_macro(xl, "SaveJobToFile", str(utf_path))
+                raw2 = utf_path.read_bytes()
+                check("job overwrite truncates file", len(raw2) < len(raw) and raw2.strip().endswith(b"}"),
+                      f"before={len(raw)} after={len(raw2)}")
 
                 run_macro(xl, "LogInit", str(good))
                 run_macro(xl, "LogLine", "INFO", "log guard test")

@@ -76,8 +76,11 @@ End Function
 Public Sub OpenCrateLog()
     Dim p As String, tail As String, body As String
     p = gLogPath
-    If Len(p) = 0 Then p = ThisWorkbook.path & "\Exports\crate_designer_log.txt"
-    If Len(p) = 0 Then Exit Sub
+    If Len(p) = 0 Then
+        If Len(ThisWorkbook.path) = 0 Then Exit Sub
+        p = ThisWorkbook.path & "\Exports\crate_designer_log.txt"
+        gLogPath = p
+    End If
     tail = LogTail(10)
     body = "Log file:" & vbCrLf & p
     If Len(tail) > 0 Then body = body & vbCrLf & vbCrLf & "Last lines:" & vbCrLf & tail

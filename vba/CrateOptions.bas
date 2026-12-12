@@ -560,7 +560,7 @@ Private Sub RevWSetBlankHint(ByVal hintCell As Range, ByVal inputCell As Range, 
     hintCell.MergeArea.UnMerge
     inputCell.MergeArea.UnMerge
     On Error GoTo 0
-    hintCell.Formula = "=IF(LEN(TRIM(" & inputCell.Address(True, True) & "&""""))=0,""blank = " & defaultTxt & ","""")"
+    hintCell.Formula = "=IF(LEN(TRIM(" & inputCell.Address(True, True) & "&""""))=0,""blank = " & defaultTxt & ""","""")"
     RevWApplyStyle hintCell, "CrateHint", RGB(245, 245, 245), RGB(100, 116, 139), False, True, 9
 End Sub
 
@@ -868,7 +868,7 @@ Public Sub ApplyRevXTextFit()
     ws.Range("R12").Value = "H (in)"
     ws.Range("T12").Value = "Notes"
     ws.Range("U12").Value = "Sheet"
-    ws.Range("X12").Value = "Rem (in²)"
+    ws.Range("X12").Value = "Rem (in" & ChrW(178) & ")"
     ws.Range("Z12").Value = "Valid."
     For Each nm In Array("O12", "Q12", "R12", "T12", "U12", "X12", "Z12")
         ws.Range(CStr(nm)).Font.Size = 9

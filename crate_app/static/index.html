@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Crate Designer Studio</title>
+  <link rel="icon" href="/static/icon.ico">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="brand">
+      <img src="/static/icon.png" alt="" class="brand-logo" width="34" height="34">
+      <div>
+        <div class="brand-title">Crate Designer Studio <span id="dirty-indicator" class="dirty-dot" hidden title="Unsaved changes">●</span></div>
+        <div class="brand-sub" id="status-short">Loading engine...</div>
+      </div>
+    </div>
+
+    <div class="topbar-primary" role="group" aria-label="CAD build and print">
+      <div class="cad-split-btn" id="cad-split-group">
+        <button type="button" class="btn btn-accent cad-split-main" id="btn-cad-primary">Build CAD…</button>
+        <button type="button" class="btn btn-accent cad-split-caret" id="btn-cad-menu" popovertarget="menu-cad-picker" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-cad-picker" aria-label="Switch CAD program" hidden>&#9662;</button>
+      </div>
+      <div id="menu-cad-picker" popover="auto" class="xp-menu-popover cad-picker-popover"></div>
+      <button type="button" class="btn btn-primary" id="btn-print-traveler">Print Traveler</button>
+    </div>
+  </header>
+
+  <nav class="xp-menubar no-print" aria-label="Application commands">
+    <button type="button" class="xp-menu-btn" id="btn-menu-file" popovertarget="menu-file" aria-expanded="false" aria-controls="menu-file">File <span class="xp-caret" aria-hidden="true">▾</span></button>
+    <div id="menu-file" popover="auto" class="xp-menu-popover">
+      <button type="button" class="xp-menu-item" id="btn-new-job"><span>New Job</span><kbd>Ctrl+N</kbd></button>
+      <button type="button" class="xp-menu-item" id="btn-open-job"><span>Open Job…</span><kbd>Ctrl+O</kbd></button>
+      <button type="button" class="xp-menu-item" id="btn-save-active"><span>Save</span><kbd>Ctrl+S</kbd></button>
+      <button type="button" class="xp-menu-item" id="btn-save-as"><span>Save As…</span></button>
+      <hr class="xp-menu-sep" id="sep-choose-ws" hidden>
+      <button type="button" class="xp-menu-item" id="btn-choose-ws" hidden><span>Change Workspace Folder…</span></button>
+    </div>
+
+    <button type="button" class="xp-menu-btn" id="btn-menu-export" popovertarget="menu-export" aria-expanded="false" aria-controls="menu-export">Export <span class="xp-caret" aria-hidden="true">▾</span></button>
+    <div id="menu-export" popover="auto" class="xp-menu-popover">
+      <button type="button" class="xp-menu-item" data-export="step"><span>STEP Assembly (.step)</span><span class="xp-menu-hint">3D Colored CAD</span></button>
+      <button type="button" class="xp-menu-item" data-export="rhino"><span>Rhino (.3dm)</span><span class="xp-menu-hint">Rhino 7 / 8</span></button>
+      <button type="button" class="xp-menu-item" data-export="dxf3d"><span>3D Layered DXF (.dxf)</span><span class="xp-menu-hint">AutoCAD 3DFACE</span></button>
+      <button type="button" class="xp-menu-item" data-export="dxf"><span>Sheet Cut DXF (.dxf)</span><span class="xp-menu-hint">2D Nesting</span></button>
+      <button type="button" class="xp-menu-item" data-export="stl"><span>STL (.stl)</span><span class="xp-menu-hint">3D Mesh</span></button>
+      <button type="button" class="xp-menu-item" data-export="obj"><span>OBJ + MTL (.obj)</span><span class="xp-menu-hint">Colored Mesh</span></button>
+      <hr class="xp-menu-sep">
+      <button type="button" class="xp-menu-item" data-export="xlsx"><span>Excel Workbook (.xlsx)</span><span class="xp-menu-hint">BOM &amp; Nesting</span></button>
+      <button type="button" class="xp-menu-item" data-export="csv"><span>Placement CSV (.csv)</span><span class="xp-menu-hint">SolidWorks Table</span></button>
+    </div>
+
+    <span class="xp-bar-sep" aria-hidden="true"></span>
+    <button type="button" class="xp-menu-btn" command="show-modal" commandfor="settings-dialog" id="btn-open-settings">Shop Standards…</button>
+    <button type="button" class="xp-menu-btn" id="btn-toggle-recent" aria-expanded="false" aria-controls="recent-drawer">Recent Jobs</button>
+  </nav>
+
+  <section id="recent-drawer" class="recent-drawer no-print" hidden aria-label="Recent jobs">
+    <div class="recent-drawer-inner">
+      <div class="recent-hdr">
+        <strong>Recent Jobs</strong>
+        <div class="btn-row" style="align-items:center">
+          <span class="muted-small" id="workspace-label"></span>
+          <button type="button" class="btn-xs" id="btn-close-recent" aria-label="Close recent jobs" title="Close recent jobs">&times;</button>
+        </div>
+      </div>
+      <div id="recent-jobs-strip" class="recent-jobs-strip"></div>
+    </div>
+  </section>
+
+  <div class="studio-shell">
+    <aside class="controls-panel no-print" aria-label="Crate inputs and construction options">
+      <details id="t10-banner" class="status-banner ok sticky-status" role="status" aria-live="polite">
+        <summary class="t10-summary">
+          <span class="t10-head" id="t10-headline">✔ Ready</span>
+          <span class="t10-count" id="t10-count" hidden></span>
+        </summary>
+        <div class="t10-notes" id="t10-notes"></div>
+      </details>
+
+      <form id="design-form" autocomplete="off">
+        <section class="card-section" id="saved-designs-card">
+          <div class="row-between" style="margin-bottom: 6px;">
+            <h2 style="margin:0">Saved Crate Designs</h2>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-save-design-toggle">+ Save Current</button>
+          </div>
+          <div id="save-design-bar" class="save-design-bar" hidden>
+            <input type="text" id="save-design-name" placeholder="Name (e.g. Pump 60x35)" maxlength="60">
+            <button type="button" class="btn btn-accent btn-xs" id="btn-save-design-confirm">Save</button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-save-design-cancel" aria-label="Cancel save">&times;</button>
+          </div>
+          <input type="search" id="saved-designs-filter" class="saved-designs-filter" placeholder="Filter saved designs…" hidden>
+          <div id="saved-designs-grid" class="saved-designs-grid" aria-label="Saved crate designs"></div>
+        </section>
+
+        <section class="card-section">
+          <h2>Product Dimensions</h2>
+          <div class="field-grid-2">
+            <label>Length (in)<input type="number" step="0.0625" min="0" name="product_length_in"></label>
+            <label>Width (in)<input type="number" step="0.0625" min="0" name="product_width_in"></label>
+            <label>Height (in)<input type="number" step="0.0625" min="0" name="product_height_in"></label>
+            <label>Weight (lb)<input type="text" name="product_weight_lb" placeholder="Blank / Light / lb"></label>
+          </div>
+          <details class="sub-details" id="clearances-details">
+            <summary><span class="sub-summary-lbl">Clearances &amp; Kerf</span> <span id="clearances-summary" class="summary-pill">0" gap · 0.125" kerf</span></summary>
+            <div class="field-grid-2 mt-sm">
+              <label>Air Gap (in)<input type="number" step="0.0625" min="0" name="air_gap_in"></label>
+              <label>Top Gap (in)<input type="number" step="0.0625" min="0" name="top_gap_in" placeholder="Auto"></label>
+              <label>Bottom Cushion (in)<input type="number" step="0.0625" min="0" name="bottom_cushion_gap_in"></label>
+              <label>Saw Kerf (in)<input type="number" step="0.015625" min="0" name="kerf_in"></label>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" name="allow_lay_down">
+              <span>Allow lay-down reorientation (minimize height)</span>
+            </label>
+          </details>
+        </section>
+
+        <section class="card-section">
+          <div class="row-between" style="margin-bottom: 5px;">
+            <h2 style="margin:0">Construction Options</h2>
+            <button type="button" class="link-btn" id="btn-reset-auto-opts" hidden>Reset Auto</button>
+          </div>
+          <div class="field-stack">
+            <label>Skid Build<select name="opt_skid" data-opt="opt_skid"></select></label>
+            <div class="field-grid-2">
+              <label>Stringer Size<select name="opt_str_prof" data-opt="opt_strprof"></select></label>
+              <label>Orientation<select name="opt_str_orient" data-opt="opt_strorient"></select></label>
+            </div>
+            <label>Deck<select name="opt_deck" data-opt="opt_deck"></select></label>
+            <div class="field-grid-2">
+              <label>Wall Sheathing<select name="wall_material" data-opt="opt_wallsheath"></select></label>
+              <label>Lid Sheathing<select name="lid_material" data-opt="opt_lidsheath"></select></label>
+            </div>
+            <div class="field-grid-2">
+              <label>Wall Frame<select name="opt_wall_frame" data-opt="opt_wallframe"></select></label>
+              <label>Lid Cleats<select name="opt_lid_cleat" data-opt="opt_lidcleat"></select></label>
+            </div>
+            <div class="field-grid-2">
+              <label>Fork Entry<select name="opt_fork_entry" data-opt="opt_forkentry"></select></label>
+              <label>Runners<select name="opt_runners" data-opt="opt_runners"></select></label>
+            </div>
+          </div>
+        </section>
+
+        <details class="card-section">
+          <summary>Job Metadata &amp; Overrides</summary>
+          <div class="field-grid-2 mt-sm">
+            <label>Job No<input type="text" name="job_no" placeholder="J-1001"></label>
+            <label>Date<input type="text" name="date" placeholder="2026-12-09"></label>
+            <label>Customer<input type="text" name="customer"></label>
+            <label>Product<input type="text" name="product"></label>
+            <label>Designed By<input type="text" name="designed_by"></label>
+            <label>Diagonal Bracing
+              <select name="diagonal_bracing">
+                <option value="">Shop Default</option>
+                <option value="No">No</option>
+                <option value="Yes">Yes</option>
+              </select>
+            </label>
+            <label>Stackable Lid
+              <select name="stackable_lid">
+                <option value="">Shop Default</option>
+                <option value="No">No</option>
+                <option value="Yes">Yes</option>
+              </select>
+            </label>
+            <label>Do Not Stack
+              <select name="do_not_stack">
+                <option value="">Auto</option>
+                <option value="No">No</option>
+                <option value="Yes">Yes</option>
+              </select>
+            </label>
+          </div>
+        </details>
+      </form>
+    </aside>
+
+    <main class="workspace">
+      <div class="tabs-shell no-print">
+        <div role="tablist" aria-label="Crate design views" id="main-tablist">
+          <button type="button" role="tab" id="tab-overview" aria-selected="true" tabindex="0">3D &amp; Overview</button>
+          <button type="button" role="tab" id="tab-bom" aria-selected="false" tabindex="-1">BOM &amp; Hardware</button>
+          <button type="button" role="tab" id="tab-cuts" aria-selected="false" tabindex="-1">Cut Plan &amp; Diagrams</button>
+          <button type="button" role="tab" id="tab-purchase" aria-selected="false" tabindex="-1">Purchase &amp; Stock</button>
+          <button type="button" role="tab" id="tab-traveler" aria-selected="false" tabindex="-1">Shop Traveler</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: 3D & OVERVIEW -->
+      <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0" class="no-print">
+        <div class="panel-body">
+          <div class="kpi-strip" id="kpi-strip"></div>
+
+          <div class="overview-grid">
+            <section class="viewer-card">
+              <div class="viewer-toolbar">
+                <div class="view-buttons">
+                  <div class="seg-group" role="group" aria-label="Camera presets">
+                    <button type="button" class="btn-xs active-toggle" data-view="iso" aria-pressed="true">Iso</button>
+                    <button type="button" class="btn-xs" data-view="front" aria-pressed="false">Front</button>
+                    <button type="button" class="btn-xs" data-view="side" aria-pressed="false">Side</button>
+                    <button type="button" class="btn-xs" data-view="top" aria-pressed="false">Top</button>
+                  </div>
+                  <button type="button" class="btn-xs" id="btn-view-fit" title="Reset camera pan & zoom">Fit</button>
+                </div>
+                <label class="range-ctl">
+                  <span>Explode</span>
+                  <input type="range" id="explode-slider" min="0" max="1" step="0.05" value="0">
+                  <span id="explode-val" class="explode-val" title="Click to reset to 0%">0%</span>
+                </label>
+                <div class="view-buttons">
+                  <button type="button" class="btn-xs" id="btn-panels-mode">Panels: Translucent</button>
+                  <button type="button" class="btn-xs" id="btn-wireframe" aria-pressed="false">Wireframe</button>
+                  <button type="button" class="btn-xs active-toggle" id="btn-dims-toggle" aria-pressed="true">Dims</button>
+                </div>
+              </div>
+              <div class="canvas-wrap">
+                <canvas id="crate-canvas" aria-label="Interactive 3D crate preview"></canvas>
+                <canvas id="crate-overlay-canvas" class="canvas-overlay" aria-hidden="true"></canvas>
+                <div class="hover-readout" id="viewer-hover">Drag to orbit · Scroll to zoom · Click any part to inspect</div>
+              </div>
+              <div class="layer-bar" role="group" aria-label="Component layer visibility">
+                <span class="layer-lbl">Layers:</span>
+                <button type="button" class="chip-btn layer-pill active" data-layer="skids" aria-pressed="true">Skids</button>
+                <button type="button" class="chip-btn layer-pill active" data-layer="stringers" aria-pressed="true">Stringers</button>
+                <button type="button" class="chip-btn layer-pill active" data-layer="deck" aria-pressed="true">Deck</button>
+                <button type="button" class="chip-btn layer-pill active" data-layer="wall_frames" aria-pressed="true">Wall Frames</button>
+                <button type="button" class="chip-btn layer-pill active" data-layer="wall_panels" aria-pressed="true">Wall Panels</button>
+                <button type="button" class="chip-btn layer-pill active" data-layer="lid" aria-pressed="true">Lid</button>
+                <button type="button" class="chip-btn layer-pill active" data-layer="braces" aria-pressed="true">Braces</button>
+                <button type="button" class="chip-btn" id="btn-frame-only" aria-pressed="false" title="Hide sheathing panels to inspect lumber framing">Frame Only</button>
+                <button type="button" class="chip-btn" id="btn-layers-all">All</button>
+                <button type="button" class="chip-btn" id="btn-unhide-parts" hidden>Show Hidden</button>
+              </div>
+            </section>
+
+            <section class="rules-card">
+              <h3 style="margin-top:0">Engineering &amp; Design Rules</h3>
+              <div id="rules-list" class="rules-list"></div>
+
+              <div class="row-between mt-md" style="margin-bottom:5px">
+                <h3 style="margin:0">Selected Part Inspector</h3>
+                <button type="button" class="btn-xs" id="btn-clear-selection" hidden>Clear</button>
+              </div>
+              <div class="inspector-card" id="part-inspector">
+                <div id="inspector-body" class="inspector-empty">Click any board or panel in 3D to inspect, isolate, or hide it.</div>
+              </div>
+
+              <h3 class="mt-md">Efficiency vs House Baseline</h3>
+              <div id="efficiency-box" class="efficiency-box"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: BOM & HARDWARE -->
+      <div role="tabpanel" id="panel-bom" aria-labelledby="tab-bom" hidden class="no-print">
+        <div class="panel-body">
+          <div class="bom-toolbar">
+            <input type="search" id="bom-filter" placeholder="Filter BOM (profile, description, note)…">
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-copy-bom">Copy BOM (TSV)</button>
+            <span id="bom-filter-status" class="muted-small" aria-live="polite"></span>
+            <span class="muted-small bom-tip">Click or press Enter on any 3D-modeled row to highlight it in 3D</span>
+          </div>
+          <div id="bom-summary" class="totals-pill bom-summary-bar" aria-live="polite"></div>
+          <section class="card-block">
+            <h3>Lumber Bill of Materials</h3>
+            <div tabindex="0" role="region" aria-labelledby="cap-lumber-bom" class="table-wrapper">
+              <table id="tbl-lumber-bom">
+                <caption id="cap-lumber-bom">Lumber cuts grouped by profile and cut length</caption>
+                <thead><tr><th scope="col">Description</th><th scope="col">Profile</th><th scope="col" class="num">Cut (in)</th><th scope="col" class="num">Qty</th><th scope="col">Notes</th></tr></thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+              </table>
+            </div>
+          </section>
+
+          <section class="card-block">
+            <h3>Panel &amp; Sheathing BOM</h3>
+            <div tabindex="0" role="region" aria-labelledby="cap-panel-bom" class="table-wrapper">
+              <table id="tbl-panel-bom">
+                <caption id="cap-panel-bom">Sheathing panels</caption>
+                <thead><tr><th scope="col">Description</th><th scope="col">Material</th><th scope="col" class="num">W (in)</th><th scope="col" class="num">H (in)</th><th scope="col" class="num">Qty</th><th scope="col">Notes</th></tr></thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+              </table>
+            </div>
+          </section>
+
+          <section class="card-block">
+            <h3>Hardware &amp; Splice Joinery</h3>
+            <div tabindex="0" role="region" aria-labelledby="cap-hw-bom" class="table-wrapper">
+              <table id="tbl-hw-bom">
+                <caption id="cap-hw-bom">Hardware and fasteners</caption>
+                <thead><tr><th scope="col">Item</th><th scope="col" class="num">Qty</th><th scope="col">Notes</th></tr></thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- TAB 3: CUT PLAN & DIAGRAMS -->
+      <div role="tabpanel" id="panel-cuts" aria-labelledby="tab-cuts" hidden class="no-print">
+        <div class="panel-body">
+          <div class="cut-toolbar">
+            <label class="inline-check"><input type="checkbox" id="cuts-group-boards" checked> Group identical board patterns</label>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-copy-cuts">Copy Cut List (TSV)</button>
+            <span class="muted-small bom-tip">Hover any bar or panel for exact dimensions &amp; coordinates</span>
+          </div>
+          <section class="card-block">
+            <h3>Lumber Stock Cutting Diagrams</h3>
+            <div id="lumber-diagrams" class="diagram-stack"></div>
+          </section>
+
+          <section class="card-block">
+            <h3>Sheet Nesting Diagrams</h3>
+            <div id="sheet-diagrams" class="sheet-grid"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- TAB 4: PURCHASE & STOCK -->
+      <div role="tabpanel" id="panel-purchase" aria-labelledby="tab-purchase" hidden class="no-print">
+        <div class="panel-body">
+          <section class="card-block">
+            <div class="row-between">
+              <h3>Purchase Summary</h3>
+              <div class="btn-row" style="align-items:center">
+                <div id="purchase-totals" class="totals-pill"></div>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-copy-purchase">Copy Purchase Order (TSV)</button>
+              </div>
+            </div>
+            <div id="purchase-warn" class="diag-warn" hidden></div>
+            <div tabindex="0" role="region" aria-labelledby="cap-purchase" class="table-wrapper">
+              <table id="tbl-purchase">
+                <caption id="cap-purchase">Stock lumber and sheets to order</caption>
+                <thead><tr><th scope="col">Kind</th><th scope="col">Item</th><th scope="col">Size</th><th scope="col" class="num">Qty</th><th scope="col" class="num">Unit Cost</th><th scope="col" class="num">Extended</th></tr></thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+              </table>
+            </div>
+            <p class="muted-small mt-sm">Note: Dollar totals cover stock lumber &amp; sheets only; hardware/fasteners from the BOM tab are excluded.</p>
+          </section>
+
+          <section class="card-block">
+            <div class="row-between">
+              <div class="btn-row" style="align-items:center">
+                <h3 style="margin:0">Shop Stock Catalog &amp; Pricing Manager</h3>
+                <span id="stock-dirty-badge" class="dirty-badge" hidden>Unsaved changes</span>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-secondary" id="btn-save-stock">Save Stock Catalog</button>
+                <button type="button" class="btn btn-outline" id="btn-reset-stock">Reset Rev AF Defaults</button>
+              </div>
+            </div>
+            <div class="stock-toolbar">
+              <input type="search" id="stock-filter" placeholder="Filter stock (profile, material, supplier)…">
+              <span id="stock-filter-status" class="muted-small" aria-live="polite"></span>
+            </div>
+            <div class="stock-stack">
+              <div>
+                <div class="row-between">
+                  <strong class="muted-small">Lumber Sizes</strong>
+                  <button type="button" class="btn-xs" id="btn-add-lumber">+ Add Lumber Size</button>
+                </div>
+                <div tabindex="0" role="region" aria-labelledby="cap-stock-lumber" class="table-wrapper">
+                  <table id="tbl-stock-lumber">
+                    <caption id="cap-stock-lumber">Lumber stock lengths &amp; prices</caption>
+                    <thead><tr><th>Active</th><th>Profile</th><th>Len (in)</th><th>Supplier</th><th>Cost ($)</th><th></th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <div class="row-between">
+                  <strong class="muted-small">Sheet Stock</strong>
+                  <button type="button" class="btn-xs" id="btn-add-sheet">+ Add Sheet Size</button>
+                </div>
+                <div tabindex="0" role="region" aria-labelledby="cap-stock-sheets" class="table-wrapper">
+                  <table id="tbl-stock-sheets">
+                    <caption id="cap-stock-sheets">Sheet stock sizes &amp; prices</caption>
+                    <thead><tr><th>Active</th><th>Material</th><th>W (in)</th><th>H (in)</th><th>Supplier</th><th>Cost ($)</th><th></th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- TAB 5 & PRINTABLE SHOP TRAVELER -->
+      <div role="tabpanel" id="panel-traveler" aria-labelledby="tab-traveler" hidden class="print-traveler-host">
+        <div class="panel-body">
+          <div class="traveler-toolbar no-print">
+            <button type="button" class="btn btn-primary btn-xs" id="btn-print-traveler-tab">Print / Save PDF</button>
+            <span class="muted-small">Press Ctrl+P or click Print / Save PDF to print this traveler</span>
+          </div>
+          <details class="card-block no-print" id="branding-details">
+            <summary style="cursor:pointer;font-weight:700;color:var(--xp-blue)">Traveler Branding &amp; ISPM-15 Stamp Settings</summary>
+            <div class="row-between mt-sm">
+              <span class="muted-small">Customize company header, logo, and ISPM-15 stamp for printed travelers</span>
+              <button type="button" class="btn btn-primary" id="btn-save-branding">Save Branding</button>
+            </div>
+            <form id="branding-form" class="branding-grid mt-sm">
+              <label>Company Name<input type="text" name="company_name" placeholder="e.g. Precision Crating Co."></label>
+              <label>Shop Contact / Address<input type="text" name="shop_contact" placeholder="e.g. Plant #2 · (555) 014-8800"></label>
+              <label>ISPM-15 Facility Stamp<input type="text" name="ispm15_stamp" placeholder="e.g. US-12345 HT DB"></label>
+              <label class="checkbox-row">
+                <input type="checkbox" name="ispm15_enabled">
+                <span>Print ISPM-15 Heat-Treated Stamp</span>
+              </label>
+            </form>
+            <div class="btn-row mt-sm">
+              <button type="button" class="btn btn-secondary" id="btn-upload-logo">Upload Logo…</button>
+              <input type="file" id="input-logo-file" accept="image/*" hidden>
+              <button type="button" class="btn btn-outline" id="btn-clear-logo">Remove Logo</button>
+            </div>
+          </details>
+          <article id="print-traveler" class="traveler-sheet"></article>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- JOBS MODAL DIALOG (Native <dialog>, no role="dialog", no aria-modal) -->
+  <dialog id="jobs-dialog" aria-labelledby="jobs-dialog-title" closedby="any">
+    <div class="dialog-box">
+      <div class="dialog-hdr">
+        <h1 id="jobs-dialog-title">Saved Jobs (Jobs/*.json)</h1>
+        <form method="dialog"><button type="submit" value="close" class="btn-close" aria-label="Close jobs dialog">&times;</button></form>
+      </div>
+      <div class="dialog-save-row">
+        <input type="text" id="save-job-filename" placeholder="my_crate_job.json" autofocus>
+        <button type="button" class="btn btn-primary" id="btn-save-job">Save Current Job</button>
+      </div>
+      <div id="jobs-list" class="jobs-list"></div>
+    </div>
+  </dialog>
+
+  <!-- SOLIDWORKS BUILD & DRAWING TEMPLATE MODAL -->
+  <dialog id="sw-dialog" aria-labelledby="sw-dialog-title" closedby="any">
+    <div class="dialog-box">
+      <div class="dialog-hdr">
+        <h1 id="sw-dialog-title">SolidWorks 3D Build &amp; Drawing Export</h1>
+        <form method="dialog"><button type="submit" value="close" class="btn-close" aria-label="Close SolidWorks dialog">&times;</button></form>
+      </div>
+      <div id="sw-detect-banner" class="status-banner ok">Checking SolidWorks availability...</div>
+      <div class="field-stack">
+        <div>
+          <label for="sw-output-path">Output Part Path (.SLDPRT) — leave blank for Exports/&lt;JobNo&gt;.SLDPRT</label>
+          <div class="dialog-save-row mt-sm">
+            <input type="text" id="sw-output-path" placeholder="Exports/crate_design.SLDPRT" autofocus>
+            <button type="button" class="btn btn-secondary" id="btn-browse-sw-out">Browse…</button>
+          </div>
+        </div>
+        <div>
+          <label>Optional Drawing Template (.drwdot / .slddrt)</label>
+          <div class="dialog-save-row mt-sm">
+            <input type="text" id="sw-drawing-template" placeholder="Optional .drwdot or .slddrt path">
+            <button type="button" class="btn btn-secondary" id="btn-browse-template">Browse…</button>
+            <button type="button" class="btn btn-outline" id="btn-clear-template">Clear</button>
+          </div>
+          <label class="checkbox-row mt-sm">
+            <input type="checkbox" id="sw-remember-template" checked>
+            <span>Remember template as shop default</span>
+          </label>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="sw-visible-check" checked>
+          <span>Open SolidWorks window while building</span>
+        </label>
+      </div>
+      <div id="sw-build-result" class="efficiency-box" hidden></div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-outline" id="btn-sw-reveal" hidden>Show in Explorer</button>
+        <button type="button" class="btn btn-accent" id="btn-run-sw-build">Build SolidWorks Part</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- FREECAD AUTO-BUILDER MODAL -->
+  <dialog id="fc-dialog" aria-labelledby="fc-dialog-title" closedby="any">
+    <div class="dialog-box">
+      <div class="dialog-hdr">
+        <h1 id="fc-dialog-title">FreeCAD Assembly, BOM &amp; Drawing Export</h1>
+        <form method="dialog"><button type="submit" value="close" class="btn-close" aria-label="Close FreeCAD dialog">&times;</button></form>
+      </div>
+      <div id="fc-detect-banner" class="status-banner ok">Checking FreeCAD availability...</div>
+      <div class="field-stack">
+        <div>
+          <label for="fc-output-path">Output File (.FCStd) — leave blank for Exports/&lt;JobNo&gt;.FCStd</label>
+          <div class="dialog-save-row mt-sm">
+            <input type="text" id="fc-output-path" placeholder="Exports/crate_design.FCStd" autofocus>
+            <button type="button" class="btn btn-secondary" id="btn-browse-fc-out">Browse…</button>
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="fc-groups-check" checked>
+          <span>Organize Tree View folders (Skids, Stringers, Deck, Walls, Lid, Panels)</span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="fc-bom-check" checked>
+          <span>Embed BOM &amp; Purchase Summary Spreadsheet inside .FCStd</span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="fc-drawing-check" checked>
+          <span>Include TechDraw 2D orthographic + isometric drawing sheet</span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="fc-open-gui-check" checked>
+          <span>Open in FreeCAD after build</span>
+        </label>
+      </div>
+      <div id="fc-build-result" class="efficiency-box" hidden></div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-outline" id="btn-fc-reveal" hidden>Show in Explorer</button>
+        <button type="button" class="btn btn-secondary" id="btn-fc-open-gui" hidden>Open in FreeCAD</button>
+        <button type="button" class="btn btn-accent" id="btn-run-fc-build">Build FreeCAD (.FCStd)</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- UNIFIED MULTI-CAD AUTO-BUILD HUB MODAL -->
+  <dialog id="cad-hub-dialog" aria-labelledby="cad-hub-title" closedby="any">
+    <div class="dialog-box cad-hub-box">
+      <div class="dialog-hdr">
+        <h1 id="cad-hub-title">Multi-CAD Auto-Builder Hub</h1>
+        <form method="dialog"><button type="submit" value="close" class="btn-close" aria-label="Close CAD Hub dialog">&times;</button></form>
+      </div>
+      <div id="cad-hub-summary" class="status-banner ok">Scanning installed CAD engines…</div>
+      <div class="cad-hub-layout">
+        <div id="cad-hub-list" class="cad-hub-list" role="listbox" aria-label="CAD Backends"></div>
+        <div class="cad-hub-detail">
+          <div class="cad-detail-hdr">
+            <div>
+              <strong id="cad-sel-name">Select a CAD Backend</strong>
+              <div id="cad-sel-mode" class="muted-small"></div>
+            </div>
+            <span id="cad-sel-badge" class="cad-badge-off">—</span>
+          </div>
+          <p id="cad-sel-notes" class="cad-sel-notes"></p>
+          <div id="cad-sel-caps" class="cad-cap-row"></div>
+          <div class="field-stack mt-sm">
+            <div>
+              <label for="cad-hub-output">Output Path — leave blank for Exports/&lt;JobNo&gt;</label>
+              <div class="dialog-save-row mt-sm">
+                <input type="text" id="cad-hub-output" placeholder="Exports/crate_design.step">
+                <button type="button" class="btn btn-secondary" id="btn-browse-cad-out">Browse…</button>
+              </div>
+            </div>
+            <div id="cad-opt-units-row" class="field-grid-2" hidden>
+              <label>Model Units
+                <select id="cad-opt-units">
+                  <option value="in">Inches (in)</option>
+                  <option value="mm">Millimeters (mm)</option>
+                </select>
+              </label>
+              <label id="cad-opt-mode-wrap" hidden>Inventor Output Mode
+                <select id="cad-opt-mode">
+                  <option value="part">Multi-Body Part (.IPT)</option>
+                  <option value="assembly">Assembly via STEP (.IAM)</option>
+                </select>
+              </label>
+            </div>
+            <label class="checkbox-row" id="cad-opt-open-wrap" hidden>
+              <input type="checkbox" id="cad-opt-open">
+              <span>Open in CAD GUI after build</span>
+            </label>
+            <label class="checkbox-row" id="cad-opt-visible-wrap" hidden>
+              <input type="checkbox" id="cad-opt-visible" checked>
+              <span>Show CAD window during COM build</span>
+            </label>
+          </div>
+          <div id="cad-hub-result" class="efficiency-box mt-sm" hidden></div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-outline" id="btn-cad-reveal" hidden>Show in Explorer</button>
+        <button type="button" class="btn btn-secondary" id="btn-cad-open" hidden>Open in CAD</button>
+        <button type="button" class="btn btn-accent" id="btn-run-cad-hub">Build CAD Output</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- SHOP STANDARDS DIALOG -->
+  <dialog id="settings-dialog" aria-labelledby="settings-dialog-title" closedby="any">
+    <div class="dialog-box">
+      <div class="dialog-hdr">
+        <h1 id="settings-dialog-title">Shop Standards &amp; Design Rules</h1>
+        <form method="dialog"><button type="submit" value="close" class="btn-close" aria-label="Close standards dialog">&times;</button></form>
+      </div>
+      <form id="settings-form" class="field-grid-2">
+        <label>Max Skid Pitch (in)<input type="number" step="0.25" name="p_skid_max"></label>
+        <label>Max Stringer Spacing (in)<input type="number" step="0.25" name="s_str_max"></label>
+        <label>Max Panel Span (in)<input type="number" step="0.5" name="panel_span_max"></label>
+        <label>4-Way Over Span (in)<input type="number" step="1" name="four_way_over"></label>
+        <label>Notch Width (in)<input type="number" step="0.25" name="notch_width"></label>
+        <label>Notch Depth (in)<input type="number" step="0.125" name="notch_depth"></label>
+        <label>Cut Rounding (in)<input type="number" step="0.125" name="cut_round"></label>
+        <label>Safety Factor<input type="number" step="0.25" name="safety_factor"></label>
+        <label>Allowed Stock Lengths<input type="text" name="nest_stock_lens"></label>
+        <label>Load Sizing<select name="load_sizing"><option value="Yes">Yes</option><option value="No">No</option></select></label>
+        <label>Fastener Type<input type="text" name="fast_type" placeholder="e.g. 2-in crown staple"></label>
+        <label>Fastener Spacing (in)<input type="number" step="0.5" name="fast_spacing"></label>
+        <label>Species / Grade<input type="text" name="species_grade" placeholder="e.g. SPF #2 or Better"></label>
+        <label>Do Not Stack Default<select name="do_not_stack"><option value="">No</option><option value="Yes">Yes</option></select></label>
+        <label>Wall Frame Style
+          <select name="wall_frame_style">
+            <option value="auto">Auto (Studs-Through on 3+ Rail Walls)</option>
+            <option value="studs_through">Studs-Through (Continuous Verticals)</option>
+            <option value="rails_through">Rails-Through (Legacy Rev AF)</option>
+          </select>
+        </label>
+        <label class="checkbox-row" style="grid-column: 1 / -1">
+          <input type="checkbox" name="lid_short_span_only">
+          <span>Short-span lid cleats (skip redundant center cleat when cross bays &le; PanelSpanMax)</span>
+        </label>
+        <label class="checkbox-row" style="grid-column: 1 / -1">
+          <input type="checkbox" name="smart_wall_framing">
+          <span>Smart wall framing (zero-gap cuts, stackable joist ledger, diagonal angles, seam splice keep-out)</span>
+        </label>
+      </form>
+      <div class="settings-cad-row">
+        <div>
+          <strong>CAD Engines &amp; Exporters</strong>
+          <div class="muted-small" id="settings-cad-summary">Checking detected CAD programs…</div>
+        </div>
+        <button type="button" class="btn btn-secondary" id="btn-open-cad-hub">All CAD Engines…</button>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-outline" id="btn-reset-settings">Reset Rev AF Defaults</button>
+        <button type="button" class="btn btn-outline" id="btn-cancel-settings">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btn-apply-settings">Apply Standards</button>
+      </div>
+    </div>
+  </dialog>
+
+  <footer class="xp-statusbar no-print" role="status" aria-label="Workspace status">
+    <span class="sb-pane" id="sb-job">Untitled Crate</span>
+    <span class="sb-pane sb-grow" id="sb-workspace">Workspace: —</span>
+    <span class="sb-pane" id="sb-bodies">0 parts</span>
+    <span class="sb-pane sb-cad" id="sb-cad-status">CAD: checking…</span>
+  </footer>
+
+  <div id="toast" class="toast no-print" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

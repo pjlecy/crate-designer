@@ -1,0 +1,80 @@
+{
+  "kerf_in": 0.125,
+  "house_style": {
+    "fork_h_min": 3.0,
+    "fork_gap_min": null,
+    "p_skid_max": 27.25,
+    "s_str_max": 12.8125,
+    "s_vert_max": 53.0,
+    "h_rail_max": 29.0,
+    "s_lid_max": 56.125,
+    "s_lid_short_max": 28.0,
+    "deck_gap_min": 0.1,
+    "deck_gap_max": null,
+    "deck_fit": 0.0,
+    "diag_bracing": "No",
+    "stack_lid": "No",
+    "lid_joist_max_sp": null,
+    "tier_wa": null,
+    "tier_wb": null,
+    "tier_wc": null,
+    "tier_tb": null,
+    "tier_tc": null,
+    "fast_type": "",
+    "fast_spacing": null,
+    "species_grade": "",
+    "notch_width": 9.0,
+    "notch_depth": 1.5,
+    "wall_frame_style": "auto",
+    "smart_wall_framing": true
+  },
+  "splices": {
+    "scab_len_factor": null,
+    "gusset_thick": null,
+    "splice_fast_per_side": null,
+    "splice_fast_type": "",
+    "splice_keep_out": null,
+    "splice_stagger": null,
+    "lift_points": null
+  },
+  "design_rules": {
+    "panel_span_max": 24.0,
+    "fork_tine_w": 6.0,
+    "fork_tine_clear": 1.0,
+    "fork_spread_max": 42.0,
+    "four_way_over": 72.0,
+    "tip_ratio_max": 1.5,
+    "lid_fb": 875.0,
+    "lumber_pcf": 35.0,
+    "sheath_psf": 1.4,
+    "do_not_stack": ""
+  },
+  "manufacturing": {
+    "cut_round": 0.25,
+    "cut_min_len": 6.0,
+    "runner_mid_over": 48.0
+  },
+  "efficiency": {
+    "nest_stock_lens": "96,120,144,192",
+    "load_sizing": "Yes",
+    "safety_factor": 2.0,
+    "member_fb": 875.0,
+    "near_limit": 1.15,
+    "deck_gap_load_max": 2.0,
+    "skid_span_max": 48.0,
+    "snap_tol": 0.25,
+    "auto_skid_list": "2x6 stacked flat x2,4x4",
+    "auto_str_list": "2x4 flat,2x6 flat,2x6 on edge",
+    "load_size_max_rise": 0.5
+  },
+  "sw_colors": {
+    "Skids": "205,172,122",
+    "Stringers": "214,181,131",
+    "Deck": "226,196,146",
+    "OSB walls": "196,158,104",
+    "Wall frames": "222,190,140",
+    "Lid": "196,158,104",
+    "Braces": "210,176,124",
+    "Runners": "200,166,116"
+  }
+}
